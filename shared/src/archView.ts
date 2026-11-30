@@ -167,10 +167,12 @@ export function focusView(arch: Architecture, focusId: string | null | undefined
     for (let p = byId.get(b)?.parentId; p; p = byId.get(p)?.parentId) if (p === a) return true;
     return false;
   };
+  // Keep arrows touching the opened component: its children, or its own files (drawn as its
+  // "(own files)" box), so drilling in does not hide an arrow the collapsed view showed.
   const connections = liftConnections(arch, visibleOf, byId, (from, to) => {
     const a = inside.has(from);
     const b = inside.has(to);
-    if (!a && !b) return false;
+    if (!a && !b && from !== focusId && to !== focusId) return false;
     return !(a && b && (isAncestor(from, to) || isAncestor(to, from)));
   });
   const linked = new Set(connections.flatMap((e) => [e.from, e.to]));

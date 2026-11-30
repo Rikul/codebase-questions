@@ -60,6 +60,17 @@ describe('component hierarchy', () => {
     expect(flatten(tree[1].children).map(({ node }) => node.path)).toEqual(expect.arrayContaining(['web/src/components', 'web/src/pages']));
   });
 
+  it('treats only top-level tooling folders as tooling, not app folders with the same name', () => {
+    // src/ has nine subfolders including config/ and assets/, which import the code next to them.
+    const dirs = ['config', 'assets', 'a', 'b', 'c', 'd', 'e', 'f', 'g'];
+    const files = dirs.flatMap((d) => [0, 1, 2, 3].map((j) => ts(`src/${d}/m${j}.ts`)));
+    const edges = [{ from: 'src/config/m0.ts', to: 'src/a/m0.ts' }, { from: 'src/a/m1.ts', to: 'src/config/m1.ts' }, { from: 'src/assets/m0.ts', to: 'src/b/m0.ts' }];
+    const all = flatten(buildHierarchy(files, false, edges));
+    const groupOf = (p: string) => all.find(({ node }) => node.kind === 'group' && node.paths!.includes(p))?.node.id;
+    expect(groupOf('src/config')).toBeDefined();
+    expect(groupOf('src/config')).toBe(groupOf('src/a'));
+  });
+
   it('never groups a tests or tooling folder with application code', () => {
     // Nine siblings with no imports between them: eight code folders and one tests folder.
     const files = [...'abcdefgh'].flatMap((d) => [0, 1, 2, 3].map((j) => ts(`${d}/m${j}.ts`))).concat([ts('tests/x.ts')]);
@@ -201,6 +212,15 @@ describe('architecture views', () => {
     expect(v.visibleOf.has('c')).toBe(false);
     // A leaf or unknown focus falls back to the normal view.
     expect(focusView(arch, 'a1', new Set()).components.map((c) => c.id)).toEqual(viewArchitecture(arch, new Set()).components.map((c) => c.id));
+  });
+
+  it('keeps arrows from the opened component\'s own files to outside components', () => {
+    const withOwn: Architecture = { ...arch, connections: [...arch.connections, link('a', 'c'), link('a', 'a1')] };
+    const v = focusView(withOwn, 'a', new Set());
+    expect(v.connections.some((e) => e.from === 'a' && e.to === 'c')).toBe(true);
+    expect(v.components.find((c) => c.id === 'a')).toMatchObject({ context: true });
+    // Own files to its own children is still drawn too.
+    expect(v.connections.some((e) => e.from === 'a' && e.to === 'a1')).toBe(true);
   });
 
   it('finds the focus that shows a set of components', () => {

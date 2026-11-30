@@ -128,10 +128,13 @@ export function buildHierarchy(files: FileIn[], extraWorkspaceRoot = false, edge
       const roles = new Set(n.children.map(role));
       return roles.size === 1 ? [...roles][0] : 'code';
     }
-    const segs = n.path.toLowerCase().split('/');
     if (/(^|\/)(tests?|__tests__|spec|e2e|fixtures)(\/|$)/i.test(n.path)) return 'test';
-    if (!n.path || segs.some((x) => x.startsWith('.') || META_DIRS.has(x))) return 'meta';
-    return 'code';
+    if (!n.path) return 'meta';
+    // Tooling is decided by the first folder below the repo or the enclosing package (docs/,
+    // scripts/, examples/with-nextjs), so app folders such as server/src/config stay code.
+    const owner = [...pkgs.keys()].filter((d) => d && d !== n.path && under(n.path, d)).sort((a, b) => b.length - a.length)[0];
+    const first = (owner ? n.path.slice(owner.length + 1) : n.path).toLowerCase().split('/')[0];
+    return first.startsWith('.') || META_DIRS.has(first) ? 'meta' : 'code';
   };
   const codeCount = (n: HierNode): number => filesUnder(n).filter((p) => byPath.has(p) && isCode(byPath.get(p)!)).length;
 

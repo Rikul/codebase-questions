@@ -32,5 +32,6 @@ jobs:
           provider: openai                       # OpenRouter is OpenAI-compatible
           base_url: https://openrouter.ai/api/v1
           api_key: ${{ secrets.OPENROUTER_API_KEY }}    # Add OPENROUTER_API_KEY as a repo secret
-          model: anthropic/claude-haiku-5.5
+          model: deepseek/deepseek-v4.1-flash-1017
           effort: high
+          max_tokens: 64000

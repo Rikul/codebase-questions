@@ -245,9 +245,11 @@ export function buildHierarchy(files: FileIn[], extraWorkspaceRoot = false, edge
       node.children.push(dirNode(target, targetItems, isPkg ? 'package' : 'dir', isPkg ? pkgs.get(target)! : relName(dir, target), isPkg ? 0 : depth + 1));
     }
     // A node whose code all sits in one child directory is that child: fold it in. At the top of a
-    // package only generic folders (src/, lib/) fold, so a lone real module keeps its name.
+    // package only generic folders (src/, lib/) fold, so a lone real module keeps its name, and only
+    // when they hold subfolders: a src/ of plain files stays a component with a path, so its files
+    // can still be opened.
     const only = node.children[0];
-    const generic = only && CONTAINER_DIRS.has((dir ? only.path.slice(dir.length + 1) : only.path).split('/')[0]);
+    const generic = only && only.children.length > 0 && CONTAINER_DIRS.has((dir ? only.path.slice(dir.length + 1) : only.path).split('/')[0]);
     if (node.children.length === 1 && only.kind !== 'package' && (depth > 0 || generic) && !node.ownFiles.some((p) => isCode(byPath.get(p)!))) {
       node.children = only.children;
       node.ownFiles.push(...only.ownFiles);

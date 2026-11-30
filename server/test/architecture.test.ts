@@ -44,6 +44,12 @@ describe('component hierarchy', () => {
     expect(routes.children.map((c) => c.path)).toEqual(['src/routes/admin']);
   });
 
+  it('keeps a lone source folder of plain files as a component with a path', () => {
+    const tree = buildHierarchy([{ path: 'package.json', lang: 'json', content: '{"name":"app"}' }, ts('src/index.ts'), ts('src/utils.ts')]);
+    const owner = flatten(tree).find(({ node }) => node.ownFiles.includes('src/index.ts'))!.node;
+    expect(owner.path).toBe('src');
+  });
+
   it('keeps nested directories under their parents instead of making them peers', () => {
     const tree = buildHierarchy([
       ts('server/src/index.ts'), ts('server/src/routes/a.ts'), ts('server/src/routes/b.ts'), ts('server/src/db/a.ts'), ts('server/src/db/b.ts'),

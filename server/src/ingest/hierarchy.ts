@@ -122,6 +122,12 @@ export function buildHierarchy(files: FileIn[], extraWorkspaceRoot = false, edge
   for (const e of edges) if (e.from !== e.to) (imports.get(e.from) ?? imports.set(e.from, []).get(e.from)!).push(e.to);
   /** Tests and tooling/docs/config folders are grouped among themselves, never with application code. */
   const role = (n: HierNode): 'test' | 'meta' | 'code' => {
+    // A group's path is only its members' common parent ('' at the top of the repo), so it takes
+    // its members' role. Merges stay within a role, so the members all share one.
+    if (n.kind === 'group') {
+      const roles = new Set(n.children.map(role));
+      return roles.size === 1 ? [...roles][0] : 'code';
+    }
     const segs = n.path.toLowerCase().split('/');
     if (/(^|\/)(tests?|__tests__|spec|e2e|fixtures)(\/|$)/i.test(n.path)) return 'test';
     if (!n.path || segs.some((x) => x.startsWith('.') || META_DIRS.has(x))) return 'meta';

@@ -70,6 +70,28 @@ describe('component hierarchy', () => {
     for (const { node } of flatten(tree)) if (node.kind === 'group') expect(node.paths).not.toContain('tests');
   });
 
+  it('keeps top-level groups of code apart from tooling folders in a workspace', () => {
+    // Five packages, plus loose code folders and tooling folders outside them: the loose folders are
+    // grouped first, then the top level is capped again with those groups in it.
+    // Big packages and tiny tooling folders, so the tooling group is the smallest box when the top level is capped.
+    const pkg = (d: string) => [{ path: `${d}/package.json`, lang: 'json', content: JSON.stringify({ name: d }) }, ...Array.from({ length: 12 }, (_, j) => ts(`${d}/src/m${j}.ts`))];
+    const files = [
+      { path: 'package.json', lang: 'json', content: JSON.stringify({ name: 'root', workspaces: ['packages/*'] }) },
+      ...['p1', 'p2', 'p3', 'p4', 'p5'].flatMap((d) => pkg(`packages/${d}`)),
+      ...'abcdefghij'.split('').flatMap((d) => [0, 1, 2, 3].map((j) => ts(`${d}/m${j}.ts`))),
+      ...['docs', 'scripts', 'examples'].map((d) => ts(`${d}/x.ts`)),
+    ];
+    const tree = buildHierarchy(files);
+    const meta = new Set(['docs', 'scripts', 'examples']);
+    const dirsOf = (n: ReturnType<typeof flatten>[number]['node']): string[] => (n.kind === 'group' ? n.children.flatMap(dirsOf) : [n.path]);
+    for (const { node } of flatten(tree)) {
+      if (node.kind !== 'group') continue;
+      const dirs = dirsOf(node);
+      const kinds = new Set(dirs.map((d) => (meta.has(d) ? 'meta' : 'code')));
+      expect(kinds.size, `group ${node.name}: ${dirs.join(', ')}`).toBe(1);
+    }
+  });
+
   it('caps each level at a few boxes, grouping directories that import each other', () => {
     // 30 feature folders; features 0-9 import each other, as do 10-19.
     const files = Array.from({ length: 30 }, (_, i) => [0, 1, 2].map((j) => ts(`src/features/f${String(i).padStart(2, '0')}/m${j}.ts`))).flat();

@@ -18,7 +18,7 @@ import {
 import '@xyflow/react/dist/style.css';
 import ELK from 'elkjs/lib/elk.bundled.js';
 import type { AgentStep, Architecture, ComponentType, Connection, DiagramAnswer, DiagramEvent, Layer, ViewComponent, ViewConnection } from '@cq/shared';
-import { ancestry, defaultExpanded, focusFor, focusView } from '@cq/shared';
+import { ancestry, defaultExpanded, findConnection, focusFor, focusView } from '@cq/shared';
 import { api, streamPost } from '../lib/api';
 import { KIND_STYLE, TYPE_COLORS } from '../lib/format';
 import { useRepo } from '../lib/repoContext';
@@ -406,6 +406,7 @@ function Diagram({ arch }: { arch: Architecture }) {
     setExpanded(defaultExpanded(arch));
     setFocus([]);
     setDrill(null);
+    setSel((x) => (x?.kind === 'component' || x?.kind === 'connection' ? null : x));
     setHidden(new Set(['test']));
     setShowHubs(false);
     setShowAll(false);
@@ -523,7 +524,11 @@ function Diagram({ arch }: { arch: Architecture }) {
   );
   const rawHighlight = ans?.answer && sel?.kind === 'answer' ? ans.answer.highlight : null;
   // Drilled in somewhere else: step out so what the answer names is on screen.
-  const endsOf = useCallback((id: string) => { const e = arch.connections.find((x) => x.id === id); return e ? [e.from, e.to] : []; }, [arch]);
+  // Answers can name a merged arrow between collapsed boxes, which is not a stored connection.
+  const endsOf = useCallback((id: string) => {
+    const e = arch.connections.find((x) => x.id === id) ?? findConnection(arch, id);
+    return e ? [e.from, e.to] : [];
+  }, [arch]);
   useEffect(() => {
     if (rawHighlight) reveal([...rawHighlight.componentIds, ...rawHighlight.connectionIds.flatMap(endsOf)]);
   }, [rawHighlight, reveal, endsOf]);

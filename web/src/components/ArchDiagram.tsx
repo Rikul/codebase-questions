@@ -4,7 +4,6 @@ import {
   BaseEdge,
   getBezierPath,
   getSmoothStepPath,
-  Controls,
   Handle,
   MarkerType,
   Position,
@@ -19,7 +18,7 @@ import {
 import '@xyflow/react/dist/style.css';
 import ELK from 'elkjs/lib/elk.bundled.js';
 import type { AgentStep, Architecture, ComponentType, Connection, DiagramAnswer, DiagramEvent, Layer, ViewComponent, ViewConnection } from '@cq/shared';
-import { defaultExpanded, viewArchitecture } from '@cq/shared';
+import { ancestry, defaultExpanded, focusFor, focusView } from '@cq/shared';
 import { api, streamPost } from '../lib/api';
 import { KIND_STYLE, TYPE_COLORS } from '../lib/format';
 import { useRepo } from '../lib/repoContext';
@@ -28,6 +27,8 @@ import { ComponentPanel, ConnectionPanel, OverviewPanel } from './ArchPanels';
 import { Markdown } from './Markdown';
 
 const elk = new ELK();
+/** Fit-to-screen margins: room for the toolbar on top and the zoom buttons on the right. */
+const FIT_PADDING = { top: '64px', right: '56px', bottom: '24px', left: '24px' } as const;
 type Dir = 'RIGHT' | 'DOWN';
 
 type CompData = { comp: ViewComponent; dir: Dir; dim: boolean; selected: boolean; lit: boolean; usedBy: number; onToggle: (id: string) => void };
@@ -42,15 +43,15 @@ const CompNode = memo(({ data }: NodeProps<Node<CompData>>) => {
   const [tp, sp] = dir === 'RIGHT' ? [Position.Left, Position.Right] : [Position.Top, Position.Bottom];
   return (
     <div
-      className={`comp-node ${comp.type} ${dim ? 'dim' : ''} ${selected ? 'selected' : ''} ${lit ? 'lit' : ''}`}
+      className={`comp-node ${comp.type} ${dim ? 'dim' : ''} ${selected ? 'selected' : ''} ${lit ? 'lit' : ''} ${comp.context ? 'context' : ''}`}
       style={{ ['--node-color' as string]: TYPE_COLORS[comp.type] ?? TYPE_COLORS.other }}
       title={[comp.label ? `${comp.label} — ${comp.name}` : comp.name, comp.summary, comp.description].filter(Boolean).join('\n')}
     >
       <Handle type="target" position={tp} />
       <div className="t">
         {comp.type}
-        {comp.layer && <span className="layer">{LAYER_LABEL[comp.layer]}</span>}
-        {comp.hasChildren && (
+        {comp.context ? <span className="layer" title="Outside the component you opened; shown because it is connected">outside</span> : comp.layer && <span className="layer">{LAYER_LABEL[comp.layer]}</span>}
+        {comp.hasChildren && !comp.context && (
           <button className="node-toggle nodrag" title="Expand: show what is inside" onClick={(e) => { e.stopPropagation(); onToggle(comp.id); }}>⊕</button>
         )}
       </div>
@@ -180,7 +181,9 @@ async function flatLayout<T extends Record<string, unknown>>(nodes: Node<T>[], e
     edges: edges.map((e) => ({ id: e.id, sources: [e.source], targets: [e.target] })),
   });
   const pos = new Map(res.children?.map((c) => [c.id, { x: c.x ?? 0, y: c.y ?? 0 }]));
-  return { nodes: nodes.map((n) => ({ ...n, position: pos.get(n.id) ?? { x: 0, y: 0 }, style: { width: size(n).w, height: size(n).h } })), routes: routesOf(res as never) };
+  // Explicit width/height: React Flow then never hides a box to re-measure it (which made the second
+  // click of a double-click land on the canvas after the first click re-rendered the nodes).
+  return { nodes: nodes.map((n) => ({ ...n, position: pos.get(n.id) ?? { x: 0, y: 0 }, width: size(n).w, height: size(n).h, style: { width: size(n).w, height: size(n).h } })), routes: routesOf(res as never) };
 }
 
 type ElkNode = { id: string; width?: number; height?: number; x?: number; y?: number; children?: ElkNode[]; layoutOptions?: Record<string, string> };
@@ -215,9 +218,9 @@ async function componentLayout(comps: ViewComponent[], conns: Connection[], dir:
     const c = byId.get(n.id)!;
     const base = { id: c.id, position: { x: n.x ?? 0, y: n.y ?? 0 }, ...(parent ? { parentId: parent, extent: 'parent' as const } : {}) };
     if (n.children?.length) {
-      out.push({ ...base, type: 'group', data: { comp: c, dir, dim: false, selected: false, onToggle: toggle }, style: { width: n.width, height: n.height } });
+      out.push({ ...base, type: 'group', width: n.width, height: n.height, data: { comp: c, dir, dim: false, selected: false, onToggle: toggle }, style: { width: n.width, height: n.height } });
       for (const k of n.children) emit(k, c.id);
-    } else out.push({ ...base, type: 'comp', style: { width: n.width, height: n.height }, data: { comp: c, dir, dim: false, selected: false, lit: false, usedBy: usedBy.get(c.id) ?? 0, onToggle: toggle } });
+    } else out.push({ ...base, type: 'comp', width: n.width, height: n.height, style: { width: n.width, height: n.height }, data: { comp: c, dir, dim: false, selected: false, lit: false, usedBy: usedBy.get(c.id) ?? 0, onToggle: toggle } });
   };
   for (const n of res.children ?? []) emit(n);
   return { nodes: out, routes: routesOf(res as never) };
@@ -247,6 +250,88 @@ function edgeFor(e: ViewConnection, square: boolean, points?: Pt[]): Edge {
   };
 }
 
+/** One menu for filters and layout, so the toolbar stays a single row. */
+function ViewMenu(props: {
+  drill: boolean;
+  types: ComponentType[];
+  hidden: Set<ComponentType>;
+  onToggleType: (t: ComponentType) => void;
+  showHubs: boolean;
+  onShowHubs: (v: boolean) => void;
+  hiddenHubs: number;
+  showAll: boolean;
+  onShowAll: (v: boolean) => void;
+  hiddenRedundant: number;
+  dir: Dir;
+  onDir: (d: Dir) => void;
+  square: boolean;
+  onSquare: (v: boolean) => void;
+  onReset: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const down = (e: MouseEvent) => !ref.current?.contains(e.target as globalThis.Node) && setOpen(false);
+    const key = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false);
+    document.addEventListener('mousedown', down);
+    document.addEventListener('keydown', key);
+    return () => {
+      document.removeEventListener('mousedown', down);
+      document.removeEventListener('keydown', key);
+    };
+  }, [open]);
+  const filtered = [...props.hidden].filter((t) => props.types.includes(t) && t !== 'test').length + (props.types.includes('test') && !props.hidden.has('test') ? 1 : 0);
+  return (
+    <div className="view-menu-wrap" ref={ref}>
+      <button className={`btn sm view-btn ${open ? 'on' : ''}`} aria-expanded={open} aria-haspopup="true" onClick={() => setOpen((v) => !v)}>
+        View{filtered > 0 && <span className="dot" title="Filters changed" />} ▾
+      </button>
+      {open && (
+        <div className="view-menu card" role="menu">
+          {!props.drill && (
+            <>
+              <section>
+                <h5>Show</h5>
+                {props.types.map((t) => (
+                  <label key={t} className="check">
+                    <input type="checkbox" checked={!props.hidden.has(t)} onChange={() => props.onToggleType(t)} />
+                    <i style={{ background: TYPE_COLORS[t] }} />
+                    {t}
+                  </label>
+                ))}
+              </section>
+              <section>
+                <h5>Arrows</h5>
+                <label className="check" title="Imports into modules used by most of the code (helpers, shared types)">
+                  <input type="checkbox" checked={props.showHubs} onChange={(e) => props.onShowHubs(e.target.checked)} />
+                  <span>Into shared modules{!props.showHubs && props.hiddenHubs > 0 && <span className="muted"> ({props.hiddenHubs} hidden)</span>}</span>
+                </label>
+                <label className="check" title="Arrows already implied by a longer path (A→B→C hides A→C)">
+                  <input type="checkbox" checked={props.showAll} onChange={(e) => props.onShowAll(e.target.checked)} />
+                  <span>Implied by other paths{!props.showAll && props.hiddenRedundant > 0 && <span className="muted"> ({props.hiddenRedundant} hidden)</span>}</span>
+                </label>
+              </section>
+            </>
+          )}
+          <section>
+            <h5>Layout</h5>
+            <div className="seg">
+              <button className={props.dir === 'RIGHT' ? 'on' : ''} onClick={() => props.onDir('RIGHT')}>⇢ Horizontal</button>
+              <button className={props.dir === 'DOWN' ? 'on' : ''} onClick={() => props.onDir('DOWN')}>⇣ Vertical</button>
+            </div>
+            <div className="seg">
+              <button className={props.square ? 'on' : ''} onClick={() => props.onSquare(true)} title="Straight lines with right-angle turns (compact)">┐ Square</button>
+              <button className={!props.square ? 'on' : ''} onClick={() => props.onSquare(false)}>∿ Curved</button>
+            </div>
+          </section>
+          <button className="btn sm ghost reset" onClick={() => { props.onReset(); setOpen(false); }}>Reset view</button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 type Selection =
   | { kind: 'component'; id: string }
   | { kind: 'connection'; id: string }
@@ -271,6 +356,8 @@ function Diagram({ arch }: { arch: Architecture }) {
   const [hidden, setHidden] = useState<Set<ComponentType>>(new Set(['test']));
   const [drill, setDrill] = useState<ViewComponent | null>(null);
   const [expanded, setExpanded] = useState<Set<string>>(() => defaultExpanded(arch));
+  /** Components drilled into, top level first: the diagram shows the last one's insides. */
+  const [focus, setFocus] = useState<string[]>([]);
   const [showHubs, setShowHubs] = useState(false);
   const [showAll, setShowAll] = useState(false);
   // Square edges (straight lines, right-angle turns, compact layout) unless the user picked curves.
@@ -288,9 +375,56 @@ function Diagram({ arch }: { arch: Architecture }) {
   // A new diagram (after re-analysis) starts from its default expansion.
   const treeSig = useMemo(() => arch.components.map((c) => c.id).join(','), [arch]);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => setExpanded(defaultExpanded(arch)), [treeSig]);
+  useEffect(() => {
+    setExpanded(defaultExpanded(arch));
+    setFocus([]);
+  }, [treeSig]);
   const toggle = useCallback((id: string) => setExpanded((x) => { const n = new Set(x); n.has(id) ? n.delete(id) : n.add(id); return n; }), []);
-  const view = useMemo(() => viewArchitecture(arch, expanded), [arch, expanded]);
+  const focusId = focus.length ? focus[focus.length - 1] : null;
+  const view = useMemo(() => focusView(arch, focusId, expanded), [arch, focusId, expanded]);
+  /** Move the focus so that all of `ids` are on screen (if they are not already inside the focus). */
+  const reveal = useCallback(
+    (ids: string[]) => {
+      if (!ids.length) return;
+      setFocus((f) => {
+        const top = f[f.length - 1];
+        if (!top || ids.every((id) => ancestry(arch, id).slice(0, -1).includes(top))) return f;
+        const next = focusFor(arch, ids);
+        return next.join() === f.join() ? f : next;
+      });
+    },
+    [arch],
+  );
+  const resetView = () => {
+    setExpanded(defaultExpanded(arch));
+    setFocus([]);
+    setDrill(null);
+    setHidden(new Set(['test']));
+    setShowHubs(false);
+    setShowAll(false);
+  };
+  const goTo = (depth: number) => {
+    setDrill(null);
+    setFocus((f) => f.slice(0, depth));
+  };
+
+  // Zoom from the buttons or the keyboard (+, -, 0) while not typing.
+  const zoomIn = useCallback(() => rf.zoomIn({ duration: 200 }), [rf]);
+  const zoomOut = useCallback(() => rf.zoomOut({ duration: 200 }), [rf]);
+  const fit = useCallback(() => rf.fitView({ padding: FIT_PADDING, duration: 250, maxZoom: 1.1 }), [rf]);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (e.metaKey || e.ctrlKey || e.altKey || (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)))) return;
+      if (e.key === '+' || e.key === '=') zoomIn();
+      else if (e.key === '-' || e.key === '_') zoomOut();
+      else if (e.key === '0') fit();
+      else return;
+      e.preventDefault();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [zoomIn, zoomOut, fit]);
 
   const visible = useMemo(() => {
     // Hiding a type also hides whatever is inside those components.
@@ -314,7 +448,7 @@ function Diagram({ arch }: { arch: Architecture }) {
       setMoved(new Set());
       setNodes(laid);
       setEdges(visible.conns.map((e) => edgeFor(e, square, square ? routes.get(e.id) : undefined)));
-      requestAnimationFrame(() => rf.fitView({ padding: 0.08, duration: 300, maxZoom: 1.1 }));
+      requestAnimationFrame(() => rf.fitView({ padding: FIT_PADDING, duration: 300, maxZoom: 1.1 }));
     });
     return () => {
       cancelled = true;
@@ -337,7 +471,7 @@ function Diagram({ arch }: { arch: Architecture }) {
       setMoved(new Set());
       setNodes(laid);
       setEdges(g.edges.map((e, i) => ({ id: `f${i}`, type: 'routed', source: e.from, target: e.to, data: { line: e.line, square, points: square ? routes.get(`f${i}`) : undefined }, style: { stroke: 'var(--edge-calls)', strokeWidth: 1.2 }, markerEnd: { type: MarkerType.ArrowClosed, color: 'var(--edge-calls)' } })));
-      requestAnimationFrame(() => rf.fitView({ padding: 0.12, duration: 300 }));
+      requestAnimationFrame(() => rf.fitView({ padding: FIT_PADDING, duration: 300 }));
     });
     return () => {
       cancelled = true;
@@ -381,12 +515,20 @@ function Diagram({ arch }: { arch: Architecture }) {
     [visible, arch, shownComp],
   );
   const rawHighlight = ans?.answer && sel?.kind === 'answer' ? ans.answer.highlight : null;
+  // Drilled in somewhere else: step out so what the answer names is on screen.
+  const endsOf = useCallback((id: string) => { const e = arch.connections.find((x) => x.id === id); return e ? [e.from, e.to] : []; }, [arch]);
+  useEffect(() => {
+    if (rawHighlight) reveal([...rawHighlight.componentIds, ...rawHighlight.connectionIds.flatMap(endsOf)]);
+  }, [rawHighlight, reveal, endsOf]);
   const highlight = useMemo(
     () => rawHighlight && { componentIds: [...new Set(rawHighlight.componentIds.map(shownComp))], connectionIds: [...new Set(rawHighlight.connectionIds.map(shownEdge))] },
     [rawHighlight, shownComp, shownEdge],
   );
   const tour = ans?.answer?.tour ?? [];
   const rawStop = tourIdx !== null ? tour[tourIdx] : null;
+  useEffect(() => {
+    if (rawStop) reveal(rawStop.componentId ? [rawStop.componentId] : rawStop.connectionId ? endsOf(rawStop.connectionId) : []);
+  }, [rawStop, reveal, endsOf]);
   const stop = useMemo(
     () => rawStop && { ...rawStop, componentId: rawStop.componentId ? shownComp(rawStop.componentId) : undefined, connectionId: rawStop.connectionId ? shownEdge(rawStop.connectionId) : undefined },
     [rawStop, shownComp, shownEdge],
@@ -479,64 +621,56 @@ function Diagram({ arch }: { arch: Architecture }) {
     <>
       <div className="diagram-wrap">
         <div className="diagram-toolbar">
-          {drill ? (
-            <div className="card">
-              <button className="btn sm ghost" onClick={() => setDrill(null)}>← All components</button>
-              <span className="small" style={{ padding: '0 8px' }}>
-                Files in <b>{drill.label ?? drill.name}</b>. Click a file to read it, or an edge to see the import.
+          <nav className="card crumbs" aria-label="Where you are in the diagram">
+            <button className={`crumb ${!focus.length && !drill ? 'current' : ''}`} onClick={() => goTo(0)} title="Top level">All</button>
+            {focus.map((id, i) => (
+              <span key={id} className="crumb-step">
+                <span className="sep">›</span>
+                <button className={`crumb ${i === focus.length - 1 && !drill ? 'current' : ''}`} onClick={() => goTo(i + 1)}>{title(id)}</button>
               </span>
-            </div>
+            ))}
+            {drill && (
+              <span className="crumb-step">
+                <span className="sep">›</span>
+                <span className="crumb current">{drill.id !== focusId ? `${drill.label ?? drill.name} · ` : ''}files</span>
+              </span>
+            )}
+            {!drill && (
+              <button className={`btn sm ghost icon ${sel?.kind === 'overview' ? 'on' : ''}`} title="Overview of this diagram" aria-label="Overview" onClick={() => setSel((x) => (x?.kind === 'overview' ? null : { kind: 'overview' }))}>ⓘ</button>
+            )}
+          </nav>
+          {drill ? (
+            <div className="card hint small">Click a file to read it, or an arrow to see the import.</div>
           ) : (
-            <>
-              <div className="card">
-                <button className={`btn sm ${sel?.kind === 'overview' ? '' : 'ghost'}`} onClick={() => setSel({ kind: 'overview' })}>Overview</button>
-                {types.map((t) => (
-                  <button
-                    key={t}
-                    className="btn sm ghost"
-                    style={{ opacity: hidden.has(t) ? 0.45 : 1 }}
-                    title={hidden.has(t) ? `Show ${t}` : `Hide ${t}`}
-                    onClick={() => setHidden((h) => { const n = new Set(h); n.has(t) ? n.delete(t) : n.add(t); return n; })}
-                  >
-                    <i style={{ width: 8, height: 8, borderRadius: 2, background: TYPE_COLORS[t], display: 'inline-block' }} />
-                    {t}
-                  </button>
-                ))}
-              </div>
-              <div className="card">
-                <button className="btn sm ghost" title="Open every component" onClick={() => setExpanded(new Set(arch.components.filter((c) => arch.components.some((k) => k.parentId === c.id)).map((c) => c.id)))}>⊕ All</button>
-                <button className="btn sm ghost" title="Back to the default view" onClick={() => setExpanded(defaultExpanded(arch))}>⊖ Reset</button>
-                {(visible.hiddenHubs > 0 || showHubs) && (
-                  <button className={`btn sm ${showHubs ? '' : 'ghost'}`} title="Imports into modules used by most of the code (helpers, shared types)" onClick={() => setShowHubs((v) => !v)}>
-                    {showHubs ? '✓ ' : ''}Shared-module edges
-                  </button>
-                )}
-                {(visible.hiddenRedundant > 0 || showAll) && (
-                  <button className={`btn sm ${showAll ? '' : 'ghost'}`} title="Edges already implied by a longer path (A→B→C hides A→C)" onClick={() => setShowAll((v) => !v)}>
-                    {showAll ? '✓ ' : ''}All edges
-                  </button>
-                )}
-              </div>
-              <form
-                className="card ask-diagram"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  askDiagram(q);
-                }}
-              >
-                <input className="input" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Ask the diagram, e.g. what happens on login?" aria-label="Ask the diagram" />
-                <button className="btn sm primary" disabled={!q.trim() || ans?.running}>Show me</button>
-              </form>
-            </>
+            <form
+              className="card ask-diagram"
+              onSubmit={(e) => {
+                e.preventDefault();
+                askDiagram(q);
+              }}
+            >
+              <input className="input" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Ask the diagram, e.g. what happens on login?" aria-label="Ask the diagram" />
+              <button className="btn sm primary" disabled={!q.trim() || ans?.running}>Show me</button>
+            </form>
           )}
-          <div className="card">
-            <button className="btn sm ghost" onClick={() => setDir((d) => (d === 'RIGHT' ? 'DOWN' : 'RIGHT'))} title="Toggle layout direction">
-              {dir === 'RIGHT' ? '⇢ Horizontal' : '⇣ Vertical'}
-            </button>
-            <button className="btn sm ghost" onClick={() => setSquare((v) => !v)} title={square ? 'Switch to curved edges' : 'Switch to straight edges with right-angle turns (compact)'}>
-              {square ? '┐ Square edges' : '∿ Curved edges'}
-            </button>
-          </div>
+          <div className="grow" />
+          <ViewMenu
+            drill={Boolean(drill)}
+            types={types}
+            hidden={hidden}
+            onToggleType={(t) => setHidden((h) => { const n = new Set(h); n.has(t) ? n.delete(t) : n.add(t); return n; })}
+            showHubs={showHubs}
+            onShowHubs={setShowHubs}
+            hiddenHubs={visible.hiddenHubs}
+            showAll={showAll}
+            onShowAll={setShowAll}
+            hiddenRedundant={visible.hiddenRedundant}
+            dir={dir}
+            onDir={setDir}
+            square={square}
+            onSquare={setSquare}
+            onReset={resetView}
+          />
         </div>
         <ReactFlow
           nodes={displayNodes}
@@ -548,8 +682,14 @@ function Diagram({ arch }: { arch: Architecture }) {
           onNodeDoubleClick={(_, n) => {
             if (drill) return;
             const c = visible.comps.find((x) => x.id === n.id);
-            if (c?.hasChildren) toggle(c.id);
-            else if (c?.paths.length) setDrill(c);
+            if (!c) return;
+            const own = c.context && !c.hasChildren && focus.includes(c.id);
+            // Drill into a box with something inside; a context box for an ancestor's own files goes back up to it.
+            if (own) setFocus(ancestry(arch, c.id).slice(0, -1));
+            else if (c.hasChildren) {
+              setFocus(ancestry(arch, c.id));
+              setSel(null);
+            } else if (c.paths.length) setDrill(c);
           }}
           onEdgeClick={onEdgeClick}
           onPaneClick={() => {
@@ -563,8 +703,12 @@ function Diagram({ arch }: { arch: Architecture }) {
           proOptions={{ hideAttribution: true }}
         >
           <Background gap={20} size={1} color="var(--border)" />
-          <Controls showInteractive={false} />
         </ReactFlow>
+        <div className="zoom-controls card" role="group" aria-label="Zoom">
+          <button className="btn sm ghost icon" onClick={zoomIn} title="Zoom in (+)" aria-label="Zoom in">＋</button>
+          <button className="btn sm ghost icon" onClick={zoomOut} title="Zoom out (−)" aria-label="Zoom out">－</button>
+          <button className="btn sm ghost icon" onClick={fit} title="Fit to screen (0)" aria-label="Fit to screen">⤢</button>
+        </div>
         {!drill && stop && (
           <div className="tour card">
             <div className="row">
@@ -578,18 +722,21 @@ function Diagram({ arch }: { arch: Architecture }) {
           </div>
         )}
         {!drill && !stop && (
-          <div className="legend card">
-            {Object.entries({ calls: 'in-process call', http: 'network / HTTP', db: 'database', queue: 'async / queue' }).map(([k, label]) => {
-              const st = KIND_STYLE[k as keyof typeof KIND_STYLE];
-              return (
-                <span key={k}>
-                  <svg width="26" height="8"><line x1="0" y1="4" x2="26" y2="4" stroke={st.color} strokeWidth="2" strokeDasharray={k === 'queue' ? '6 4' : st.dash} /></svg>
-                  {label}
-                </span>
-              );
-            })}
-            <span className="muted">Thicker arrows stand for more imports or calls. Click a box or arrow for details; ⊕ or double-click opens a box, and a box with nothing inside shows its files.</span>
-          </div>
+          <details className="legend card">
+            <summary title="Click a box or arrow for details. Double-click a box to open it; a box with nothing inside shows its files.">Legend</summary>
+            <div className="legend-body">
+              {Object.entries({ calls: 'in-process call', http: 'network / HTTP', db: 'database', queue: 'async / queue' }).map(([k, label]) => {
+                const st = KIND_STYLE[k as keyof typeof KIND_STYLE];
+                return (
+                  <span key={k}>
+                    <svg width="26" height="8"><line x1="0" y1="4" x2="26" y2="4" stroke={st.color} strokeWidth="2" strokeDasharray={k === 'queue' ? '6 4' : st.dash} /></svg>
+                    {label}
+                  </span>
+                );
+              })}
+              <span className="muted">Thicker arrows stand for more imports or calls. Double-click a box to open it (⊕ opens it in place); faded boxes are outside the part you opened.</span>
+            </div>
+          </details>
         )}
       </div>
       {!drill && sel?.kind === 'overview' && <OverviewPanel arch={shownArch} onClose={() => setSel(null)} onSelect={(id) => setSel({ kind: 'component', id })} onAsk={(question) => { setQ(question); askDiagram(question); }} />}
@@ -635,7 +782,7 @@ function Diagram({ arch }: { arch: Architecture }) {
       {!drill && comp && (
         <ComponentPanel comp={comp} arch={shownArch} onClose={() => setSel(null)} onSelectConnection={(id) => setSel({ kind: 'connection', id })} onDrill={() => setDrill(comp)} />
       )}
-      {!drill && conn && <ConnectionPanel conn={conn} arch={shownArch} expanded={expanded} onClose={() => setSel(null)} onSelectComponent={(id) => setSel({ kind: 'component', id })} />}
+      {!drill && conn && <ConnectionPanel conn={conn} arch={shownArch} expanded={expanded} focus={focusId} onClose={() => setSel(null)} onSelectComponent={(id) => setSel({ kind: 'component', id })} />}
     </>
   );
 }
@@ -655,7 +802,7 @@ export function ArchDiagram() {
   return (
     <div className="arch-shell">
       <div className="arch-top">
-        <span className="muted small">{arch.components.filter((c) => !c.parentId).length} top-level components · {arch.components.length} in total, from static analysis</span>
+        <span className="muted small">{arch.components.filter((c) => !c.parentId).length} top-level components · {arch.components.length} in total, from static analysis · double-click a box to open it</span>
       </div>
       <div className="arch-body">
         <ReactFlowProvider>

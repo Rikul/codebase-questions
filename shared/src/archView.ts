@@ -9,6 +9,8 @@ export interface ViewComponent extends Component {
   container: boolean;
   hasChildren: boolean;
   depth: number;
+  /** Shown only for context while drilled into another component: a neighbour outside the focus. */
+  context?: boolean;
 }
 
 export interface ViewConnection extends Connection {
@@ -85,6 +87,13 @@ export function viewArchitecture(arch: Architecture, expanded: Set<string>): Arc
   };
   for (const c of arch.components) if (!c.parentId || !ids.has(c.parentId)) walk(c, 0);
 
+  const connections = liftConnections(arch, visibleOf, byId);
+  flagClutter(components, connections);
+  return { overview: arch.overview, components, connections, visibleOf };
+}
+
+/** Stored connections lifted to the visible components that stand in for their ends, and merged. */
+function liftConnections(arch: Architecture, visibleOf: Map<string, string>, byId: Map<string, Component>, keep?: (from: string, to: string) => boolean): ViewConnection[] {
   const isAncestor = (a: string, b: string) => {
     for (let p = byId.get(b)?.parentId; p; p = byId.get(p)?.parentId) if (p === a) return true;
     return false;
@@ -94,13 +103,95 @@ export function viewArchitecture(arch: Architecture, expanded: Set<string>): Arc
   for (const e of arch.connections) {
     const from = visibleOf.get(e.from);
     const to = visibleOf.get(e.to);
-    if (!from || !to || from === to || isAncestor(from, to) || isAncestor(to, from)) continue;
+    if (!from || !to || from === to) continue;
+    if (keep ? !keep(from, to) : isAncestor(from, to) || isAncestor(to, from)) continue;
     const key = `${from}\0${to}\0${e.kind}`;
     (groups.get(key) ?? groups.set(key, { from, to, kind: e.kind, items: [] }).get(key)!).items.push(e);
   }
-  const connections = [...groups.values()].map((g) => merge(g.items, g.from, g.to, g.kind, name));
+  return [...groups.values()].map((g) => merge(g.items, g.from, g.to, g.kind, name));
+}
+
+/** Ids from the top level down to `id` (inclusive). */
+export function ancestry(arch: Architecture, id: string): string[] {
+  const byId = new Map(arch.components.map((c) => [c.id, c]));
+  const out: string[] = [];
+  for (let c = byId.get(id); c && !out.includes(c.id); c = c.parentId ? byId.get(c.parentId) : undefined) out.unshift(c.id);
+  return out;
+}
+
+/**
+ * The diagram drilled into `focusId`: only its children are shown (opened up per `expanded`), plus
+ * faded context boxes for the components outside it that it talks to. A context box is the nearest
+ * component on the way up that is not an ancestor of the focus (a sibling of the focus or of one of
+ * its ancestors); an ancestor's own files (and the focus's own files) show as that ancestor.
+ */
+export function focusView(arch: Architecture, focusId: string | null | undefined, expanded: Set<string>): ArchView {
+  const kids = childIndex(arch);
+  const byId = new Map(arch.components.map((c) => [c.id, c]));
+  if (!focusId || !byId.has(focusId) || !(kids.get(focusId)?.length)) return viewArchitecture(arch, expanded);
+  const chain = ancestry(arch, focusId);
+  const inChain = new Set(chain);
+  const components: ViewComponent[] = [];
+  const visibleOf = new Map<string, string>();
+  const inside = new Set<string>();
+  const walk = (c: Component, depth: number) => {
+    const ch = kids.get(c.id) ?? [];
+    const container = ch.length > 0 && expanded.has(c.id);
+    const shown = depth === 0 ? { ...c, parentId: undefined } : c;
+    components.push({ ...shown, container, hasChildren: ch.length > 0, depth });
+    visibleOf.set(c.id, c.id);
+    inside.add(c.id);
+    if (container) for (const k of ch) walk(k, depth + 1);
+    else for (const d of descendants(arch, c.id, kids)) if (d !== c.id) visibleOf.set(d, c.id), inside.add(d);
+  };
+  for (const k of kids.get(focusId)!) walk(k, 0);
+
+  // Context: everything outside the focus collapses into the nearest non-ancestor (or into the ancestor itself for its own files).
+  const ctxIds = new Set<string>();
+  const ids = new Set(arch.components.map((c) => c.id));
+  const tops = arch.components.filter((c) => !c.parentId || !ids.has(c.parentId));
+  const levels = [tops, ...chain.map((id) => kids.get(id) ?? [])];
+  for (const level of levels) {
+    for (const c of level) {
+      if (inside.has(c.id)) continue;
+      if (inChain.has(c.id)) {
+        visibleOf.set(c.id, c.id);
+        ctxIds.add(c.id);
+        continue;
+      }
+      for (const d of descendants(arch, c.id, kids)) visibleOf.set(d, c.id);
+      ctxIds.add(c.id);
+    }
+  }
+  const isAncestor = (a: string, b: string) => {
+    for (let p = byId.get(b)?.parentId; p; p = byId.get(p)?.parentId) if (p === a) return true;
+    return false;
+  };
+  const connections = liftConnections(arch, visibleOf, byId, (from, to) => {
+    const a = inside.has(from);
+    const b = inside.has(to);
+    if (!a && !b) return false;
+    return !(a && b && (isAncestor(from, to) || isAncestor(to, from)));
+  });
+  const linked = new Set(connections.flatMap((e) => [e.from, e.to]));
+  for (const id of ctxIds) {
+    if (!linked.has(id)) continue;
+    const c = byId.get(id)!;
+    const own = inChain.has(id);
+    components.push({ ...c, parentId: undefined, name: own ? `${c.name} (own files)` : c.name, ...(own && c.label ? { label: `${c.label} (own files)` } : {}), container: false, hasChildren: !own && Boolean(kids.get(id)?.length), depth: 0, context: true });
+  }
   flagClutter(components, connections);
   return { overview: arch.overview, components, connections, visibleOf };
+}
+
+/** The focus stack (top level first) that shows all of `ids`: their deepest common ancestor above them. */
+export function focusFor(arch: Architecture, ids: string[]): string[] {
+  const chains = ids.map((id) => ancestry(arch, id)).filter((c) => c.length);
+  if (!chains.length) return [];
+  // Each id must be a child of the focus or deeper, so the focus is above every id.
+  const common: string[] = [];
+  for (let i = 0; chains.every((c) => i < c.length - 1 && c[i] === chains[0][i]); i++) common.push(chains[0][i]);
+  return common;
 }
 
 /** Mark import edges into widely used modules (hub) and edges implied by longer paths (redundant). */

@@ -174,6 +174,8 @@ export function focusView(arch: Architecture, focusId: string | null | undefined
     return !(a && b && (isAncestor(from, to) || isAncestor(to, from)));
   });
   const linked = new Set(connections.flatMap((e) => [e.from, e.to]));
+  // Context boxes are drawn only when connected; nothing may map to one that is not drawn.
+  for (const [id, shown] of visibleOf) if (ctxIds.has(shown) && !linked.has(shown)) visibleOf.delete(id);
   for (const id of ctxIds) {
     if (!linked.has(id)) continue;
     const c = byId.get(id)!;

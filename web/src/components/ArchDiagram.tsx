@@ -388,7 +388,8 @@ function Diagram({ arch }: { arch: Architecture }) {
       if (!ids.length) return;
       setFocus((f) => {
         const top = f[f.length - 1];
-        if (!top || ids.every((id) => ancestry(arch, id).slice(0, -1).includes(top))) return f;
+        // The opened component itself and anything inside it are already on screen.
+        if (!top || ids.every((id) => id === top || ancestry(arch, id).slice(0, -1).includes(top))) return f;
         const next = focusFor(arch, ids);
         return next.join() === f.join() ? f : next;
       });
@@ -622,11 +623,20 @@ function Diagram({ arch }: { arch: Architecture }) {
       <div className="diagram-wrap">
         <div className="diagram-toolbar">
           <nav className="card crumbs" aria-label="Where you are in the diagram">
-            <button className={`crumb ${!focus.length && !drill ? 'current' : ''}`} onClick={() => goTo(0)} title="Top level">All</button>
+            {!focus.length && !drill ? (
+              <span className="crumb current" aria-current="page">All</span>
+            ) : (
+              <button className="crumb" onClick={() => goTo(0)} title="Top level">All</button>
+            )}
             {focus.map((id, i) => (
               <span key={id} className="crumb-step">
                 <span className="sep">›</span>
-                <button className={`crumb ${i === focus.length - 1 && !drill ? 'current' : ''}`} onClick={() => goTo(i + 1)}>{title(id)}</button>
+                {/* The opened level is not a link; while its file list shows, clicking it goes back to its boxes. */}
+                {i === focus.length - 1 && !drill ? (
+                  <span className="crumb current" aria-current="page">{title(id)}</span>
+                ) : (
+                  <button className="crumb" onClick={() => goTo(i + 1)}>{title(id)}</button>
+                )}
               </span>
             ))}
             {drill && (

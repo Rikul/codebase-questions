@@ -172,6 +172,11 @@ describe('architecture views', () => {
     expect(v.connections.find((e) => e.from === 'a2' && e.to === 'b')!.weight).toBe(3);
     expect(v.connections.some((e) => e.from === 'a1' && e.to === 'a2')).toBe(true);
     expect(v.connections.some((e) => !['a1', 'a2'].includes(e.from) && !['a1', 'a2'].includes(e.to))).toBe(false);
+    // Every component an outside id maps to is drawn: unconnected context (c, d, the focus itself) maps to nothing.
+    const drawn = new Set(v.components.map((c) => c.id));
+    for (const shown of v.visibleOf.values()) expect(drawn.has(shown)).toBe(true);
+    expect(v.visibleOf.has('a')).toBe(false);
+    expect(v.visibleOf.has('c')).toBe(false);
     // A leaf or unknown focus falls back to the normal view.
     expect(focusView(arch, 'a1', new Set()).components.map((c) => c.id)).toEqual(viewArchitecture(arch, new Set()).components.map((c) => c.id));
   });

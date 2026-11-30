@@ -166,7 +166,7 @@ export function buildHierarchy(files: FileIn[], extraWorkspaceRoot = false, edge
     };
     // First join the pairs most tied by imports, relative to their sizes (average linkage), so related
     // directories gather together without one cluster swallowing the rest. Then, with no imports
-    // left to go by, merge the smallest cluster with its neighbour in name order.
+    // left to go by, merge the smallest cluster into a small one of the same role.
     while (clusters.length > MAX_CHILDREN) {
       let best: [Cluster, Cluster] | null = null;
       let bestScore = 0;
@@ -181,18 +181,12 @@ export function buildHierarchy(files: FileIn[], extraWorkspaceRoot = false, edge
         merge(best[0], best[1]);
         continue;
       }
-      const small = clusters.reduce((m, c) => (c.size < m.size || (c.size === m.size && c.first > m.first) ? c : m));
-      const alike = clusters.filter((c) => c !== small && c.role === small.role);
-      if (alike.length) {
-        merge(alike.reduce((m, c) => (c.size < m.size ? c : m)), small);
-        continue;
-      }
-      const sorted = [...clusters].sort((x, y) => x.first - y.first);
-      const i = sorted.indexOf(small);
-      const prev = sorted[i - 1];
-      const next = sorted[i + 1];
-      const into = !prev ? next : !next ? prev : prev.size <= next.size ? prev : next;
-      into.role = into.role === small.role ? into.role : 'code';
+      // There are more clusters than MAX_CHILDREN and only three roles, so some role always has two
+      // or more: merge within a role, never test or tooling folders into application code.
+      const peers = (c: Cluster) => clusters.filter((o) => o !== c && o.role === c.role);
+      const small = clusters.filter((c) => peers(c).length).reduce((m, c) => (c.size < m.size || (c.size === m.size && c.first > m.first) ? c : m));
+      // Into the smallest peer, nearest in name order on a tie.
+      const into = peers(small).reduce((m, c) => (c.size < m.size || (c.size === m.size && Math.abs(c.first - small.first) < Math.abs(m.first - small.first)) ? c : m));
       merge(into, small);
     }
     clusters.sort((a, b) => a.first - b.first);

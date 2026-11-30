@@ -54,6 +54,16 @@ describe('component hierarchy', () => {
     expect(flatten(tree[1].children).map(({ node }) => node.path)).toEqual(expect.arrayContaining(['web/src/components', 'web/src/pages']));
   });
 
+  it('never groups a tests or tooling folder with application code', () => {
+    // Nine siblings with no imports between them: eight code folders and one tests folder.
+    const files = [...'abcdefgh'].flatMap((d) => [0, 1, 2, 3].map((j) => ts(`${d}/m${j}.ts`))).concat([ts('tests/x.ts')]);
+    const tree = buildHierarchy(files);
+    expect(tree.length).toBeLessThanOrEqual(MAX_CHILDREN);
+    const tests = flatten(tree).find(({ node }) => node.path === 'tests')!;
+    expect(tests.parent).toBeNull();
+    for (const { node } of flatten(tree)) if (node.kind === 'group') expect(node.paths).not.toContain('tests');
+  });
+
   it('caps each level at a few boxes, grouping directories that import each other', () => {
     // 30 feature folders; features 0-9 import each other, as do 10-19.
     const files = Array.from({ length: 30 }, (_, i) => [0, 1, 2].map((j) => ts(`src/features/f${String(i).padStart(2, '0')}/m${j}.ts`))).flat();

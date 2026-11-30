@@ -94,7 +94,7 @@ export function staticArchitecture(ctx: RepoContext): { architecture: Architectu
     const exported = topFiles.flatMap((f) => (ctx.facts.get(f)?.symbols ?? []).filter((s) => s.exported).map((s) => s.name)).slice(0, 5);
     const where =
       node.kind === 'group'
-        ? `in ${node.children.length} related directories${node.path ? ` under \`${node.path}/\`` : ''} (grouped because they import each other or sit side by side)`
+        ? `in ${node.paths?.length ?? node.children.length} related directories${node.path ? ` under \`${node.path}/\`` : ''} (grouped because they import each other or sit side by side)`
         : node.path ? `under \`${node.path}/\`` : 'at the repository root';
     const what = node.kind === 'package' ? `Package${node.name !== node.path ? ` \`${node.name}\`` : ''} with ${codeFiles.length}` : `${codeFiles.length}`;
     return {

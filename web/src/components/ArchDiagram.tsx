@@ -391,8 +391,11 @@ function Diagram({ arch }: { arch: Architecture }) {
       if (!ids.length) return;
       setFocus((f) => {
         const top = f[f.length - 1];
-        // The opened component itself and anything inside it are already on screen.
-        if (!top || ids.every((id) => id === top || ancestry(arch, id).slice(0, -1).includes(top))) return f;
+        // Stay drilled in when everything named is inside the opened component. Naming the opened
+        // component too is fine as long as something inside it is named (that is what gets lit), but
+        // naming only the opened component steps out a level so its own box is drawn.
+        const inside = (id: string) => ancestry(arch, id).slice(0, -1).includes(top);
+        if (!top || (ids.every((id) => id === top || inside(id)) && ids.some(inside))) return f;
         const next = focusFor(arch, ids);
         return next.join() === f.join() ? f : next;
       });

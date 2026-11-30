@@ -234,11 +234,19 @@ export function ConnectionPanel({
   const [snips, setSnips] = useState<Snip[] | null>(null);
   useEffect(() => {
     setSnips(null);
+    // Ignore a slow answer for a previous arrow or view.
+    let cancelled = false;
     const params = new URLSearchParams();
     if (expanded) params.set('expanded', [...expanded].join(','));
     if (focus) params.set('focus', focus);
     const q = params.toString() ? `?${params}` : '';
-    api<{ snippets: Snip[] }>(`/repos/${repo.id}/connections/${encodeURIComponent(conn.id)}${q}`).then((r) => setSnips(r.snippets), () => setSnips([]));
+    api<{ snippets: Snip[] }>(`/repos/${repo.id}/connections/${encodeURIComponent(conn.id)}${q}`).then(
+      (r) => !cancelled && setSnips(r.snippets),
+      () => !cancelled && setSnips([]),
+    );
+    return () => {
+      cancelled = true;
+    };
   }, [repo.id, conn.id, expanded, focus]);
   const from = arch.components.find((c) => c.id === conn.from);
   const to = arch.components.find((c) => c.id === conn.to);

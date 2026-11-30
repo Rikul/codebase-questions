@@ -413,6 +413,7 @@ function Diagram({ arch }: { arch: Architecture }) {
   };
   const goTo = (depth: number) => {
     setDrill(null);
+    setSel((x) => (x?.kind === 'component' || x?.kind === 'connection' ? null : x));
     setFocus((f) => f.slice(0, depth));
   };
 

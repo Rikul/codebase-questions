@@ -129,7 +129,8 @@ export function buildHierarchy(files: FileIn[], extraWorkspaceRoot = false, edge
       return roles.size === 1 ? [...roles][0] : 'code';
     }
     if (/(^|\/)(tests?|__tests__|spec|e2e|fixtures)(\/|$)/i.test(n.path)) return 'test';
-    if (!n.path) return 'meta';
+    // The repo root's own files: code if any of them is code (e.g. a root index.ts), else tooling.
+    if (!n.path) return n.ownFiles.some((p) => byPath.has(p) && isCode(byPath.get(p)!)) ? 'code' : 'meta';
     // Tooling is decided by the first folder below the repo or the enclosing package (docs/,
     // scripts/, examples/with-nextjs), so app folders such as server/src/config stay code.
     const owner = [...pkgs.keys()].filter((d) => d && d !== n.path && under(n.path, d)).sort((a, b) => b.length - a.length)[0];

@@ -103,6 +103,20 @@ describe('component hierarchy', () => {
     }
   });
 
+  it('keeps code at the repository root apart from tooling folders', () => {
+    // A root index.ts next to many code folders and tiny docs/scripts/examples folders.
+    const files = [
+      ts('index.ts'),
+      ...'abcdefghij'.split('').flatMap((d) => [0, 1, 2, 3].map((j) => ts(`${d}/m${j}.ts`))),
+      ...['docs', 'scripts', 'examples'].map((d) => ts(`${d}/x.ts`)),
+    ];
+    const all = flatten(buildHierarchy(files));
+    const root = all.find(({ node }) => node.ownFiles.includes('index.ts'))!;
+    const dirsOf = (n: (typeof all)[number]['node']): string[] => (n.kind === 'group' ? n.children.flatMap(dirsOf) : [n.path]);
+    for (const { node } of all) if (node.kind === 'group' && dirsOf(node).includes('')) expect(dirsOf(node).some((d) => ['docs', 'scripts', 'examples'].includes(d))).toBe(false);
+    expect(root.node.path).toBe('');
+  });
+
   it('caps each level at a few boxes, grouping directories that import each other', () => {
     // 30 feature folders; features 0-9 import each other, as do 10-19.
     const files = Array.from({ length: 30 }, (_, i) => [0, 1, 2].map((j) => ts(`src/features/f${String(i).padStart(2, '0')}/m${j}.ts`))).flat();

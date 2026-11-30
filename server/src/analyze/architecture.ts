@@ -74,7 +74,8 @@ export function staticArchitecture(ctx: RepoContext): { architecture: Architectu
       }
       type = [...votes].sort((a, b) => b[1] - a[1])[0]?.[0] ?? 'service';
     } else {
-      const base = parent?.kind === 'group' ? parent.path : parent?.path;
+      // A group's path is its members' common parent directory, so it works as the base too.
+      const base = parent?.path;
       const ownName = parent && base !== undefined && node.path.startsWith(base ? base + '/' : '') ? node.path.slice(base ? base.length + 1 : 0) : node.path;
       type = guessType(ctx, node.path, ownName || '(root)', filesUnder(node));
     }

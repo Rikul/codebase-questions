@@ -378,6 +378,9 @@ function Diagram({ arch }: { arch: Architecture }) {
   useEffect(() => {
     setExpanded(defaultExpanded(arch));
     setFocus([]);
+    // A file list or selection from the previous tree may name components that are gone.
+    setDrill(null);
+    setSel((x) => (x?.kind === 'component' || x?.kind === 'connection' ? null : x));
   }, [treeSig]);
   const toggle = useCallback((id: string) => setExpanded((x) => { const n = new Set(x); n.has(id) ? n.delete(id) : n.add(id); return n; }), []);
   const focusId = focus.length ? focus[focus.length - 1] : null;

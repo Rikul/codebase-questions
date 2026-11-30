@@ -2,7 +2,7 @@ import express from 'express';
 import type { Request, Response } from 'express';
 import multer from 'multer';
 import type { AskEvent, AskRequest, Category, CommitType, JobEvent, SizeBucket } from '@cq/shared';
-import { CategorySchema, defaultExpanded, descendants, findConnection, viewArchitecture } from '@cq/shared';
+import { CategorySchema, defaultExpanded, descendants, findConnection, focusView } from '@cq/shared';
 import { z } from 'zod';
 import type { Auth } from '../auth.js';
 import { COOKIE_NAME, mintCode } from '../auth.js';
@@ -266,13 +266,15 @@ export function apiRouter(db: DB, llm: LLMProvider, embeddings: EmbeddingProvide
     const arch = getArchitecture(db, req.params.id);
     // A diagram edge id names the pair of *visible* components; what it stands for depends on which
     // components the viewer has expanded (a collapsed one merges its descendants' links). The client
-    // sends its expanded set so the edge resolves exactly as drawn; without it, use the default view.
+    // sends its expanded set (and the component it is drilled into) so the edge resolves exactly as
+    // drawn; without them, use the default view.
     const ids = new Set(arch.components.map((c) => c.id));
     const expanded =
       typeof req.query.expanded === 'string'
         ? new Set(req.query.expanded.split(',').filter((id) => ids.has(id)))
         : defaultExpanded(arch);
-    const e = viewArchitecture(arch, expanded).connections.find((x) => x.id === req.params.eid) ?? findConnection(arch, req.params.eid);
+    const focus = typeof req.query.focus === 'string' && ids.has(req.query.focus) ? req.query.focus : null;
+    const e = focusView(arch, focus, expanded).connections.find((x) => x.id === req.params.eid) ?? findConnection(arch, req.params.eid);
     if (!e) return void res.status(404).json({ error: 'Connection not found' });
     const snippets = e.evidence.slice(0, 6).map((ev) => ({ ...snippet(db, req.params.id, ev.path, ev.startLine, ev.endLine), note: ev.note ?? null })).filter((s) => s.code != null);
     res.json({ connection: e, from: arch.components.find((c) => c.id === e.from), to: arch.components.find((c) => c.id === e.to), snippets });

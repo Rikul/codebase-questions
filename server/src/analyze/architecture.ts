@@ -1,6 +1,6 @@
 import type { Architecture, Component, ComponentType, Connection, ConnectionKind, Layer } from '@cq/shared';
 import { connectionId } from '@cq/shared';
-import { buildHierarchy, filesUnder, flatten } from '../ingest/hierarchy.js';
+import { buildHierarchy, filesUnder, flatten, type HierNode } from '../ingest/hierarchy.js';
 import { linkHttpCalls } from '../ingest/http.js';
 import type { RepoContext } from './context.js';
 import { entryPoints, isCode, readmeIntro } from './context.js';
@@ -50,24 +50,52 @@ function guessType(ctx: RepoContext, fullPath: string, ownName: string, files: s
 
 /** The diagram, plus which component owns each file (the deepest component containing it). */
 export function staticArchitecture(ctx: RepoContext): { architecture: Architecture; owner: Map<string, string> } {
-  const tree = buildHierarchy(ctx.files);
+  const tree = buildHierarchy(ctx.files, false, ctx.graph.edges);
   const flat = flatten(tree);
   const owner = new Map<string, string>();
   for (const { node } of flat) for (const f of node.ownFiles) owner.set(f, node.id);
   const pathOf = new Map(flat.map(({ node }) => [node.id, node.path]));
   const label = (id: string) => (pathOf.get(id) ? `\`${pathOf.get(id)}\`` : 'the project root');
 
+  // Open the top level on first view only while that keeps the diagram small.
+  const expandTop = tree.length <= 3 && tree.reduce((n, t) => n + Math.max(1, t.children.length), 0) <= 14;
+  // A group of directories takes the type most of its code has.
+  const typeOf = new Map<string, ComponentType>();
+  const nodeType = (node: HierNode, parent: HierNode | null): ComponentType => {
+    const known = typeOf.get(node.id);
+    if (known) return known;
+    let type: ComponentType;
+    if (node.kind === 'group') {
+      const votes = new Map<ComponentType, number>();
+      for (const c of node.children) {
+        const t = nodeType(c, node);
+        // Tests only decide the type of a group that is all tests (test types are hidden by default).
+        votes.set(t, (votes.get(t) ?? 0) + (filesUnder(c).filter((f) => isCode(ctx.fileByPath.get(f)!)).length + 0.5) * (t === 'test' ? 0.01 : 1));
+      }
+      type = [...votes].sort((a, b) => b[1] - a[1])[0]?.[0] ?? 'service';
+    } else {
+      // A group's path is its members' common parent directory, so it works as the base too.
+      const base = parent?.path;
+      const ownName = parent && base !== undefined && node.path.startsWith(base ? base + '/' : '') ? node.path.slice(base ? base.length + 1 : 0) : node.path;
+      type = guessType(ctx, node.path, ownName || '(root)', filesUnder(node));
+    }
+    typeOf.set(node.id, type);
+    return type;
+  };
+
   const components: Component[] = flat.map(({ node, parent }) => {
     const files = filesUnder(node);
     const codeFiles = files.filter((f) => isCode(ctx.fileByPath.get(f)!));
-    const ownName = parent && node.path.startsWith(parent.path + '/') ? node.path.slice(parent.path.length + 1) : node.path;
-    const type = guessType(ctx, node.path, ownName || '(root)', files);
+    const type = nodeType(node, parent);
     const nonTest = codeFiles.filter((f) => !ctx.facts.get(f)?.isTest);
     const topFiles = [...(nonTest.length ? nonTest : codeFiles)]
       .sort((a, b) => (ctx.centrality.get(b) ?? 0) - (ctx.centrality.get(a) ?? 0) || ctx.fileByPath.get(b)!.lines - ctx.fileByPath.get(a)!.lines)
       .slice(0, 3);
     const exported = topFiles.flatMap((f) => (ctx.facts.get(f)?.symbols ?? []).filter((s) => s.exported).map((s) => s.name)).slice(0, 5);
-    const where = node.path ? `under \`${node.path}/\`` : 'at the repository root';
+    const where =
+      node.kind === 'group'
+        ? `in ${node.paths?.length ?? node.children.length} related directories${node.path ? ` under \`${node.path}/\`` : ''} (grouped because they import each other or sit side by side)`
+        : node.path ? `under \`${node.path}/\`` : 'at the repository root';
     const what = node.kind === 'package' ? `Package${node.name !== node.path ? ` \`${node.name}\`` : ''} with ${codeFiles.length}` : `${codeFiles.length}`;
     return {
       id: node.id,
@@ -75,13 +103,13 @@ export function staticArchitecture(ctx: RepoContext): { architecture: Architectu
       type,
       description: `${what} code file${codeFiles.length === 1 ? '' : 's'} ${where}${topFiles.length ? `; main: ${topFiles.map((f) => `\`${f.split('/').pop()}\``).join(', ')}` : ''}${exported.length ? `. Defines ${exported.join(', ')}` : ''}.`,
       responsibilities: topFiles.map((f) => `${f.split('/').pop()}: ${(ctx.summaries.get(f) ?? '').slice(0, 140)}`),
-      paths: node.path ? [node.path] : [],
+      paths: node.paths ?? (node.path ? [node.path] : []),
       layer: LAYER_OF[type],
       keyFiles: topFiles,
       entryPoints: files.filter((f) => ctx.facts.get(f)?.isEntry && !ctx.facts.get(f)?.isTest).slice(0, 4),
       techStack: [...new Set(files.flatMap((f) => [...(ctx.graph.external.get(f) ?? [])]))].slice(0, 6),
       ...(parent ? { parentId: parent.id } : {}),
-      ...(node.kind === 'package' && !parent ? { expandByDefault: true } : {}),
+      ...(expandTop && !parent && node.children.length ? { expandByDefault: true } : {}),
     };
   });
 
@@ -193,7 +221,7 @@ export function staticArchitecture(ctx: RepoContext): { architecture: Architectu
   const packages = tree.filter((n) => n.kind === 'package').length;
   const eps = entryPoints(ctx);
   const overview = [
-    `**${ctx.repoName}** contains ${ctx.files.length} files${packages ? ` in ${packages} package${packages > 1 ? 's' : ''}` : ''}, shown as ${top} top-level component${top > 1 ? 's' : ''}. Expand a component to see the modules and directories inside it.`,
+    `**${ctx.repoName}** contains ${ctx.files.length} files${packages ? ` in ${packages} package${packages > 1 ? 's' : ''}` : ''}, shown as ${top} top-level component${top > 1 ? 's' : ''}. Double-click a component to open it and see the modules and directories inside; related directories are gathered into groups so each level stays small.`,
     http.size ? `Client code calls the server over HTTP in ${http.size} place${http.size > 1 ? 's' : ''} (matched from API paths in the code to the routes that handle them).` : '',
     eps.length ? `Entry points: ${eps.slice(0, 6).map((e) => `\`${e}\``).join(', ')}.` : '',
     ctx.readme ? `From the README:\n\n> ${readmeIntro(ctx.readme)}` : '',

@@ -149,7 +149,7 @@ export function buildImportGraph(
 
 // ---------- Module grouping ----------
 
-const CONTAINER_DIRS = new Set(['src', 'lib', 'app', 'apps', 'packages', 'services', 'internal', 'pkg', 'cmd', 'modules', 'crates', 'libs', 'source', 'main', 'java', 'kotlin', 'python', 'go']);
+export const CONTAINER_DIRS = new Set(['src', 'lib', 'app', 'apps', 'packages', 'services', 'internal', 'pkg', 'cmd', 'modules', 'crates', 'libs', 'source', 'main', 'java', 'kotlin', 'python', 'go']);
 const NON_CODE_LANGS = new Set(['markdown', 'mdx', 'text', 'rst', 'json', 'jsonc', 'yaml', 'toml', 'ini', 'xml', 'dotenv', 'html', 'css', 'scss', 'less']);
 
 export interface ModuleGroup {

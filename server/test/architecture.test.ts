@@ -1,10 +1,10 @@
 import path from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { Architecture } from '@cq/shared';
-import { defaultExpanded, defaultView, findConnection, viewArchitecture } from '@cq/shared';
+import { ancestry, defaultExpanded, defaultView, findConnection, focusFor, focusView, viewArchitecture } from '@cq/shared';
 import { openDb } from '../src/db/index.js';
 import { exportProject, importProject } from '../src/export/export.js';
-import { buildHierarchy, flatten } from '../src/ingest/hierarchy.js';
+import { buildHierarchy, flatten, MAX_CHILDREN } from '../src/ingest/hierarchy.js';
 import { linkHttpCalls, pathMatches, pathSegments } from '../src/ingest/http.js';
 import { parseFile } from '../src/ingest/parse.js';
 import { analyzeDirectory } from '../src/ingest/pipeline.js';
@@ -37,11 +37,105 @@ describe('component hierarchy', () => {
   it('uses modules as the top level for a single package, nesting subdirectories', () => {
     const tree = buildHierarchy([
       { path: 'package.json', lang: 'json', content: '{"name":"app"}' },
-      ts('src/index.ts'), ts('src/routes/users.ts'), ts('src/routes/admin/x.ts'), ts('src/routes/admin/y.ts'), ts('src/db/client.ts'), ts('lib/util.ts'),
+      ts('src/index.ts'), ts('src/routes/users.ts'), ts('src/routes/posts.ts'), ts('src/routes/admin/x.ts'), ts('src/routes/admin/y.ts'), ts('src/db/client.ts'), ts('lib/util.ts'),
     ]);
     expect(tree.every((n) => n.kind !== 'package')).toBe(true);
     const routes = flatten(tree).find(({ node }) => node.path === 'src/routes')!.node;
     expect(routes.children.map((c) => c.path)).toEqual(['src/routes/admin']);
+  });
+
+  it('keeps a lone source folder of plain files as a component with a path', () => {
+    const tree = buildHierarchy([{ path: 'package.json', lang: 'json', content: '{"name":"app"}' }, ts('src/index.ts'), ts('src/utils.ts')]);
+    const owner = flatten(tree).find(({ node }) => node.ownFiles.includes('src/index.ts'))!.node;
+    expect(owner.path).toBe('src');
+  });
+
+  it('keeps nested directories under their parents instead of making them peers', () => {
+    const tree = buildHierarchy([
+      ts('server/src/index.ts'), ts('server/src/routes/a.ts'), ts('server/src/routes/b.ts'), ts('server/src/db/a.ts'), ts('server/src/db/b.ts'),
+      ts('web/src/main.tsx'), ts('web/src/components/A.tsx'), ts('web/src/components/B.tsx'), ts('web/src/pages/Home.tsx'), ts('web/src/pages/Repo.tsx'),
+    ]);
+    expect(tree.map((n) => n.name)).toEqual(['Server', 'Web']);
+    expect(flatten(tree[0].children).map(({ node }) => node.path)).toEqual(expect.arrayContaining(['server/src/routes', 'server/src/db']));
+    expect(flatten(tree[1].children).map(({ node }) => node.path)).toEqual(expect.arrayContaining(['web/src/components', 'web/src/pages']));
+  });
+
+  it('treats only top-level tooling folders as tooling, not app folders with the same name', () => {
+    // src/ has nine subfolders including config/ and assets/, which import the code next to them.
+    const dirs = ['config', 'assets', 'a', 'b', 'c', 'd', 'e', 'f', 'g'];
+    const files = dirs.flatMap((d) => [0, 1, 2, 3].map((j) => ts(`src/${d}/m${j}.ts`)));
+    const edges = [{ from: 'src/config/m0.ts', to: 'src/a/m0.ts' }, { from: 'src/a/m1.ts', to: 'src/config/m1.ts' }, { from: 'src/assets/m0.ts', to: 'src/b/m0.ts' }];
+    const all = flatten(buildHierarchy(files, false, edges));
+    const groupOf = (p: string) => all.find(({ node }) => node.kind === 'group' && node.paths!.includes(p))?.node.id;
+    expect(groupOf('src/config')).toBeDefined();
+    expect(groupOf('src/config')).toBe(groupOf('src/a'));
+  });
+
+  it('never groups a tests or tooling folder with application code', () => {
+    // Nine siblings with no imports between them: eight code folders and one tests folder.
+    const files = [...'abcdefgh'].flatMap((d) => [0, 1, 2, 3].map((j) => ts(`${d}/m${j}.ts`))).concat([ts('tests/x.ts')]);
+    const tree = buildHierarchy(files);
+    expect(tree.length).toBeLessThanOrEqual(MAX_CHILDREN);
+    const tests = flatten(tree).find(({ node }) => node.path === 'tests')!;
+    expect(tests.parent).toBeNull();
+    for (const { node } of flatten(tree)) if (node.kind === 'group') expect(node.paths).not.toContain('tests');
+  });
+
+  it('keeps top-level groups of code apart from tooling folders in a workspace', () => {
+    // Five packages, plus loose code folders and tooling folders outside them: the loose folders are
+    // grouped first, then the top level is capped again with those groups in it.
+    // Big packages and tiny tooling folders, so the tooling group is the smallest box when the top level is capped.
+    const pkg = (d: string) => [{ path: `${d}/package.json`, lang: 'json', content: JSON.stringify({ name: d }) }, ...Array.from({ length: 12 }, (_, j) => ts(`${d}/src/m${j}.ts`))];
+    const files = [
+      { path: 'package.json', lang: 'json', content: JSON.stringify({ name: 'root', workspaces: ['packages/*'] }) },
+      ...['p1', 'p2', 'p3', 'p4', 'p5'].flatMap((d) => pkg(`packages/${d}`)),
+      ...'abcdefghij'.split('').flatMap((d) => [0, 1, 2, 3].map((j) => ts(`${d}/m${j}.ts`))),
+      ...['docs', 'scripts', 'examples'].map((d) => ts(`${d}/x.ts`)),
+    ];
+    const tree = buildHierarchy(files);
+    const meta = new Set(['docs', 'scripts', 'examples']);
+    const dirsOf = (n: ReturnType<typeof flatten>[number]['node']): string[] => (n.kind === 'group' ? n.children.flatMap(dirsOf) : [n.path]);
+    for (const { node } of flatten(tree)) {
+      if (node.kind !== 'group') continue;
+      const dirs = dirsOf(node);
+      const kinds = new Set(dirs.map((d) => (meta.has(d) ? 'meta' : 'code')));
+      expect(kinds.size, `group ${node.name}: ${dirs.join(', ')}`).toBe(1);
+    }
+  });
+
+  it('keeps code at the repository root apart from tooling folders', () => {
+    // A root index.ts next to many code folders and tiny docs/scripts/examples folders.
+    const files = [
+      ts('index.ts'),
+      ...'abcdefghij'.split('').flatMap((d) => [0, 1, 2, 3].map((j) => ts(`${d}/m${j}.ts`))),
+      ...['docs', 'scripts', 'examples'].map((d) => ts(`${d}/x.ts`)),
+    ];
+    const all = flatten(buildHierarchy(files));
+    const root = all.find(({ node }) => node.ownFiles.includes('index.ts'))!;
+    const dirsOf = (n: (typeof all)[number]['node']): string[] => (n.kind === 'group' ? n.children.flatMap(dirsOf) : [n.path]);
+    for (const { node } of all) if (node.kind === 'group' && dirsOf(node).includes('')) expect(dirsOf(node).some((d) => ['docs', 'scripts', 'examples'].includes(d))).toBe(false);
+    expect(root.node.path).toBe('');
+  });
+
+  it('caps each level at a few boxes, grouping directories that import each other', () => {
+    // 30 feature folders; features 0-9 import each other, as do 10-19.
+    const files = Array.from({ length: 30 }, (_, i) => [0, 1, 2].map((j) => ts(`src/features/f${String(i).padStart(2, '0')}/m${j}.ts`))).flat();
+    const edges = Array.from({ length: 30 }, (_, i) => i)
+      .filter((i) => i < 20 && i % 10 !== 9)
+      .map((i) => ({ from: `src/features/f${String(i).padStart(2, '0')}/m0.ts`, to: `src/features/f${String(i + 1).padStart(2, '0')}/m0.ts` }));
+    const tree = buildHierarchy(files, false, edges);
+    const all = flatten(tree);
+    expect(tree.length).toBeLessThanOrEqual(MAX_CHILDREN);
+    for (const { node } of all) expect(node.children.length).toBeLessThanOrEqual(MAX_CHILDREN);
+    const owned = all.flatMap(({ node }) => node.ownFiles);
+    expect(new Set(owned).size).toBe(owned.length);
+    expect(owned.sort()).toEqual(files.map((f) => f.path).sort());
+    // Connected features end up in the same group.
+    const groupOf = (p: string) => all.find(({ node }) => node.kind === 'group' && node.paths!.includes(p))?.node.id;
+    expect(groupOf('src/features/f01')).toBeDefined();
+    expect(groupOf('src/features/f01')).toBe(groupOf('src/features/f08'));
+    expect(groupOf('src/features/f11')).toBe(groupOf('src/features/f18'));
+    expect(groupOf('src/features/f01')).not.toBe(groupOf('src/features/f11'));
   });
 });
 
@@ -107,6 +201,47 @@ describe('architecture views', () => {
     expect(e).toMatchObject({ from: 'a', to: 'b', weight: 5 });
     expect(e.evidence.length).toBe(2);
     expect(findConnection(arch, 'b--a')).toBeNull();
+  });
+
+  it('drills into a component, keeping connected outside components as context', () => {
+    const v = focusView(arch, 'a', new Set());
+    const shown = (id: string) => v.components.find((c) => c.id === id);
+    expect(shown('a1')).toMatchObject({ depth: 0 });
+    expect(shown('a1')!.context).toBeFalsy();
+    expect(shown('a1')!.parentId).toBeUndefined();
+    expect(shown('a2')).toBeTruthy();
+    // b is a sibling of the focus and util is outside its package; both are linked from inside.
+    expect(shown('b')).toMatchObject({ context: true });
+    expect(shown('util')).toMatchObject({ context: true });
+    // c and d only talk to b and util, not to anything inside a.
+    expect(shown('c')).toBeUndefined();
+    expect(shown('pkg')).toBeUndefined();
+    expect(v.connections.find((e) => e.from === 'a2' && e.to === 'b')!.weight).toBe(3);
+    expect(v.connections.some((e) => e.from === 'a1' && e.to === 'a2')).toBe(true);
+    expect(v.connections.some((e) => !['a1', 'a2'].includes(e.from) && !['a1', 'a2'].includes(e.to))).toBe(false);
+    // Every component an outside id maps to is drawn: unconnected context (c, d, the focus itself) maps to nothing.
+    const drawn = new Set(v.components.map((c) => c.id));
+    for (const shown of v.visibleOf.values()) expect(drawn.has(shown)).toBe(true);
+    expect(v.visibleOf.has('a')).toBe(false);
+    expect(v.visibleOf.has('c')).toBe(false);
+    // A leaf or unknown focus falls back to the normal view.
+    expect(focusView(arch, 'a1', new Set()).components.map((c) => c.id)).toEqual(viewArchitecture(arch, new Set()).components.map((c) => c.id));
+  });
+
+  it('keeps arrows from the opened component\'s own files to outside components', () => {
+    const withOwn: Architecture = { ...arch, connections: [...arch.connections, link('a', 'c'), link('a', 'a1')] };
+    const v = focusView(withOwn, 'a', new Set());
+    expect(v.connections.some((e) => e.from === 'a' && e.to === 'c')).toBe(true);
+    expect(v.components.find((c) => c.id === 'a')).toMatchObject({ context: true });
+    // Own files to its own children is still drawn too.
+    expect(v.connections.some((e) => e.from === 'a' && e.to === 'a1')).toBe(true);
+  });
+
+  it('finds the focus that shows a set of components', () => {
+    expect(ancestry(arch, 'a1')).toEqual(['pkg', 'a', 'a1']);
+    expect(focusFor(arch, ['a1', 'b'])).toEqual(['pkg']);
+    expect(focusFor(arch, ['a1', 'a2'])).toEqual(['pkg', 'a']);
+    expect(focusFor(arch, ['a1', 'c'])).toEqual([]);
   });
 });
 

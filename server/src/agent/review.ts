@@ -129,9 +129,15 @@ export function staticToReview(f: StaticFinding): ReviewFinding {
  * confirmed issue from semgrep, gitleaks or osv-scanner always shows up in the review.
  */
 export function mergeStatic(review: Review, findings: StaticFinding[]): Review {
-  // A review finding without a line does not cover a tool finding at a specific line.
-  const near = (a: ReviewFinding, f: StaticFinding) =>
-    a.path === f.path && (!f.startLine || (a.startLine !== undefined && (Math.abs(a.startLine - f.startLine) <= 3 || (a.endLine !== undefined && f.startLine >= a.startLine && f.startLine <= a.endLine))));
+  // Covered only by a review finding about the same issue: the same file and kind, at least as
+  // severe, and either at the same place or (for tool findings without a line, e.g. a CVE in a
+  // lockfile) naming the tool's rule or advisory id. A finding without a line is never a wildcard.
+  const near = (a: ReviewFinding, f: StaticFinding) => {
+    if (a.path !== f.path || a.kind !== f.kind || rank(a.severity) > rank(f.severity)) return false;
+    if (!f.startLine) return `${a.title}\n${a.detail}`.toLowerCase().includes(f.ruleId.toLowerCase());
+    if (a.startLine === undefined) return false;
+    return Math.abs(a.startLine - f.startLine) <= 3 || (a.endLine !== undefined && f.startLine >= a.startLine && f.startLine <= a.endLine);
+  };
   const added = findings.filter((f) => !review.findings.some((a) => near(a, f))).map(staticToReview);
   if (!added.length) return review;
   const tools = [...new Set(added.map((f) => f.tool))].join(', ');

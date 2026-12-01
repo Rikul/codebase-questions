@@ -79,8 +79,10 @@ export const EXTERNAL_TOOLS: ExternalTool[] = [
   {
     name: 'osv-scanner',
     unconfigured: (cfg) => (cfg.osvMode === 'off' ? 'OSV_MODE is off' : null),
-    args: ({ report, cfg }) => [
+    args: ({ report, scratch, cfg }) => [
       'scan', 'source', '--recursive', '--format', 'sarif', '--output', report,
+      // A server-written empty config: osv-scanner.toml files in the repository cannot ignore vulnerabilities.
+      '--config', path.join(scratch, 'osv-scanner.toml'),
       // Offline: the public databases are downloaded, and no package list leaves the server.
       ...(cfg.osvMode === 'offline' ? ['--offline-vulnerabilities', '--download-offline-databases', '--no-resolve'] : []),
       '.',
@@ -104,6 +106,7 @@ export async function runExternalTool(tool: ExternalTool, dir: string, cfg: Stat
     const ctx = { dir, scratch: scratch.dir, cfg };
     const env = toolEnv(scratch.dir, tool.env?.(ctx) ?? {});
     fs.writeFileSync(path.join(scratch.dir, 'gitleaksignore'), '');
+    fs.writeFileSync(path.join(scratch.dir, 'osv-scanner.toml'), '');
     const versionOut = await runTool(bin, ['--version'], { cwd: scratch.dir, env, timeoutMs: 20_000 }).catch(() => null);
     const version = versionOut ? parseVersion(`${versionOut.stdout}\n${versionOut.stderr}`) : null;
     const hasGit = fs.existsSync(path.join(dir, '.git'));

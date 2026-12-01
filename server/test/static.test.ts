@@ -89,6 +89,13 @@ describe('tool selection and running', () => {
     expect(selectTools('gitleaks, bogus').map((t) => [t.tool.name, t.requested])).toEqual([['gitleaks', true]]);
   });
 
+  it('gives osv-scanner a server-written config, not the repository\'s', () => {
+    const osv = EXTERNAL_TOOLS.find((t) => t.name === 'osv-scanner')!;
+    const args = osv.args({ dir: '/repo', report: '/s/report.sarif', scratch: '/s', hasGit: true, cfg: { timeoutMs: 1, maxFindings: 1, osvMode: 'offline' } });
+    expect(args[args.indexOf('--config') + 1]).toBe('/s/osv-scanner.toml');
+    expect(args).toContain('--offline-vulnerabilities');
+  });
+
   it('passes no server secrets to tools', () => {
     const before = process.env.GITHUB_TOKEN;
     process.env.GITHUB_TOKEN = 'ghp_should_not_leak';
@@ -234,6 +241,14 @@ describe('external tools in the pipeline', () => {
     // A file-level review finding (no line) does not hide a tool finding at a specific line.
     const fileLevel = mergeStatic({ summaryMd: '', findings: [{ severity: 'low', kind: 'maintainability', title: 'Large file', path: 'src/services/userService.ts', detail: 'x' }] }, tool);
     expect(fileLevel.findings.map((f) => f.tool)).toEqual(['semgrep', undefined]);
+    // An unrelated or less severe finding nearby does not hide the tool finding either.
+    expect(mergeStatic({ summaryMd: '', findings: [{ severity: 'low', kind: 'security', title: 'x', path: 'src/services/userService.ts', startLine: 4, detail: 'x' }] }, tool).findings).toHaveLength(2);
+    expect(mergeStatic({ summaryMd: '', findings: [{ severity: 'high', kind: 'bug', title: 'x', path: 'src/services/userService.ts', startLine: 4, detail: 'x' }] }, tool).findings).toHaveLength(2);
+    // A tool finding without a line (e.g. a CVE in a lockfile) is covered only by a finding that names it.
+    const cve = { tool: 'osv-scanner', ruleId: 'GHSA-xxxx-yyyy', severity: 'high' as const, kind: 'security' as const, path: 'package-lock.json', message: 'lodash vulnerable' };
+    const lockNote = { severity: 'high' as const, kind: 'security' as const, title: 'Outdated lockfile', path: 'package-lock.json', detail: 'Old packages' };
+    expect(mergeStatic({ summaryMd: '', findings: [lockNote] }, [cve]).findings).toHaveLength(2);
+    expect(mergeStatic({ summaryMd: '', findings: [{ ...lockNote, detail: 'lodash is affected by GHSA-xxxx-yyyy' }] }, [cve]).findings).toHaveLength(1);
     const elsewhere = mergeStatic({ summaryMd: '', findings: [{ severity: 'low', kind: 'bug', title: 'x', path: 'src/other.ts', startLine: 10, detail: 'x' }] }, tool);
     expect(elsewhere.findings.map((f) => f.tool)).toEqual(['semgrep', undefined]);
   });

@@ -227,7 +227,7 @@ describe('external tools in the pipeline', () => {
     const runs = new Map(all.runs.map((r) => [r.tool, r]));
     expect(runs.get('patterns')?.status).toBe('ran');
     expect(runs.get('semgrep')).toMatchObject({ status: 'ran', version: '9.8.7', findings: 1 });
-    expect(runs.get('opengrep')).toMatchObject({ status: 'disabled', note: 'semgrep already ran' });
+    expect(runs.get('opengrep')).toMatchObject({ status: 'disabled', note: 'semgrep is used instead' });
     expect(runs.get('gitleaks')).toMatchObject({ status: 'ran', findings: 1 });
     expect(runs.get('osv-scanner')?.status).toBe('not-installed');
 

@@ -113,9 +113,9 @@ export function ReviewView({ path }: { path: string | null }) {
       active = false;
     };
   }, [repo.id, repo.status, path]);
-  // Tool names from the runs, or from the findings when there are none (an import can carry findings without runs).
-  const ranTools = statics?.runs.filter((r) => r.status === 'ran' && r.tool !== 'patterns').map((r) => r.tool) ?? [];
-  const staticTools = ranTools.length ? ranTools : [...new Set(statics?.findings.map((f) => f.tool) ?? [])];
+  // Tool names come from the runs. An import can carry findings without runs, and this request loads
+  // only one finding, so then no names are shown rather than a partial list.
+  const staticTools = statics?.runs.filter((r) => r.status === 'ran' && r.tool !== 'patterns').map((r) => r.tool) ?? [];
 
   const files = entries.filter((e) => e.path);
   const full = entries.find((e) => !e.path);

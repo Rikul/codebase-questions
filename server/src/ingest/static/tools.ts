@@ -122,7 +122,12 @@ export async function runExternalTool(tool: ExternalTool, dir: string, cfg: Stat
   if (!bin) return { status: 'not-installed', findings: [], note: opts.requested ? `${tool.name} was requested but is not on PATH` : null };
   const why = tool.unconfigured(cfg);
   if (why) return { status: 'not-configured', findings: [], note: why };
-  const scratch = scratchDir();
+  let scratch: ReturnType<typeof scratchDir>;
+  try {
+    scratch = scratchDir();
+  } catch {
+    return { status: 'failed', findings: [], note: 'could not create a scratch directory' };
+  }
   try {
     const report = path.join(scratch.dir, 'report.sarif');
     const ctx = { dir, scratch: scratch.dir, cfg };

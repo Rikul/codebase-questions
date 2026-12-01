@@ -6,16 +6,20 @@ import path from 'node:path';
 
 /** Find an executable on PATH (no shell, no `which`). */
 export function findBinary(name: string, envPath = process.env.PATH ?? ''): string | null {
+  // On Windows the binaries carry an extension (gitleaks.exe), listed in PATHEXT.
+  const exts = process.platform === 'win32' ? ['', ...(process.env.PATHEXT ?? '.EXE;.CMD;.BAT').split(';').filter(Boolean).map((e) => e.toLowerCase())] : [''];
   for (const dir of envPath.split(path.delimiter)) {
     if (!dir || !path.isAbsolute(dir)) continue;
-    const full = path.join(dir, name);
-    try {
-      if (fs.statSync(full).isFile()) {
-        fs.accessSync(full, fs.constants.X_OK);
-        return full;
+    for (const ext of exts) {
+      const full = path.join(dir, name + ext);
+      try {
+        if (fs.statSync(full).isFile()) {
+          if (process.platform !== 'win32') fs.accessSync(full, fs.constants.X_OK);
+          return full;
+        }
+      } catch {
+        /* not here */
       }
-    } catch {
-      /* not here */
     }
   }
   return null;

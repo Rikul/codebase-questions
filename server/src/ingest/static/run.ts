@@ -1,4 +1,5 @@
-import { execFile } from 'node:child_process';
+import { spawn } from 'node:child_process';
+import type { ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -45,22 +46,62 @@ export interface ToolResult {
  * these tools exit non-zero to say they found something. Timeouts and spawn failures throw.
  */
 export function runTool(bin: string, args: string[], opts: { cwd: string; env: Record<string, string>; timeoutMs: number; maxBuffer?: number }): Promise<ToolResult> {
+  const maxBuffer = opts.maxBuffer ?? 16 * 1024 * 1024;
   return new Promise((resolve, reject) => {
+    // Its own process group, so a timeout can stop everything the tool started (semgrep workers, git).
+    const detached = process.platform !== 'win32';
+    let child: ChildProcess;
+    try {
+      child = spawn(bin, args, { cwd: opts.cwd, env: opts.env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, detached, shell: false });
+    } catch {
+      return reject(new Error('could not be started'));
+    }
+    const out: Buffer[] = [];
+    const err: Buffer[] = [];
+    let size = 0;
+    let why: string | null = null;
+    const killTree = () => {
+      try {
+        if (detached && child.pid) process.kill(-child.pid, 'SIGKILL');
+        else child.kill('SIGKILL');
+      } catch {
+        child.kill('SIGKILL');
+      }
+    };
+    const collect = (into: Buffer[]) => (chunk: Buffer) => {
+      size += chunk.length;
+      if (size > maxBuffer) {
+        why ??= 'output too large';
+        killTree();
+        return;
+      }
+      into.push(chunk);
+    };
+    child.stdout!.on('data', collect(out));
+    child.stderr!.on('data', collect(err));
     // Our own timer, so a timeout can be told apart from a crash or an outside kill.
-    let timedOut = false;
-    const child = execFile(bin, args, { cwd: opts.cwd, env: opts.env, maxBuffer: opts.maxBuffer ?? 16 * 1024 * 1024, windowsHide: true }, (err, stdout, stderr) => {
-      clearTimeout(timer);
-      const e = err as (NodeJS.ErrnoException & { code?: unknown; killed?: boolean; signal?: unknown }) | null;
-      if (!e) return resolve({ code: 0, stdout: String(stdout), stderr: String(stderr) });
-      if (timedOut) return reject(new Error(`timed out after ${Math.round(opts.timeoutMs / 1000)}s`));
-      if (e.signal) return reject(new Error(`killed by signal ${String(e.signal)}`));
-      if (typeof e.code === 'number') return resolve({ code: e.code, stdout: String(stdout), stderr: String(stderr) });
-      reject(new Error(e.code === 'ENOENT' ? 'not installed' : e.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' ? 'output too large' : 'could not be started'));
-    });
     const timer = setTimeout(() => {
-      timedOut = true;
-      child.kill('SIGKILL');
+      why ??= `timed out after ${Math.round(opts.timeoutMs / 1000)}s`;
+      killTree();
     }, opts.timeoutMs);
+    child.on('error', (e: NodeJS.ErrnoException) => {
+      clearTimeout(timer);
+      reject(new Error(e.code === 'ENOENT' ? 'not installed' : 'could not be started'));
+    });
+    child.on('close', (code, signal) => {
+      clearTimeout(timer);
+      // Anything the tool left behind in its group goes too.
+      if (detached && child.pid) {
+        try {
+          process.kill(-child.pid, 'SIGKILL');
+        } catch {
+          /* group already gone */
+        }
+      }
+      if (why) return reject(new Error(why));
+      if (signal) return reject(new Error(`killed by signal ${signal}`));
+      resolve({ code: code ?? -1, stdout: Buffer.concat(out).toString('utf8'), stderr: Buffer.concat(err).toString('utf8') });
+    });
   });
 }
 

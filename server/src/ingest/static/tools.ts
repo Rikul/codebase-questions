@@ -59,6 +59,9 @@ const semgrepLike = (name: 'semgrep' | 'opengrep'): ExternalTool => ({
   repoIgnoreFiles: ['.semgrepignore'],
 });
 
+/** Largest SARIF report that is read and parsed. */
+export const MAX_REPORT_BYTES = 64 * 1024 * 1024;
+
 /** Gitleaks' own rules; set through the environment so a .gitleaks.toml in the repository is not used instead. */
 const GITLEAKS_DEFAULT_CONFIG = '[extend]\nuseDefault = true\n';
 
@@ -147,6 +150,12 @@ export async function runExternalTool(tool: ExternalTool, dir: string, cfg: Stat
       if (!tool.okCodes.includes(res.code) || !fs.existsSync(report)) {
         failed++;
         notes.push(`${label} ${res.code === -1 ? `failed (${res.stderr})` : !tool.okCodes.includes(res.code) ? `exited with code ${res.code}` : 'wrote no report'}`);
+        continue;
+      }
+      // A report bigger than this would be a large in-memory parse for findings that get capped anyway.
+      if (fs.statSync(report).size > MAX_REPORT_BYTES) {
+        failed++;
+        notes.push(`${label} wrote a report over ${MAX_REPORT_BYTES / 1024 / 1024} MB (try narrower rules)`);
         continue;
       }
       let parsed: ReturnType<typeof parseSarif>;

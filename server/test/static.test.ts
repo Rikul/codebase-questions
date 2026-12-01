@@ -117,6 +117,26 @@ describe('tool selection and running', () => {
     await expect(runTool(process.execPath, ['-e', 'process.kill(process.pid, "SIGSEGV")'], { cwd: os.tmpdir(), env, timeoutMs: 10_000 })).rejects.toThrow(/killed by signal SIGSEGV/);
   });
 
+  it('kills the whole process tree on timeout', async () => {
+    const pidFile = path.join(os.tmpdir(), `cq-grandchild-${process.pid}.txt`);
+    const script = `const { spawn } = require('node:child_process'); const c = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], { stdio: 'ignore' }); require('node:fs').writeFileSync(${JSON.stringify(pidFile)}, String(c.pid)); setTimeout(() => {}, 60000);`;
+    await expect(runTool(process.execPath, ['-e', script], { cwd: os.tmpdir(), env: toolEnv(os.tmpdir()), timeoutMs: 1500 })).rejects.toThrow(/timed out/);
+    const grandchild = Number(fs.readFileSync(pidFile, 'utf8'));
+    fs.rmSync(pidFile, { force: true });
+    await new Promise((r) => setTimeout(r, 200));
+    // A killed process can linger as a zombie when nothing reaps it (as in some containers); that counts as dead.
+    const alive = (() => {
+      try {
+        process.kill(grandchild, 0);
+      } catch {
+        return false;
+      }
+      const stat = `/proc/${grandchild}/stat`;
+      return !(fs.existsSync(stat) && fs.readFileSync(stat, 'utf8').split(' ')[2] === 'Z');
+    })();
+    expect(alive).toBe(false);
+  });
+
   it('returns non-zero exits and rejects timeouts', async () => {
     const env = toolEnv(os.tmpdir());
     await expect(runTool(process.execPath, ['-e', 'process.stdout.write("hi"); process.exit(3)'], { cwd: os.tmpdir(), env, timeoutMs: 10_000 })).resolves.toMatchObject({ code: 3, stdout: 'hi' });

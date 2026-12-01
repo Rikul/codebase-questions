@@ -93,6 +93,8 @@ export interface StaticFindingFilter {
   path?: string;
   /** A path prefix (a directory). */
   prefix?: string;
+  /** A file, or a folder: matches that exact path or anything under it. */
+  scope?: string;
   tool?: string;
   kind?: string;
   /** Only findings at least this severe. */
@@ -115,7 +117,12 @@ export function staticFindings(db: DB, repoId: string, filter: StaticFindingFilt
   const where = ['repo_id = ?'];
   const args: unknown[] = [repoId];
   if (filter.path) where.push('path = ?'), args.push(filter.path);
-  if (filter.prefix) where.push(`substr(path, 1, ?) = ?`), args.push(filter.prefix.length, filter.prefix);
+  // SQLite measures the prefix itself: JS lengths count UTF-16 units, SQLite counts characters.
+  if (filter.prefix) where.push(`substr(path, 1, length(?)) = ?`), args.push(filter.prefix, filter.prefix);
+  if (filter.scope) {
+    const s = filter.scope.replace(/\/+$/, '');
+    where.push(`(path = ? OR substr(path, 1, length(?)) = ?)`), args.push(s, `${s}/`, `${s}/`);
+  }
   if (filter.tool) where.push('tool = ?'), args.push(filter.tool);
   if (filter.kind) where.push('kind = ?'), args.push(filter.kind);
   if (filter.toolsOnly) where.push(`tool <> 'patterns'`);

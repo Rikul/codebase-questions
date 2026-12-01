@@ -46,13 +46,21 @@ export interface ToolResult {
  */
 export function runTool(bin: string, args: string[], opts: { cwd: string; env: Record<string, string>; timeoutMs: number; maxBuffer?: number }): Promise<ToolResult> {
   return new Promise((resolve, reject) => {
-    execFile(bin, args, { cwd: opts.cwd, env: opts.env, timeout: opts.timeoutMs, maxBuffer: opts.maxBuffer ?? 16 * 1024 * 1024, windowsHide: true }, (err, stdout, stderr) => {
+    // Our own timer, so a timeout can be told apart from a crash or an outside kill.
+    let timedOut = false;
+    const child = execFile(bin, args, { cwd: opts.cwd, env: opts.env, maxBuffer: opts.maxBuffer ?? 16 * 1024 * 1024, windowsHide: true }, (err, stdout, stderr) => {
+      clearTimeout(timer);
       const e = err as (NodeJS.ErrnoException & { code?: unknown; killed?: boolean; signal?: unknown }) | null;
       if (!e) return resolve({ code: 0, stdout: String(stdout), stderr: String(stderr) });
-      if (e.killed || e.signal) return reject(new Error(`timed out after ${Math.round(opts.timeoutMs / 1000)}s`));
+      if (timedOut) return reject(new Error(`timed out after ${Math.round(opts.timeoutMs / 1000)}s`));
+      if (e.signal) return reject(new Error(`killed by signal ${String(e.signal)}`));
       if (typeof e.code === 'number') return resolve({ code: e.code, stdout: String(stdout), stderr: String(stderr) });
-      reject(new Error(e.code === 'ENOENT' ? 'not installed' : e.message));
+      reject(new Error(e.code === 'ENOENT' ? 'not installed' : e.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' ? 'output too large' : 'could not be started'));
     });
+    const timer = setTimeout(() => {
+      timedOut = true;
+      child.kill('SIGKILL');
+    }, opts.timeoutMs);
   });
 }
 
@@ -65,10 +73,4 @@ export function scratchDir(): { dir: string; dispose: () => void } {
 /** The first version-like token in a tool's `--version` output. */
 export function parseVersion(text: string): string | null {
   return /\bv?(\d+\.\d+(?:\.\d+)?(?:[-+][\w.]+)?)\b/.exec(text)?.[1] ?? null;
-}
-
-/** Last lines of stderr, for a warning (tools can be chatty). */
-export function stderrTail(text: string, max = 300): string {
-  const t = text.trim().split('\n').filter(Boolean).slice(-3).join(' | ');
-  return t.length > max ? `${t.slice(0, max)}…` : t;
 }

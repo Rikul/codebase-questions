@@ -190,7 +190,7 @@ async function executeJob(db: DB, llm: LLMProvider, embeddings: EmbeddingProvide
     await analyzeDirectory(db, llm, embeddings, repoId, dir, (stage, msg, p) => emit(stage, msg, p), (w) => {
       warnings.push(w);
       // Detailed LLM failures are logged at their source; avoid logging raw response data here.
-      log('warn', 'analysis.warning', { stage: 'analysis', warningType: /^(insights_(?:architecture|onboarding|security|api)|agent run failed|Embeddings failed|History indexing failed|Code review|Static analysis: [\w-]+ (?:failed|did not run))/.exec(w)?.[0] ?? 'analysis warning' });
+      log('warn', 'analysis.warning', { stage: 'analysis', warningType: /^(insights_(?:architecture|onboarding|security|api)|agent run failed|Embeddings failed|History indexing failed|Code review|Static analysis: [\w-]+ (?:failed|partly failed|did not run))/.exec(w)?.[0] ?? 'analysis warning' });
     }, history, () => {
       db.prepare("UPDATE repos SET status='enriching', updated_at=datetime('now') WHERE id=?").run(repoId);
       emit('review', 'Results available; reviewing the code in the background', analysisProgress('review'));

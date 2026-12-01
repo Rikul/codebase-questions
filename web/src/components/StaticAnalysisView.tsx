@@ -38,7 +38,9 @@ const loc = (f: Finding) => (f.startLine ? `:${f.startLine}${f.endLine && f.endL
  * gitleaks, osv-scanner), grouped by file, plus which tools ran. `path` narrows to one file or folder.
  */
 export function StaticAnalysisView({ path, onPath }: { path: string | null; onPath: (p: string | null) => void }) {
-  const { repo, openCode, openReview, askAbout } = useRepo();
+  const { repo, paths, openCode, openReview, askAbout } = useRepo();
+  // Tools also scan files the index leaves out (lockfiles, generated files): those cannot be opened or reviewed.
+  const indexed = (p: string) => !paths || paths.has(p);
   const [data, setData] = useState<StaticFindingList | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [tool, setTool] = useState<string | null>(null);
@@ -52,13 +54,14 @@ export function StaticAnalysisView({ path, onPath }: { path: string | null; onPa
     let active = true;
     setData(null);
     setError(null);
-    api<StaticFindingList>(`/repos/${repo.id}/static-findings?limit=5000`)
+    // The scope is applied on the server, before the result limit.
+    api<StaticFindingList>(`/repos/${repo.id}/static-findings?limit=5000${scope ? `&scope=${encodeURIComponent(scope)}` : ''}`)
       .then((d) => active && setData(d))
       .catch((e) => active && setError((e as Error).message));
     return () => {
       active = false;
     };
-  }, [repo.id, repo.status]);
+  }, [repo.id, repo.status, scope]);
 
   const all = data?.findings ?? [];
   const runs = data?.runs ?? [];
@@ -159,10 +162,10 @@ export function StaticAnalysisView({ path, onPath }: { path: string | null; onPa
               <div className="insight-head">
                 <SevDot sev={list[0].severity} />
                 <h3 className="grow" style={{ fontFamily: 'var(--mono)', fontSize: 14, wordBreak: 'break-all' }}>
-                  <button className="plain-btn link" onClick={() => openCode(file)}>{file}</button>
+                  {indexed(file) ? <button className="plain-btn link" onClick={() => openCode(file)}>{file}</button> : <span title="Not in the index (e.g. a lockfile), so it cannot be opened here">{file}</span>}
                 </h3>
                 <span className="muted small">{list.length}</span>
-                <button className="btn sm ghost" onClick={() => openReview(file)} title="Review this file with the LLM, using these findings">✓ Review file</button>
+                {indexed(file) && <button className="btn sm ghost" onClick={() => openReview(file)} title="Review this file with the LLM, using these findings">✓ Review file</button>}
               </div>
               {list.slice(0, 50).map((f) => (
                 <div key={f.id} className="static-row">
@@ -170,7 +173,7 @@ export function StaticAnalysisView({ path, onPath }: { path: string | null; onPa
                   <span className="chip" title={TOOL_LABELS[f.tool] ?? f.tool}>{f.tool}</span>
                   <div className="grow" style={{ minWidth: 0 }}>
                     <div className="small" style={{ overflowWrap: 'anywhere' }}>
-                      {f.startLine ? <button className="cite" onClick={() => openCode(f.path, f.startLine ?? undefined, f.endLine ?? undefined)}>{loc(f).slice(1)}</button> : null} {f.message}
+                      {f.startLine ? (indexed(f.path) ? <button className="cite" onClick={() => openCode(f.path, f.startLine ?? undefined, f.endLine ?? undefined)}>{loc(f).slice(1)}</button> : <span className="mono muted">{loc(f).slice(1)}</span>) : null} {f.message}
                     </div>
                     <div className="muted small" style={{ overflowWrap: 'anywhere' }}>
                       <span className="mono">{f.ruleId}</span>
@@ -181,7 +184,7 @@ export function StaticAnalysisView({ path, onPath }: { path: string | null; onPa
                   </div>
                   <button
                     className="btn sm ghost"
-                    onClick={() => askAbout({ question: `Is this static analysis finding a real problem, and how should I fix it? ${f.tool} rule ${f.ruleId} at ${f.path}${loc(f)}: "${f.message}"`, autoSend: true, focus: { path: f.path, label: `${f.path}${loc(f)}` } })}
+                    onClick={() => askAbout({ question: `Is this static analysis finding a real problem, and how should I fix it? ${f.tool} rule ${f.ruleId} at ${f.path}${loc(f)}: "${f.message}"`, autoSend: true, focus: indexed(f.path) ? { path: f.path, label: `${f.path}${loc(f)}` } : undefined })}
                   >
                     Ask
                   </button>

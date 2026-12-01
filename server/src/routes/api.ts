@@ -411,6 +411,7 @@ export function apiRouter(db: DB, llm: LLMProvider, embeddings: EmbeddingProvide
         limit: typeof req.query.limit === 'string' && /^\d+$/.test(req.query.limit) ? Number(req.query.limit) : undefined,
         offset: typeof req.query.offset === 'string' && /^\d+$/.test(req.query.offset) ? Number(req.query.offset) : undefined,
         prefix: q(req.query.prefix),
+        scope: q(req.query.scope),
       }),
     );
   });

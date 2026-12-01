@@ -112,6 +112,11 @@ describe('tool selection and running', () => {
     }
   });
 
+  it('tells a crash from a timeout', async () => {
+    const env = toolEnv(os.tmpdir());
+    await expect(runTool(process.execPath, ['-e', 'process.kill(process.pid, "SIGSEGV")'], { cwd: os.tmpdir(), env, timeoutMs: 10_000 })).rejects.toThrow(/killed by signal SIGSEGV/);
+  });
+
   it('returns non-zero exits and rejects timeouts', async () => {
     const env = toolEnv(os.tmpdir());
     await expect(runTool(process.execPath, ['-e', 'process.stdout.write("hi"); process.exit(3)'], { cwd: os.tmpdir(), env, timeoutMs: 10_000 })).resolves.toMatchObject({ code: 3, stdout: 'hi' });
@@ -238,6 +243,10 @@ describe('external tools in the pipeline', () => {
     const tool = staticFindings(db, repoId, { tool: 'semgrep' }).findings;
     const covered = mergeStatic({ summaryMd: '', findings: [{ severity: 'high', kind: 'security', title: 'SQLi', path: 'src/services/userService.ts', startLine: 3, endLine: 5, detail: 'x' }] }, tool);
     expect(covered.findings).toHaveLength(1);
+    // Nearby but not overlapping: a different issue, so the tool finding is kept.
+    expect(mergeStatic({ summaryMd: '', findings: [{ severity: 'high', kind: 'security', title: 'SQLi', path: 'src/services/userService.ts', startLine: 5, detail: 'x' }] }, tool).findings).toHaveLength(2);
+    // Naming the rule covers it wherever the review put it.
+    expect(mergeStatic({ summaryMd: '', findings: [{ severity: 'low', kind: 'bug', title: 'x', path: 'src/services/userService.ts', detail: 'Semgrep sql-injection is a false positive here' }] }, tool).findings).toHaveLength(1);
     // A file-level review finding (no line) does not hide a tool finding at a specific line.
     const fileLevel = mergeStatic({ summaryMd: '', findings: [{ severity: 'low', kind: 'maintainability', title: 'Large file', path: 'src/services/userService.ts', detail: 'x' }] }, tool);
     expect(fileLevel.findings.map((f) => f.tool)).toEqual(['semgrep', undefined]);
@@ -300,6 +309,38 @@ describe('external tools in the pipeline', () => {
     expect(out.note).toContain('.gitleaksignore');
   });
 
+  it('keeps the good scan when the other writes a broken report, without quoting it', async () => {
+    const bin2 = path.join(tmp, 'bin-broken');
+    fs.mkdirSync(bin2);
+    fs.writeFileSync(
+      path.join(bin2, 'gitleaks'),
+      `#!${process.execPath}
+const fs = require('node:fs');
+const args = process.argv.slice(2);
+if (args[0] === '--version') { console.log('8.0.0'); process.exit(0); }
+const out = args[args.indexOf('--report-path') + 1];
+if (args[0] === 'git') { fs.writeFileSync(out, '{"runs": SECRET_FRAGMENT'); console.error('SECRET_IN_STDERR'); process.exit(0); }
+fs.writeFileSync(out, JSON.stringify({ version: '2.1.0', runs: [{ tool: { driver: { name: 'gitleaks' } }, results: [{ ruleId: 'generic-api-key', message: { text: 'x' }, locations: [{ physicalLocation: { artifactLocation: { uri: 'src/index.ts' }, region: { startLine: 2 } } }] }] }] }));
+`,
+      { mode: 0o755 },
+    );
+    const repo = path.join(tmp, 'repo-broken');
+    fs.cpSync(FIXTURE, repo, { recursive: true });
+    fs.mkdirSync(path.join(repo, '.git'));
+    const oldPath = process.env.PATH;
+    process.env.PATH = `${bin2}${path.delimiter}${oldPath}`;
+    try {
+      const [gitleaks] = selectTools('gitleaks');
+      const out = await runExternalTool(gitleaks.tool, repo, config.staticAnalysis, { requested: true });
+      expect(out).toMatchObject({ status: 'ran', partial: true });
+      expect(out.findings).toHaveLength(1);
+      expect(out.note).toContain('git scan wrote an unparseable report');
+      expect(out.note).not.toContain('SECRET');
+    } finally {
+      process.env.PATH = oldPath;
+    }
+  });
+
   it('turns off nosemgrep comments', () => {
     const semgrep = EXTERNAL_TOOLS.find((t) => t.name === 'semgrep')!;
     expect(semgrep.args({ dir: '/repo', report: '/s/r', scratch: '/s', hasGit: false, cfg: { timeoutMs: 1, maxFindings: 1, osvMode: 'off', semgrepRules: '/rules' } })).toContain('--disable-nosem');
@@ -315,6 +356,15 @@ describe('external tools in the pipeline', () => {
     expect(exported.staticRuns).toBeUndefined();
     const again = exportProject(db, importProject(db, JSON.parse(JSON.stringify(exported))), false);
     expect(again.staticFindings).toHaveLength(5003);
+  });
+
+  it('filters by folder and scope with non-BMP characters in paths', () => {
+    const id = 'astral';
+    db.prepare(`INSERT INTO repos (id, name, url, status) VALUES (?, 'astral', 'upload:astral', 'ready')`).run(id);
+    const f = (p: string) => ({ tool: 'semgrep', ruleId: 'r', severity: 'low' as const, kind: 'bug' as const, path: p, startLine: 1, message: 'm' });
+    saveStaticFindings(db, id, [f('docs/😀/a.ts'), f('docs/😀x/b.ts'), f('docs/😀')], []);
+    expect(staticFindings(db, id, { prefix: 'docs/😀/' }).findings.map((x) => x.path)).toEqual(['docs/😀/a.ts']);
+    expect(staticFindings(db, id, { scope: 'docs/😀' }).findings.map((x) => x.path).sort()).toEqual(['docs/😀', 'docs/😀/a.ts']);
   });
 
   it('reports a tool asked for by name that is not installed, or one without rules', async () => {

@@ -129,14 +129,14 @@ export function staticToReview(f: StaticFinding): ReviewFinding {
  * confirmed issue from semgrep, gitleaks or osv-scanner always shows up in the review.
  */
 export function mergeStatic(review: Review, findings: StaticFinding[]): Review {
-  // Covered only by a review finding about the same issue: the same file and kind, at least as
-  // severe, and either at the same place or (for tool findings without a line, e.g. a CVE in a
-  // lockfile) naming the tool's rule or advisory id. A finding without a line is never a wildcard.
+  // Covered only by a review finding about the same issue, in the same file: one that names the
+  // tool's rule or advisory id, or one of the same kind, at least as severe, whose line range
+  // contains the tool finding's line. A finding without a line never covers a whole file.
   const near = (a: ReviewFinding, f: StaticFinding) => {
-    if (a.path !== f.path || a.kind !== f.kind || rank(a.severity) > rank(f.severity)) return false;
-    if (!f.startLine) return `${a.title}\n${a.detail}`.toLowerCase().includes(f.ruleId.toLowerCase());
-    if (a.startLine === undefined) return false;
-    return Math.abs(a.startLine - f.startLine) <= 3 || (a.endLine !== undefined && f.startLine >= a.startLine && f.startLine <= a.endLine);
+    if (a.path !== f.path) return false;
+    if (`${a.title}\n${a.detail}`.toLowerCase().includes(f.ruleId.toLowerCase())) return true;
+    if (!f.startLine || a.startLine === undefined || a.kind !== f.kind || rank(a.severity) > rank(f.severity)) return false;
+    return f.startLine >= a.startLine && f.startLine <= (a.endLine ?? a.startLine);
   };
   const added = findings.filter((f) => !review.findings.some((a) => near(a, f))).map(staticToReview);
   if (!added.length) return review;

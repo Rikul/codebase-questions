@@ -77,6 +77,7 @@ export async function runStaticAnalysis(
     runs.push({ tool: tool.name, status: r.status, version: r.version ?? null, findings: r.findings.length, note: r.note ?? null, durationMs: r.status === 'ran' || r.status === 'failed' ? Date.now() - started : null });
     findings.push(...r.findings);
     if (r.status === 'failed') warn(`Static analysis: ${tool.name} failed (${r.note})`);
+    else if (r.partial) warn(`Static analysis: ${tool.name} partly failed (${r.note})`);
     else if (requested && r.status !== 'ran') warn(`Static analysis: ${tool.name} did not run (${r.note})`);
   }
   const rank = (s: string) => REVIEW_SEVERITIES.indexOf(s as any);

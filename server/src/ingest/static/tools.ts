@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { StaticFinding } from '@cq/shared';
 import { parseSarif } from './sarif.js';
-import { findBinary, parseVersion, runTool, scratchDir, stderrTail, toolEnv } from './run.js';
+import { findBinary, parseVersion, runTool, scratchDir, toolEnv } from './run.js';
 
 export interface StaticToolConfig {
   timeoutMs: number;
@@ -19,6 +19,8 @@ export interface ToolOutcome {
   version?: string | null;
   findings: StaticFinding[];
   note?: string | null;
+  /** Some scans of a multi-scan tool failed (the findings come from the others). */
+  partial?: boolean;
 }
 
 export interface ExternalTool {
@@ -131,6 +133,7 @@ export async function runExternalTool(tool: ExternalTool, dir: string, cfg: Stat
     const findings: StaticFinding[] = [];
     const notes: string[] = [];
     let ran = 0;
+    let failed = 0;
     for (const [i, mode] of (tool.modes?.({ hasGit }) ?? [undefined]).entries()) {
       const report = path.join(scratch.dir, `report-${i}.sarif`);
       const label = mode ? `${mode} scan` : 'scan';
@@ -140,12 +143,21 @@ export async function runExternalTool(tool: ExternalTool, dir: string, cfg: Stat
         notes.push('nothing to scan');
         continue;
       }
+      // Notes are stored and shown, so they never quote tool output (stderr or a report can hold code or a secret).
       if (!tool.okCodes.includes(res.code) || !fs.existsSync(report)) {
-        notes.push(`${label} ${res.code === -1 ? 'failed' : !tool.okCodes.includes(res.code) ? `exited with code ${res.code}` : 'wrote no report'}${res.stderr ? `: ${stderrTail(res.stderr)}` : ''}`);
+        failed++;
+        notes.push(`${label} ${res.code === -1 ? `failed (${res.stderr})` : !tool.okCodes.includes(res.code) ? `exited with code ${res.code}` : 'wrote no report'}`);
+        continue;
+      }
+      let parsed: ReturnType<typeof parseSarif>;
+      try {
+        parsed = parseSarif(fs.readFileSync(report, 'utf8'), { tool: tool.name, root: dir, maxFindings: cfg.maxFindings, map: tool.map });
+      } catch {
+        failed++;
+        notes.push(`${label} wrote an unparseable report`);
         continue;
       }
       ran++;
-      const parsed = parseSarif(fs.readFileSync(report, 'utf8'), { tool: tool.name, root: dir, maxFindings: cfg.maxFindings, map: tool.map });
       // The same secret found in the tree and in history is reported once (the history copy, with its commit, wins).
       for (const f of parsed.findings) {
         const key = `${f.ruleId}\0${f.path}\0${f.startLine}`;
@@ -168,9 +180,9 @@ export async function runExternalTool(tool: ExternalTool, dir: string, cfg: Stat
     }
     const note = [...new Set(notes)].join('; ') || null;
     if (!ran) return { status: 'failed', version, findings: [], note };
-    return { status: 'ran', version, findings, note };
-  } catch (err) {
-    return { status: 'failed', findings: [], note: (err as Error).message };
+    return { status: 'ran', version, findings, note, partial: failed > 0 };
+  } catch {
+    return { status: 'failed', findings: [], note: 'could not run' };
   } finally {
     scratch.dispose();
   }

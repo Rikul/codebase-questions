@@ -4,7 +4,8 @@ import { REVIEW_SEVERITIES, ReviewSchema, componentTitle, defaultView } from '@c
 import { getArchitecture } from '../routes/queries.js';
 import type { DB } from '../db/index.js';
 import { json } from '../db/index.js';
-import { AGENT_GUIDANCE } from '../llm/agent.js';
+import { agentGuidance } from '../llm/agent.js';
+import { SIGNAL_SEVERITY } from '../analyze/context.js';
 import type { ToolCaller } from '../llm/agent.js';
 import type { EmbeddingProvider, LLMProvider } from '../llm/index.js';
 import { agentWithFallback } from '../llm/index.js';
@@ -16,26 +17,26 @@ const fileKey = (path: string) => `file:${path}`;
 
 const SEVERITY_GUIDE = `Severity: critical = exploitable vulnerability or data loss; high = likely bug or security hole on a main path; medium = real bug in an edge case, or a design problem that will cause bugs; low = minor issue; info = observation worth knowing.`;
 
-const RULES = `Report only problems you confirmed in code you read. For each finding set path, startLine and endLine, cite the code as [path:start-end] in detail (full path from the repository root, never just the file name), explain why it matters, and give a concrete fix. Skip style nits and anything a linter or formatter would catch. Order findings most severe first. ${SEVERITY_GUIDE}`;
+const KIND_GUIDE = `Kind: bug = wrong behaviour; security = exploitable or unsafe handling of untrusted input, secrets or access; performance = avoidable slowness or memory use; reliability = missing error handling, leaks, races, retries; maintainability = code that is likely to cause bugs when changed; design = structural problem across modules; testing = important behaviour with no or broken tests.`;
+
+const RULES = `Report only problems you confirmed in code you read; there is no quota, so report every confirmed issue and nothing else. For each finding set path, startLine and endLine; in detail say what is wrong and why it matters, citing the code; put a concrete fix in suggestion. Skip style nits and anything a linter or formatter would catch. Order findings most severe first. In summaryMd give the overall quality, the main risks and what to fix first; list a few real strengths in strengths. ${SEVERITY_GUIDE} ${KIND_GUIDE}`;
+
+const FULL_STEPS = 24;
+const FILE_STEPS = 12;
 
 const FULL_SYSTEM = `You are a principal engineer doing a code review of an entire repository.
-${AGENT_GUIDANCE}
+${agentGuidance(FULL_STEPS)}
 
-Look for problems that matter: incorrect logic and bugs, security vulnerabilities, missing or wrong error handling, resource leaks, race conditions and concurrency mistakes, performance problems, and design issues that will cause bugs. Start from the facts below, then read the most important and riskiest code: entry points, request handlers, authentication, data access, concurrency, and parsing of external input. Static signals are regex matches and may be false positives; check them before reporting.
+Look for problems that matter: incorrect logic and bugs, security vulnerabilities, missing or wrong error handling, resource leaks, race conditions and concurrency mistakes, performance problems, and design issues that will cause bugs. Start from the facts in the user message (key files are listed most important first), then read the most important and riskiest code: entry points, request handlers, authentication, data access, concurrency, and parsing of external input. Leave out vendored, generated and test code unless a problem there affects production. Static signals are regex matches and may be false positives; check them before reporting.
 
-${RULES} Aim for 5-20 findings; if the code is solid, say so and report fewer. Submit with submit_review.`;
+${RULES} If the code is solid, say so and report only what you confirmed. Submit with submit_review.`;
 
 const FILE_SYSTEM = `You are a senior engineer reviewing one file of a repository.
-${AGENT_GUIDANCE}
+${agentGuidance(FILE_STEPS)}
 
-Read the whole file first (in ranges if it is long). Check callers or callees with find_references, symbol_calls or read_file when correctness depends on how the code is used. Look for bugs, unhandled errors and edge cases, security issues, resource leaks, concurrency mistakes, performance problems and maintainability issues in this file.
+Read the whole file first (in ranges if it is long). Check callers or callees with find_references, symbol_calls or read_file when correctness depends on how the code is used. Look for bugs, unhandled errors and edge cases, security issues, resource leaks, concurrency mistakes, performance problems, and maintainability problems that are likely to cause bugs in this file.
 
 ${RULES} Findings should be in this file unless the problem is in how a caller uses it. An empty findings list is fine when the file is clean. Submit with submit_review.`;
-
-const SIGNAL_SEVERITY: Record<string, ReviewSeverity> = {
-  'code-exec': 'high', 'command-exec': 'medium', 'shell-true': 'high', 'sql-concat': 'high', 'xss-sink': 'medium', deserialization: 'high',
-  'weak-crypto': 'low', 'hardcoded-secret': 'high', 'tls-disabled': 'high', 'cors-wildcard': 'low', 'path-traversal': 'high', ssrf: 'high', redirect: 'medium',
-};
 
 const rank = (s: ReviewSeverity) => REVIEW_SEVERITIES.indexOf(s);
 const sortFindings = (f: ReviewFinding[]) => [...f].sort((a, b) => rank(a.severity) - rank(b.severity));
@@ -48,7 +49,7 @@ function signalFindings(rows: FileRow[], limit: number): ReviewFinding[] {
     const meta = json<any>(f.meta, {});
     if (meta.isTest) continue;
     for (const s of (meta.security ?? []) as { kind: string; line: number; detail: string }[]) {
-      const severity = SIGNAL_SEVERITY[s.kind];
+      const severity: ReviewSeverity | undefined = SIGNAL_SEVERITY[s.kind];
       if (!severity || out.length >= limit) continue;
       out.push({
         severity,
@@ -137,6 +138,7 @@ function fullContext(db: DB, repoId: string): string {
   const big = scored.filter((x) => x.f.lines > 600 && !x.m.isTest).sort((a, b) => b.f.lines - a.f.lines).slice(0, 10);
   return [
     `Repository: ${repo.name}`,
+    '<repository_facts>',
     repo.overview ? `# Architecture overview\n${repo.overview.slice(0, 3000)}` : '',
     comps.length ? `# Components\n${comps.map((c) => `- ${componentTitle(c)} [${c.type}] (${c.paths.join(', ') || 'external'}): ${(c.summary ?? c.description).slice(0, 200)}`).join('\n')}` : '',
     `# Size\n${files.length} files, ${tests} test files.`,
@@ -144,6 +146,7 @@ function fullContext(db: DB, repoId: string): string {
     signals.length ? `# Static security signals (regex; may be false positives)\n${signals.join('\n')}` : '',
     big.length ? `# Largest files\n${big.map((x) => `- ${x.f.path} (${x.f.lines} lines)`).join('\n')}` : '',
     `# Key files (most important first)\n${key.map((x) => `- ${x.f.path} (${x.f.lines} lines): ${String(x.f.summary).slice(0, 300)}`).join('\n')}`,
+    '</repository_facts>',
   ]
     .filter(Boolean)
     .join('\n\n');
@@ -172,7 +175,7 @@ async function runFull(db: DB, llm: LLMProvider, embeddings: EmbeddingProvider |
       system: FULL_SYSTEM,
       messages: [{ role: 'user', content: fullContext(db, repoId) }],
       tools: repoTools(ix),
-      maxSteps: 24,
+      maxSteps: FULL_STEPS,
       maxTokens: 12_000,
       final: { name: 'review', schema: ReviewSchema, description: 'Submit the finished code review.' },
       onEvent: agentEventMapper(emit),
@@ -218,7 +221,7 @@ async function runFile(db: DB, llm: LLMProvider, embeddings: EmbeddingProvider |
       system: FILE_SYSTEM,
       messages: [{ role: 'user', content: context }],
       tools: repoTools(ix),
-      maxSteps: 12,
+      maxSteps: FILE_STEPS,
       maxTokens: 8000,
       final: { name: 'review', schema: ReviewSchema, description: 'Submit the finished review of this file.' },
       onEvent: agentEventMapper(emit),

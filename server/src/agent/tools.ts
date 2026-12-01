@@ -435,7 +435,7 @@ export function repoTools(ix: RepoIndex): AgentTool[] {
     },
     {
       name: 'get_insights',
-      description: 'Knowledge-base write-ups for a category: architecture, onboarding, security or api.',
+      description: 'Knowledge-base write-ups for a category: architecture, onboarding, security, api or repository (project history and activity).',
       schema: z.object({ category: z.enum(CATEGORIES) }),
       label: (i) => `Reading ${i.category} notes`,
       run: async (i) =>

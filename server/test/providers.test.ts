@@ -53,6 +53,17 @@ describe('AnthropicProvider', () => {
     expect(body.tool_choice).toEqual({ type: 'tool', name: 'result' });
     expect(body.tools[0].input_schema.properties.answer.type).toBe('number');
     expect(body.model).toBe('claude-test');
+    expect(body.system).toEqual([{ type: 'text', text: 's', cache_control: { type: 'ephemeral' } }]);
+  });
+  it('marks the system prompt and the newest message as cache breakpoints in agent runs', async () => {
+    const tool = { name: 'noop', description: 'Does nothing.', schema: z.object({}), run: async () => 'ok' };
+    const out = await p().runAgent({ system: 'sys', messages: [{ role: 'user', content: 'q' }], tools: [tool], maxSteps: 3 });
+    expect(out.text).toBe('Hello world');
+    const body = seen.at(-1).body;
+    expect(body.system).toEqual([{ type: 'text', text: 'sys', cache_control: { type: 'ephemeral' } }]);
+    expect(body.messages).toEqual([{ role: 'user', content: [{ type: 'text', text: 'q', cache_control: { type: 'ephemeral' } }] }]);
+    const marks = JSON.stringify(body).match(/cache_control/g) ?? [];
+    expect(marks.length).toBeLessThanOrEqual(4);
   });
   it('uses the fast model when asked, and streams text', async () => {
     await p().complete({ system: 's', messages: [{ role: 'user', content: 'q' }], fast: true });

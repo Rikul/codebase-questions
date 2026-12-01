@@ -3,7 +3,7 @@ import type { AgentStep, AgentStreamEvent, Explanation, ExplainEvent, ExplainReq
 import { ExplanationSchema } from '@cq/shared';
 import type { DB } from '../db/index.js';
 import type { AgentEvent, ToolCaller } from '../llm/agent.js';
-import { AGENT_GUIDANCE } from '../llm/agent.js';
+import { agentGuidance } from '../llm/agent.js';
 import type { EmbeddingProvider, LLMProvider } from '../llm/index.js';
 import { agentWithFallback } from '../llm/index.js';
 import { RepoIndex, repoTools } from './tools.js';
@@ -25,8 +25,10 @@ export function agentEventMapper(emit: (e: AgentStreamEvent) => void) {
   };
 }
 
+const MAX_STEPS = 12;
+
 const SYSTEM = `You are a senior engineer explaining one part of a codebase to a colleague.
-${AGENT_GUIDANCE}
+${agentGuidance(MAX_STEPS)}
 
 Answer six questions and submit them with submit_explanation:
 1. what — what it is and its main responsibility.
@@ -36,7 +38,9 @@ Answer six questions and submit them with submit_explanation:
 5. callers and callees — who calls/uses it and what it calls. Verify callers with find_references and callees with symbol_calls or by reading the code; do not guess. Include external libraries as callees (path = package name).
 6. history — when it was created and how it evolved: call file_history (files) or symbol_history (functions/classes/selections), and commit_details on the 1-3 most significant commits to explain WHY it changed. Omit history if the tools report no git history.
 
-Rules: read the target code first. Keep each prose field short (2-5 sentences, markdown allowed) and cite code as [path:start-end] with the full path from the repository root, never just the file name. Put each caller/callee in its list, not in the prose. If something cannot be determined (dynamic dispatch, reflection, string-based routing), say so.`;
+Also fill, when they apply: signature (for functions/methods/classes), examples (1-3 representative call sites from find_references), and gotchas (side effects, error handling, concurrency or security pitfalls you saw in the code).
+
+Rules: read the target code first, then make independent lookups (references, callees, history) in the same round. Keep each prose field to 2-4 sentences (markdown allowed). Put each caller/callee in its list, not in the prose. If something cannot be determined (dynamic dispatch, reflection, string-based routing), say so.`;
 
 function cacheKey(t: ExplainTarget, snippet?: string) {
   if (t.kind === 'file') return `file:${t.path}`;
@@ -86,7 +90,7 @@ function startingContext(ix: RepoIndex, target: ExplainTarget, symbol: SymbolRow
   } else {
     parts.push(`# Selected code (${target.path}:${target.line ?? '?'}-${target.endLine ?? '?'})\n\`\`\`\n${(snippet ?? '').slice(0, 6000)}\n\`\`\``);
     if (symbol) parts.push(`The selection is inside \`${symbol.parent ? symbol.parent + '.' : ''}${symbol.name}\` (lines ${symbol.line}-${symbol.endLine}).`);
-    parts.push('Explain the SELECTED CODE: what it does, how it fits, when it runs, what it contains, and who reaches it / what it calls.');
+    parts.push('Explain the SELECTED CODE, answering all six questions for it: what it does, how it fits, when it runs, what it contains, who reaches it and what it calls, and its history (use symbol_history with start_line/end_line).');
   }
   return parts.filter(Boolean).join('\n\n');
 }
@@ -221,9 +225,9 @@ export async function explain(
       system: SYSTEM,
       messages: [{ role: 'user', content: startingContext(ix, target, symbol, req.snippet?.text) }],
       tools: repoTools(ix),
-      maxSteps: 12,
+      maxSteps: MAX_STEPS,
       maxTokens: 6000,
-      final: { name: 'explanation', schema: ExplanationSchema, description: 'Submit the finished explanation (all six questions; history only if git history is available).' },
+      final: { name: 'explanation', schema: ExplanationSchema, description: 'Submit the finished explanation (all six questions, plus signature/examples/gotchas when they apply; history only if git history is available).' },
       onEvent: agentEventMapper(emit),
       scripted: async (call) => ({ final: await scripted(call, target, symbol) }),
     },

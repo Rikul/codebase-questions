@@ -30,6 +30,15 @@ export interface RepoContext {
 
 export const NON_CODE = new Set(['markdown', 'mdx', 'text', 'rst', 'json', 'jsonc', 'yaml', 'toml', 'ini', 'xml', 'dotenv', 'html', 'css', 'scss', 'less', 'svg']);
 
+/**
+ * Severity for a static security signal (a regex match, so unconfirmed). Shared by the offline
+ * security insights and the offline code review so both report the same level for the same match.
+ */
+export const SIGNAL_SEVERITY: Record<string, 'low' | 'medium' | 'high'> = {
+  'code-exec': 'high', 'command-exec': 'medium', 'shell-true': 'high', 'sql-concat': 'high', 'xss-sink': 'medium', deserialization: 'high',
+  'weak-crypto': 'low', 'hardcoded-secret': 'high', 'tls-disabled': 'high', 'cors-wildcard': 'low', 'path-traversal': 'high', ssrf: 'high', redirect: 'medium',
+};
+
 export function isCode(f: { lang: string | null }): boolean {
   return Boolean(f.lang) && !NON_CODE.has(f.lang!);
 }

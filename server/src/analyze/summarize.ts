@@ -1,5 +1,6 @@
 import pLimit from 'p-limit';
 import { z } from 'zod';
+import { UNTRUSTED_CONTENT } from '../llm/agent.js';
 import { jsonWithFallback } from '../llm/index.js';
 import type { RepoContext } from './context.js';
 import { isCode, truncate } from './context.js';
@@ -107,8 +108,7 @@ export async function summarizeFiles(
             name: 'file_summaries',
             fast: true,
             maxTokens: 400 * batch.length + 500,
-            system:
-              'You are a senior engineer documenting a codebase. For each file, write a dense 2-4 sentence summary: its responsibility, the key functions/classes it defines, what it depends on, and anything notable for security or integration (I/O, network, auth, persistence). Be specific; do not speculate beyond the code.',
+            system: `You are a senior engineer documenting a codebase. For each file, write a dense 2-4 sentence summary. The first sentence states the file's responsibility; then name the key functions/classes it defines, what it depends on, and anything notable for security or integration (I/O, network, auth, persistence). Be specific; do not speculate beyond the code. Long files are cut off where marked "…[truncated]": summarize what is shown. Return exactly one entry per file, with the path copied exactly from its "=== FILE:" header. ${UNTRUSTED_CONTENT}`,
             messages: [{ role: 'user', content: `Repository: ${ctx.repoName}\n\n${body}` }],
             schema: SummariesSchema,
             heuristic: () => ({ files: batch.map((f) => ({ path: f.path, summary: heuristicSummary(ctx, f) })) }),

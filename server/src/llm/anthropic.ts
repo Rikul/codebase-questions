@@ -7,6 +7,26 @@ import { withRetry } from './provider.js';
 
 export const DEFAULT_ANTHROPIC_MODEL = 'claude-sonnet-5-5';
 
+const EPHEMERAL = { type: 'ephemeral' } as const;
+
+/** The system prompt as a cacheable block: the cached prefix covers the tool definitions and the system prompt. */
+const cachedSystem = (text: string): Anthropic.TextBlockParam[] => [{ type: 'text', text, cache_control: EPHEMERAL }];
+
+/**
+ * A copy of the conversation with a cache breakpoint on its newest block, so each agent step reads
+ * everything before it from the cache. Only the copy is marked, which keeps the number of
+ * breakpoints per request at two (system + newest message).
+ */
+function withCacheBreakpoint(messages: Anthropic.MessageParam[]): Anthropic.MessageParam[] {
+  if (!messages.length) return messages;
+  const last = messages[messages.length - 1];
+  const blocks: Anthropic.ContentBlockParam[] = typeof last.content === 'string' ? [{ type: 'text', text: last.content }] : [...last.content];
+  const i = blocks.length - 1;
+  if (i < 0 || blocks[i].type === 'thinking' || blocks[i].type === 'redacted_thinking') return messages;
+  blocks[i] = { ...blocks[i], cache_control: EPHEMERAL } as Anthropic.ContentBlockParam;
+  return [...messages.slice(0, -1), { ...last, content: blocks } as Anthropic.MessageParam];
+}
+
 export class AnthropicProvider implements LLMProvider {
   readonly name = 'anthropic';
   private client: Anthropic;
@@ -42,7 +62,7 @@ export class AnthropicProvider implements LLMProvider {
       this.client.messages.create({
         model: this.pick(opts.fast),
         max_tokens: opts.maxTokens ?? 16_384,
-        system: opts.system,
+        system: cachedSystem(opts.system),
         messages: opts.messages,
         tools: [
           {
@@ -97,8 +117,8 @@ export class AnthropicProvider implements LLMProvider {
       const stream = this.client.messages.stream({
         model: this.pick(opts.fast),
         max_tokens: opts.maxTokens ?? 16_384,
-        system: opts.system,
-        messages,
+        system: cachedSystem(opts.system),
+        messages: withCacheBreakpoint(messages),
         tools,
         tool_choice: forceFinal ? { type: 'tool', name: submitName(fin!) } : noTools ? { type: 'none' } : { type: 'auto' },
       });

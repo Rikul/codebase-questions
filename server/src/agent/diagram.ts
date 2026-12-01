@@ -1,12 +1,14 @@
 import type { Architecture, DiagramAnswer, DiagramEvent } from '@cq/shared';
 import { DiagramAnswerSchema, componentTitle, defaultView, findConnection } from '@cq/shared';
 import type { DB } from '../db/index.js';
-import { AGENT_GUIDANCE } from '../llm/agent.js';
+import { agentGuidance } from '../llm/agent.js';
 import type { EmbeddingProvider, LLMProvider } from '../llm/index.js';
 import { agentWithFallback } from '../llm/index.js';
 import { getArchitecture } from '../routes/queries.js';
 import { agentEventMapper } from './explain.js';
 import { RepoIndex, repoTools } from './tools.js';
+
+const DIAGRAM_STEPS = 10;
 
 /** Answer a question by highlighting a path through the architecture diagram, with a guided tour. */
 export async function answerOnDiagram(
@@ -27,14 +29,14 @@ export async function answerOnDiagram(
   // The model sees the diagram as first shown; the UI maps ids inside collapsed components to what is visible.
   const arch = defaultView(getArchitecture(db, repoId));
   const res = await agentWithFallback(llm, {
-    system: `You answer questions about a codebase by pointing at its architecture diagram. ${AGENT_GUIDANCE}
-Investigate as needed, then submit_diagram_answer with: a concise markdown answer, the component and connection ids involved (ONLY ids from the diagram below), and an ordered tour (3-8 stops) that walks the path step by step with a caption per stop and a code ref where useful.`,
+    system: `You answer questions about a codebase by pointing at its architecture diagram. ${agentGuidance(DIAGRAM_STEPS)}
+Investigate as needed, then submit_diagram_answer with: a concise markdown answer, the component and connection ids involved (ONLY ids listed in the user message), and an ordered tour (3-8 stops) that walks the path step by step with a caption per stop and a code ref where useful. If the question does not map onto the diagram, answer it in answerMd, leave the highlight and tour empty, and say that the diagram does not show it.`,
     messages: [
       {
         role: 'user',
         content: [
-          `# Diagram components\n${arch.components.map((c) => `- ${c.id}: ${componentTitle(c)} [${c.type}] ${c.paths.join(', ')} — ${(c.summary ?? c.description).slice(0, 160)}`).join('\n')}`,
-          `# Diagram connections\n${arch.connections.map((e) => `- ${e.id}: ${e.from} → ${e.to} [${e.kind}] ${e.label}`).join('\n')}`,
+          `<diagram>\n# Diagram components\n${arch.components.map((c) => `- ${c.id}: ${componentTitle(c)} [${c.type}] ${c.paths.join(', ')} — ${(c.summary ?? c.description).slice(0, 240)}`).join('\n')}`,
+          `# Diagram connections\n${arch.connections.map((e) => `- ${e.id}: ${e.from} → ${e.to} [${e.kind}] ${e.label}${e.description ? ` — ${e.description.slice(0, 160)}` : ''}`).join('\n')}\n</diagram>`,
           `Question: ${q}`,
         ]
           .filter(Boolean)
@@ -42,7 +44,7 @@ Investigate as needed, then submit_diagram_answer with: a concise markdown answe
       },
     ],
     tools: repoTools(ix),
-    maxSteps: 10,
+    maxSteps: DIAGRAM_STEPS,
     maxTokens: 6000,
     final: { name: 'diagram_answer', schema: DiagramAnswerSchema },
     onEvent: agentEventMapper(emit),

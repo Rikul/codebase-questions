@@ -9,7 +9,7 @@ import { retrieve } from './retrieve.js';
 import { agentEventMapper, resolveTarget } from '../agent/explain.js';
 import { RepoIndex, repoTools } from '../agent/tools.js';
 import { getArchitecture } from '../routes/queries.js';
-import { AGENT_GUIDANCE } from '../llm/agent.js';
+import { agentGuidance } from '../llm/agent.js';
 import { agentWithFallback } from '../llm/index.js';
 
 /** Minimal async queue bridging callback events into an async generator. */
@@ -60,7 +60,7 @@ async function classify(llm: LLMProvider, q: string): Promise<Category> {
     const out = await llm.complete({
       fast: true,
       maxTokens: 512, // room for models that reason before replying
-      system: `Classify the developer question into exactly one category id: architecture (system structure/interactions), onboarding (getting oriented, running, conventions), security (attack surface, vulnerabilities), api (using interfaces/libraries, runtime behavior), repository (history, commits, contributors, activity, how the code evolved). Reply with only the id.`,
+      system: `Classify the developer question into exactly one category id: architecture (system structure/interactions), onboarding (getting oriented, running, conventions), security (attack surface, vulnerabilities), api (using interfaces/libraries, runtime behavior), repository (history, commits, contributors, activity, how the code evolved). If a question fits several, pick the one matching what the user wants to do. Examples: "How do the server and worker communicate?" → architecture; "How do I call the client's retry option?" → api; "Who added the cache and why?" → repository. Reply with only the id.`,
       messages: [{ role: 'user', content: q }],
     });
     const id = out.trim().toLowerCase().replace(/[^a-z]/g, '') as Category;
@@ -74,7 +74,7 @@ const PERSONAS: Record<Category, string> = {
   architecture: 'Explain structure and interactions between components. Name the components, the direction of calls/data, and the protocols involved. A short step-by-step flow as bullets helps.',
   onboarding: 'Answer like a helpful senior teammate onboarding a new engineer: practical, concrete, with exact commands, file paths and a suggested next step.',
   security: 'Answer as an application security reviewer. Identify attack surfaces, trust boundaries and vulnerable patterns. Distinguish confirmed issues (with cited code) from things to verify. Suggest concrete mitigations.',
-  api: 'Explain how to use the interfaces and libraries: signatures, required setup, a minimal code example, runtime behavior (sync/async, errors, retries, side effects) and gotchas.',
+  api: 'Explain how to use the interfaces and libraries: signatures, required setup, a minimal code example based on how this repository actually uses them (say when an example is illustrative rather than taken from the code), runtime behavior (sync/async, errors, retries, side effects) and gotchas.',
   repository:
     'Answer questions about the repository and its history: activity, contributors, how and why the code changed, releases, hotspots. Use list_commits (filter by type feat/fix/refactor/chore/docs/test, size, author, path, dates, text), search_history, file_history and commit_details instead of guessing. Cite commits by short sha with date and author, and say when history is shallow or capped.',
 };
@@ -181,7 +181,7 @@ export async function* answerQuestion(
   const system = [
     `You are an expert on the ${repo.name} codebase, answering a question in the category "${CATEGORY_LABELS[category]}".`,
     PERSONAS[category],
-    'Ground every claim in the provided context or in code you read with tools; if you still cannot answer, say what is missing and where to look. Cite code inline using the exact format [path/to/file.ext:START-END], with the full path from the repository root (never just the file name) and line numbers from code you have seen. Use GitHub-flavored markdown. Be concise and specific.',
+    'Ground every claim in the provided context or in code you read with tools; if you still cannot answer, say what is missing and where to look. If the question is not about this repository, say so briefly and offer the closest question the codebase can answer. In a follow-up, build on earlier answers instead of repeating them. Use GitHub-flavored markdown. Be concise and specific.',
     focus.text,
   ]
     .filter(Boolean)
@@ -198,10 +198,10 @@ export async function* answerQuestion(
     queue.push(e as AskEvent);
   });
   const run = agentWithFallback(llm, {
-    system: `${system}\n\n${AGENT_GUIDANCE} The context below is a starting point; use tools when it does not fully answer the question.`,
+    system: `${system}\n\n${agentGuidance(ASK_STEPS)} The context in the user message is a starting point; use tools when it does not fully answer the question.`,
     maxTokens: 4000,
-    maxSteps: 10,
-    messages: [...history, { role: 'user', content: `${context}\n\n---\n\nQuestion: ${question}` }],
+    maxSteps: ASK_STEPS,
+    messages: [...history, { role: 'user', content: `<repository_context>\n${context}\n</repository_context>\n\nQuestion: ${question}` }],
     tools: repoTools(ix),
     onEvent: mapper,
     scripted: async (call, emitText) => {
@@ -237,6 +237,8 @@ export async function* answerQuestion(
     if (!saved) persist(full.trim() ? `${full}\n\n_(Stopped before the answer finished.)_` : '_(Stopped before an answer was written.)_');
   }
 }
+
+const ASK_STEPS = 10;
 
 const HISTORY_Q = /\b(when (was|were|did)|who (wrote|added|created|changed)|introduced|history|first (added|appeared)|created|last changed|blame)\b/i;
 

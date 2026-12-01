@@ -136,9 +136,7 @@ function fullContext(db: DB, repoId: string): string {
     .slice(0, 80);
   const routes = scored.flatMap((x) => ((x.m.routes ?? []) as any[]).map((r) => `- ${r.method} ${r.path} (${x.f.path}:${r.line})`)).slice(0, 60);
   const big = scored.filter((x) => x.f.lines > 600 && !x.m.isTest).sort((a, b) => b.f.lines - a.f.lines).slice(0, 10);
-  return [
-    `Repository: ${repo.name}`,
-    '<repository_facts>',
+  const facts = [
     repo.overview ? `# Architecture overview\n${repo.overview.slice(0, 3000)}` : '',
     comps.length ? `# Components\n${comps.map((c) => `- ${componentTitle(c)} [${c.type}] (${c.paths.join(', ') || 'external'}): ${(c.summary ?? c.description).slice(0, 200)}`).join('\n')}` : '',
     `# Size\n${files.length} files, ${tests} test files.`,
@@ -146,10 +144,10 @@ function fullContext(db: DB, repoId: string): string {
     signals.length ? `# Static security signals (regex; may be false positives)\n${signals.join('\n')}` : '',
     big.length ? `# Largest files\n${big.map((x) => `- ${x.f.path} (${x.f.lines} lines)`).join('\n')}` : '',
     `# Key files (most important first)\n${key.map((x) => `- ${x.f.path} (${x.f.lines} lines): ${String(x.f.summary).slice(0, 300)}`).join('\n')}`,
-    '</repository_facts>',
   ]
     .filter(Boolean)
     .join('\n\n');
+  return `Repository: ${repo.name}\n\n${repositoryFacts(facts)}`;
 }
 
 /**

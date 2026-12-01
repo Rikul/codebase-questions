@@ -1,7 +1,7 @@
 import type { Architecture, DiagramAnswer, DiagramEvent } from '@cq/shared';
 import { DiagramAnswerSchema, componentTitle, defaultView, findConnection } from '@cq/shared';
 import type { DB } from '../db/index.js';
-import { agentGuidance } from '../llm/agent.js';
+import { agentGuidance, wrapData } from '../llm/agent.js';
 import type { EmbeddingProvider, LLMProvider } from '../llm/index.js';
 import { agentWithFallback } from '../llm/index.js';
 import { getArchitecture } from '../routes/queries.js';
@@ -35,8 +35,13 @@ Investigate as needed, then submit_diagram_answer with: a concise markdown answe
       {
         role: 'user',
         content: [
-          `<diagram>\n# Diagram components\n${arch.components.map((c) => `- ${c.id}: ${componentTitle(c)} [${c.type}] ${c.paths.join(', ')} — ${(c.summary ?? c.description).slice(0, 240)}`).join('\n')}`,
-          `# Diagram connections\n${arch.connections.map((e) => `- ${e.id}: ${e.from} → ${e.to} [${e.kind}] ${e.label}${e.description ? ` — ${e.description.slice(0, 160)}` : ''}`).join('\n')}\n</diagram>`,
+          wrapData(
+            'diagram',
+            [
+              `# Diagram components\n${arch.components.map((c) => `- ${c.id}: ${componentTitle(c)} [${c.type}] ${c.paths.join(', ')} — ${(c.summary ?? c.description).slice(0, 240)}`).join('\n')}`,
+              `# Diagram connections\n${arch.connections.map((e) => `- ${e.id}: ${e.from} → ${e.to} [${e.kind}] ${e.label}${e.description ? ` — ${e.description.slice(0, 160)}` : ''}`).join('\n')}`,
+            ].join('\n\n'),
+          ),
           `Question: ${q}`,
         ]
           .filter(Boolean)

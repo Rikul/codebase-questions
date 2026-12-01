@@ -9,7 +9,7 @@ import { retrieve } from './retrieve.js';
 import { agentEventMapper, resolveTarget } from '../agent/explain.js';
 import { RepoIndex, repoTools } from '../agent/tools.js';
 import { getArchitecture } from '../routes/queries.js';
-import { agentGuidance } from '../llm/agent.js';
+import { agentGuidance, wrapData } from '../llm/agent.js';
 import { agentWithFallback } from '../llm/index.js';
 
 /** Minimal async queue bridging callback events into an async generator. */
@@ -201,7 +201,7 @@ export async function* answerQuestion(
     system: `${system}\n\n${agentGuidance(ASK_STEPS)} The context in the user message is a starting point; use tools when it does not fully answer the question.`,
     maxTokens: 4000,
     maxSteps: ASK_STEPS,
-    messages: [...history, { role: 'user', content: `<repository_context>\n${context}\n</repository_context>\n\nQuestion: ${question}` }],
+    messages: [...history, { role: 'user', content: `${wrapData('repository_context', context)}\n\nQuestion: ${question}` }],
     tools: repoTools(ix),
     onEvent: mapper,
     scripted: async (call, emitText) => {

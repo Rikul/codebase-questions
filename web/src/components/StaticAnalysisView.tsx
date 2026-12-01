@@ -44,8 +44,9 @@ export function StaticAnalysisView({ path, onPath }: { path: string | null; onPa
   const [tool, setTool] = useState<string | null>(null);
   const [sev, setSev] = useState<ReviewSeverity | null>(null);
   const [kind, setKind] = useState<string>('');
-  const [text, setText] = useState(path ?? '');
-  useEffect(() => setText(path ?? ''), [path]);
+  const [text, setText] = useState('');
+  // A link from a file or folder scopes the list to it (an exact file, or everything under a folder).
+  const scope = path ? path.replace(/\/+$/, '') : null;
 
   useEffect(() => {
     let active = true;
@@ -62,7 +63,7 @@ export function StaticAnalysisView({ path, onPath }: { path: string | null; onPa
   const all = data?.findings ?? [];
   const runs = data?.runs ?? [];
   const q = text.trim().toLowerCase();
-  const inScope = useMemo(() => all.filter((f) => (!tool || f.tool === tool) && (!kind || f.kind === kind) && (!q || f.path.toLowerCase().includes(q) || f.message.toLowerCase().includes(q) || f.ruleId.toLowerCase().includes(q))), [all, tool, kind, q]);
+  const inScope = useMemo(() => all.filter((f) => (!scope || f.path === scope || f.path.startsWith(`${scope}/`)) && (!tool || f.tool === tool) && (!kind || f.kind === kind) && (!q || f.path.toLowerCase().includes(q) || f.message.toLowerCase().includes(q) || f.ruleId.toLowerCase().includes(q))), [all, tool, kind, q, scope]);
   const shown = useMemo(() => inScope.filter((f) => !sev || f.severity === sev), [inScope, sev]);
   const byFile = useMemo(() => {
     const m = new Map<string, Finding[]>();
@@ -120,6 +121,9 @@ export function StaticAnalysisView({ path, onPath }: { path: string | null; onPa
               <div className="muted">Then re-analyze the repository.</div>
             </details>
           )}
+          {runs.filter((r) => r.status === 'ran' && r.note && r.tool !== 'patterns').map((r) => (
+            <div key={`n-${r.tool}`} className="small muted">{TOOL_LABELS[r.tool] ?? r.tool}: {r.note}.</div>
+          ))}
           {runs.filter((r) => r.status === 'failed').map((r) => (
             <div key={r.tool} className="error-box small">{TOOL_LABELS[r.tool] ?? r.tool} failed: {r.note}</div>
           ))}
@@ -131,7 +135,11 @@ export function StaticAnalysisView({ path, onPath }: { path: string | null; onPa
                   <option value="">All kinds</option>
                   {kinds.map((k) => <option key={k} value={k}>{k}</option>)}
                 </select>
-                {path && <button className="btn sm ghost" onClick={() => onPath(null)} title="Show every file">Clear {path}</button>}
+                {scope && (
+                  <button className="chip on" onClick={() => onPath(null)} title="Show every file">
+                    <span className="mono">{scope}</span> ✕
+                  </button>
+                )}
               </div>
               <div className="row" style={{ flexWrap: 'wrap', marginTop: 8 }}>
                 <b className="grow">{shown.length ? `${shown.length} finding${shown.length === 1 ? '' : 's'} in ${byFile.length} file${byFile.length === 1 ? '' : 's'}` : 'No findings'}</b>

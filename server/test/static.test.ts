@@ -13,7 +13,7 @@ import { findBinary, runTool, toolEnv } from '../src/ingest/static/run.js';
 import { parseFile } from '../src/ingest/parse.js';
 import { getReview, mergeStatic } from '../src/agent/review.js';
 import { RepoIndex, repoTools } from '../src/agent/tools.js';
-import { staticFindings } from '../src/routes/queries.js';
+import { saveStaticFindings, staticFindings } from '../src/routes/queries.js';
 import { exportProject, importProject } from '../src/export/export.js';
 
 const FIXTURE = path.join(import.meta.dirname, 'fixtures/sample-app');
@@ -281,6 +281,40 @@ describe('external tools in the pipeline', () => {
     const extras = (db.prepare('SELECT extra FROM static_findings WHERE repo_id=?').all(newId) as { extra: string | null }[]).map((r) => JSON.parse(r.extra ?? '{}'));
     expect(JSON.stringify(extras)).not.toContain('javascript:');
     expect(extras).toContainEqual({ rule: 'x' });
+  });
+
+  it('scans the working tree and the history with gitleaks, ignoring allow comments, and notes a repo ignore file', async () => {
+    const repo = path.join(tmp, 'repo-with-git');
+    fs.cpSync(FIXTURE, repo, { recursive: true });
+    fs.mkdirSync(path.join(repo, '.git'));
+    fs.writeFileSync(path.join(repo, '.gitleaksignore'), 'abc:src/index.ts:aws-access-token:1\n');
+    const before = calls().length;
+    const [gitleaks] = selectTools('gitleaks');
+    const out = await runExternalTool(gitleaks.tool, repo, config.staticAnalysis, { requested: true });
+    const runs = calls().slice(before);
+    expect(runs.map((c) => c.args[0])).toEqual(['dir', 'git']);
+    expect(runs.every((c) => c.args.includes('--ignore-gitleaks-allow'))).toBe(true);
+    // The same secret from both scans is reported once.
+    expect(out).toMatchObject({ status: 'ran' });
+    expect(out.findings).toHaveLength(1);
+    expect(out.note).toContain('.gitleaksignore');
+  });
+
+  it('turns off nosemgrep comments', () => {
+    const semgrep = EXTERNAL_TOOLS.find((t) => t.name === 'semgrep')!;
+    expect(semgrep.args({ dir: '/repo', report: '/s/r', scratch: '/s', hasGit: false, cfg: { timeoutMs: 1, maxFindings: 1, osvMode: 'off', semgrepRules: '/rules' } })).toContain('--disable-nosem');
+  });
+
+  it('exports every finding, and findings without runs', () => {
+    const id = 'many-findings';
+    db.prepare(`INSERT INTO repos (id, name, url, status) VALUES (?, 'many', 'upload:many', 'ready')`).run(id);
+    const many = Array.from({ length: 5003 }, (_, i) => ({ tool: 'semgrep', ruleId: 'r', severity: 'low' as const, kind: 'bug' as const, path: `f${i}.ts`, startLine: 1, message: 'm' }));
+    saveStaticFindings(db, id, many, []);
+    const exported = exportProject(db, id, false);
+    expect(exported.staticFindings).toHaveLength(5003);
+    expect(exported.staticRuns).toBeUndefined();
+    const again = exportProject(db, importProject(db, JSON.parse(JSON.stringify(exported))), false);
+    expect(again.staticFindings).toHaveLength(5003);
   });
 
   it('reports a tool asked for by name that is not installed, or one without rules', async () => {

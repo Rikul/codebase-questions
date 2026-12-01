@@ -56,9 +56,10 @@ When adding an LLM feature, provide the heuristic/scripted path so offline mode 
 - Never execute code from analyzed repos (no installs, scripts, or hooks). `git` is run with fixed arg lists, no shell, `https://` URLs only, no symlink following; file reads stay inside the checkout.
 - Uploads (`ingest/upload.ts`) never write outside the checkout: entry paths are validated, symlinks and nested `.git` folders are skipped; of the top-level `.git` only HEAD, refs and objects are kept (`isUploadGitPath` in `shared/`; never config, hooks, info/, alternates, worktrees or modules, which can make git run commands or read outside the checkout) and the server writes its own minimal config, files are written without executable bits, and size/file limits are checked before writing.
 - External analysis tools (`ingest/static/tools.ts`) run with fixed argument lists and no shell, with a timeout. Their environment is minimal: no API keys or `GITHUB_TOKEN`, and HOME is a scratch directory. They never take config from the repository:
-  - semgrep/opengrep use only `SEMGREP_RULES`, never `--config auto`.
-  - gitleaks uses its default rules through `GITLEAKS_CONFIG_TOML` and an empty ignore file, with `--redact`.
-  - osv-scanner is off unless `OSV_MODE` is set.
+  - semgrep/opengrep use only `SEMGREP_RULES`, never `--config auto`, and run with `--disable-nosem`.
+  - gitleaks uses its default rules through `GITLEAKS_CONFIG_TOML` and an empty ignore file, with `--redact` and `--ignore-gitleaks-allow`. It scans the working tree, and also the history when there is one.
+  - osv-scanner is off unless `OSV_MODE` is set, and gets an empty server-written `--config`. Its offline databases are cached under `DATA_DIR/tool-cache`.
+  - A repo-root `.gitleaksignore` or `.semgrepignore` can't be turned off by a flag. When one is present, the tool's run note says so.
 
   SARIF results outside the checkout are dropped, and snippets are never stored. Linters that load repository config or plugins (ESLint, pylint, RuboCop, ...) would execute repo code, so they must not be added.
 - The kept `.git` is scrubbed of credentials/reflogs (`prepareCheckout` in `clone.ts`) and only read-only git commands run on it (plus the fetch/reset that updates it on re-analysis, with hooks disabled and the token passed only on the command line); it is deleted if `HISTORY_DEPTH < 0` or over `MAX_HISTORY_MB` (an uploaded history is skipped instead, since it cannot be fetched again). `GITHUB_TOKEN` must never reach disk or logs.

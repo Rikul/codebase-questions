@@ -10,6 +10,8 @@ export interface StaticToolConfig {
   semgrepRules?: string;
   gitleaksConfig?: string;
   osvMode: 'off' | 'offline' | 'online';
+  /** Server-owned directory for tool caches that should outlive one run (osv-scanner's offline databases). */
+  cacheDir?: string;
 }
 
 export interface ToolOutcome {
@@ -23,7 +25,14 @@ export interface ExternalTool {
   name: 'semgrep' | 'opengrep' | 'gitleaks' | 'osv-scanner';
   /** Why the tool is not set up to run (missing rules, mode off), or null when it can. */
   unconfigured(cfg: StaticToolConfig): string | null;
-  args(ctx: { dir: string; report: string; scratch: string; hasGit: boolean; cfg: StaticToolConfig }): string[];
+  args(ctx: { dir: string; report: string; scratch: string; hasGit: boolean; cfg: StaticToolConfig; mode?: string }): string[];
+  /** Several scans whose findings are combined (gitleaks: the working tree, and the history when there is one). */
+  modes?(ctx: { hasGit: boolean }): string[];
+  /**
+   * Files at the repository root that the tool reads and that no flag turns off. When one is
+   * present the run is still recorded, with a note that it may have hidden findings.
+   */
+  repoIgnoreFiles?: string[];
   env?(ctx: { dir: string; scratch: string; cfg: StaticToolConfig }): Record<string, string>;
   /** Exit codes that mean "ran" (findings or not); anything else is a failure. */
   okCodes: number[];
@@ -38,11 +47,14 @@ const semgrepLike = (name: 'semgrep' | 'opengrep'): ExternalTool => ({
   unconfigured: (cfg) => (cfg.semgrepRules ? null : 'SEMGREP_RULES is not set'),
   args: ({ report, cfg }) => [
     'scan', '--config', path.resolve(cfg.semgrepRules!), '--sarif', '--output', report, '--quiet',
+    // nosemgrep comments in the analyzed code do not hide findings.
+    '--disable-nosem',
     ...(name === 'semgrep' ? ['--metrics=off', '--disable-version-check'] : []),
     '--timeout', '30', '--max-target-bytes', '1000000', '--exclude', '.git', '.',
   ],
   env: (): Record<string, string> => (name === 'semgrep' ? { SEMGREP_SEND_METRICS: 'off', SEMGREP_ENABLE_VERSION_CHECK: '0' } : {}),
   okCodes: [0, 1],
+  repoIgnoreFiles: ['.semgrepignore'],
 });
 
 /** Gitleaks' own rules; set through the environment so a .gitleaks.toml in the repository is not used instead. */
@@ -54,8 +66,10 @@ export const EXTERNAL_TOOLS: ExternalTool[] = [
   {
     name: 'gitleaks',
     unconfigured: () => null,
-    args: ({ dir, report, scratch, hasGit, cfg }) => [
-      hasGit ? 'git' : 'dir', '--no-banner', '--redact', '--exit-code', '0', '--report-format', 'sarif', '--report-path', report,
+    // The working tree always (an upload can hold files that were never committed), plus the history when there is one.
+    modes: ({ hasGit }) => (hasGit ? ['dir', 'git'] : ['dir']),
+    args: ({ dir, report, scratch, cfg, mode }) => [
+      mode ?? 'dir', '--no-banner', '--ignore-gitleaks-allow', '--redact', '--exit-code', '0', '--report-format', 'sarif', '--report-path', report,
       // An empty ignore file: a .gitleaksignore in the repository does not hide findings.
       '--gitleaks-ignore-path', path.join(scratch, 'gitleaksignore'),
       ...(cfg.gitleaksConfig ? ['--config', path.resolve(cfg.gitleaksConfig)] : []),
@@ -68,6 +82,7 @@ export const EXTERNAL_TOOLS: ExternalTool[] = [
       GIT_CONFIG_NOSYSTEM: '1',
     }),
     okCodes: [0, 1],
+    repoIgnoreFiles: ['.gitleaksignore'],
     map: (f, result) => {
       // A leaked secret is serious wherever it is; the matched text is never kept.
       const fp = result?.partialFingerprints ?? {};
@@ -87,6 +102,8 @@ export const EXTERNAL_TOOLS: ExternalTool[] = [
       ...(cfg.osvMode === 'offline' ? ['--offline-vulnerabilities', '--download-offline-databases', '--no-resolve'] : []),
       '.',
     ],
+    // The offline databases are kept between runs, in a server-owned cache.
+    env: ({ cfg }): Record<string, string> => (cfg.cacheDir ? { OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY: path.join(cfg.cacheDir, 'osv-scanner') } : {}),
     okCodes: [0, 1],
     // 128: no lockfiles or manifests found.
     emptyCodes: [128],
@@ -108,14 +125,50 @@ export async function runExternalTool(tool: ExternalTool, dir: string, cfg: Stat
     fs.writeFileSync(path.join(scratch.dir, 'gitleaksignore'), '');
     fs.writeFileSync(path.join(scratch.dir, 'osv-scanner.toml'), '');
     const versionOut = await runTool(bin, ['--version'], { cwd: scratch.dir, env, timeoutMs: 20_000 }).catch(() => null);
-    const version = versionOut ? parseVersion(`${versionOut.stdout}\n${versionOut.stderr}`) : null;
+    let version = versionOut ? parseVersion(`${versionOut.stdout}\n${versionOut.stderr}`) : null;
     const hasGit = fs.existsSync(path.join(dir, '.git'));
-    const res = await runTool(bin, tool.args({ ...ctx, report, hasGit }), { cwd: dir, env, timeoutMs: cfg.timeoutMs });
-    if (tool.emptyCodes?.includes(res.code)) return { status: 'ran', version, findings: [], note: 'nothing to scan' };
-    if (!tool.okCodes.includes(res.code)) return { status: 'failed', version, findings: [], note: `exited with code ${res.code}${res.stderr ? `: ${stderrTail(res.stderr)}` : ''}` };
-    if (!fs.existsSync(report)) return { status: 'failed', version, findings: [], note: 'wrote no report' };
-    const parsed = parseSarif(fs.readFileSync(report, 'utf8'), { tool: tool.name, root: dir, maxFindings: cfg.maxFindings, map: tool.map });
-    return { status: 'ran', version: version ?? parsed.version, findings: parsed.findings, note: parsed.truncated ? `kept the first ${cfg.maxFindings} findings` : null };
+    if (cfg.cacheDir) fs.mkdirSync(path.join(cfg.cacheDir, tool.name), { recursive: true });
+    const findings: StaticFinding[] = [];
+    const notes: string[] = [];
+    let ran = 0;
+    for (const [i, mode] of (tool.modes?.({ hasGit }) ?? [undefined]).entries()) {
+      const report = path.join(scratch.dir, `report-${i}.sarif`);
+      const label = mode ? `${mode} scan` : 'scan';
+      const res = await runTool(bin, tool.args({ ...ctx, report, hasGit, mode }), { cwd: dir, env, timeoutMs: cfg.timeoutMs }).catch((err: Error) => ({ code: -1, stdout: '', stderr: err.message }));
+      if (tool.emptyCodes?.includes(res.code)) {
+        ran++;
+        notes.push('nothing to scan');
+        continue;
+      }
+      if (!tool.okCodes.includes(res.code) || !fs.existsSync(report)) {
+        notes.push(`${label} ${res.code === -1 ? 'failed' : !tool.okCodes.includes(res.code) ? `exited with code ${res.code}` : 'wrote no report'}${res.stderr ? `: ${stderrTail(res.stderr)}` : ''}`);
+        continue;
+      }
+      ran++;
+      const parsed = parseSarif(fs.readFileSync(report, 'utf8'), { tool: tool.name, root: dir, maxFindings: cfg.maxFindings, map: tool.map });
+      // The same secret found in the tree and in history is reported once (the history copy, with its commit, wins).
+      for (const f of parsed.findings) {
+        const key = `${f.ruleId}\0${f.path}\0${f.startLine}`;
+        const prev = findings.findIndex((x) => `${x.ruleId}\0${x.path}\0${x.startLine}` === key);
+        if (prev >= 0) {
+          if (f.extra?.commit && !findings[prev].extra?.commit) findings[prev] = f;
+          continue;
+        }
+        if (findings.length >= cfg.maxFindings) {
+          notes.push(`kept the first ${cfg.maxFindings} findings`);
+          break;
+        }
+        findings.push(f);
+      }
+      if (parsed.truncated) notes.push(`kept the first ${cfg.maxFindings} findings`);
+      version ??= parsed.version;
+    }
+    for (const name of tool.repoIgnoreFiles ?? []) {
+      if (fs.existsSync(path.join(dir, name))) notes.push(`the repository has a ${name}, which ${tool.name} may use to skip findings`);
+    }
+    const note = [...new Set(notes)].join('; ') || null;
+    if (!ran) return { status: 'failed', version, findings: [], note };
+    return { status: 'ran', version, findings, note };
   } catch (err) {
     return { status: 'failed', findings: [], note: (err as Error).message };
   } finally {

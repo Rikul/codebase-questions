@@ -75,6 +75,8 @@ export const config = {
     osvMode: (['off', 'offline', 'online'].includes((process.env.OSV_MODE ?? '').toLowerCase()) ? process.env.OSV_MODE!.toLowerCase() : 'off') as 'off' | 'offline' | 'online',
     /** Max findings kept per tool. */
     maxFindings: num('STATIC_MAX_FINDINGS', 500),
+    /** Caches kept between runs (osv-scanner's offline vulnerability databases). */
+    cacheDir: path.join(dataDir, 'tool-cache'),
   },
   auth: {
     /** Set AUTH_DISABLED=true only for local development behind a trusted network. */

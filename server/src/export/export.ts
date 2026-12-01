@@ -3,7 +3,7 @@ import type { Architecture, ProjectExport } from '@cq/shared';
 import { EXPORT_FORMAT, ExportSchema } from '@cq/shared';
 import type { DB } from '../db/index.js';
 import { backfillCommitStats, json } from '../db/index.js';
-import { getArchitecture, saveStaticFindings, staticFindings } from '../routes/queries.js';
+import { getArchitecture, saveStaticFindings, staticFindings, staticRuns } from '../routes/queries.js';
 import { saveAnalysis } from '../ingest/pipeline.js';
 import { storeFileHistorySummaries } from '../history/index.js';
 import { indexLevel, translationFolders } from '../ingest/indexing.js';
@@ -53,11 +53,18 @@ export function exportProject(db: DB, repoId: string, includeSource: boolean): P
   };
   out.explanations = (db.prepare('SELECT key, file_hash, content, created_at FROM explanations WHERE repo_id=?').all(repoId) as any[]).map((r) => ({ key: r.key, fileHash: r.file_hash, content: r.content, createdAt: r.created_at }));
   out.reviews = (db.prepare('SELECT key, version, content, created_at FROM reviews WHERE repo_id=?').all(repoId) as any[]).map((r) => ({ key: r.key, version: r.version, content: r.content, createdAt: r.created_at }));
-  const statics = staticFindings(db, repoId, { limit: 5000 });
-  if (statics.runs.length) {
-    out.staticFindings = statics.findings.map(({ id: _id, ...f }) => f);
-    out.staticRuns = statics.runs;
+  // Every finding, page by page (a query returns at most 5000).
+  const found: NonNullable<ProjectExport['staticFindings']> = [];
+  for (let offset = 0, total = 1; offset < total; ) {
+    const page = staticFindings(db, repoId, { limit: 5000, offset });
+    total = page.total;
+    if (!page.findings.length) break;
+    found.push(...page.findings.map(({ id: _id, ...f }) => f));
+    offset += page.findings.length;
   }
+  const runs = staticRuns(db, repoId);
+  if (found.length) out.staticFindings = found;
+  if (runs.length) out.staticRuns = runs;
   out.symbols = (db.prepare('SELECT path, name, kind, line, end_line, exported, parent, signature FROM symbols WHERE repo_id=?').all(repoId) as any[]).map((s) => ({
     path: s.path, name: s.name, kind: s.kind, line: s.line, endLine: s.end_line ?? s.line, exported: Boolean(s.exported), parent: s.parent, signature: s.signature,
   }));

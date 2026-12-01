@@ -84,7 +84,7 @@ export function FilesView({ target }: { target: FileTarget | null }) {
     return () => {
       active = false;
     };
-  }, [repo.id, path]);
+  }, [repo.id, repo.status, path]);
   useEffect(() => {
     setBlameData(null);
     setBlameNote(null);

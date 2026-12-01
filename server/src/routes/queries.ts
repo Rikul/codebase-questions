@@ -132,13 +132,26 @@ export function staticRuns(db: DB, repoId: string): StaticRun[] {
   }));
 }
 
+/** Keep only an https help link in a finding's extra data: imported exports are untrusted and the link is rendered as an href. */
+export function safeHelpUri(v: unknown): string | undefined {
+  return typeof v === 'string' && /^https:\/\/[^\s"'<>]+$/i.test(v) ? v : undefined;
+}
+
+function cleanExtra(extra: Record<string, unknown> | undefined): string | null {
+  if (!extra) return null;
+  const { helpUri, ...rest } = extra;
+  const safe = safeHelpUri(helpUri);
+  const out = safe ? { ...rest, helpUri: safe } : rest;
+  return Object.keys(out).length ? JSON.stringify(out) : null;
+}
+
 /** Replace a repository's static findings and tool runs. */
 export function saveStaticFindings(db: DB, repoId: string, findings: StaticFinding[], runs: StaticRun[]) {
   db.transaction(() => {
     db.prepare('DELETE FROM static_findings WHERE repo_id=?').run(repoId);
     db.prepare('DELETE FROM static_runs WHERE repo_id=?').run(repoId);
     const insF = db.prepare('INSERT INTO static_findings (repo_id, tool, rule_id, severity, kind, path, start_line, end_line, message, extra) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
-    for (const f of findings) insF.run(repoId, f.tool, f.ruleId, f.severity, f.kind, f.path, f.startLine ?? null, f.endLine ?? null, f.message, f.extra && Object.keys(f.extra).length ? JSON.stringify(f.extra) : null);
+    for (const f of findings) insF.run(repoId, f.tool, f.ruleId, f.severity, f.kind, f.path, f.startLine ?? null, f.endLine ?? null, f.message, cleanExtra(f.extra));
     const insR = db.prepare('INSERT OR REPLACE INTO static_runs (repo_id, tool, status, version, findings, note, duration_ms) VALUES (?, ?, ?, ?, ?, ?, ?)');
     for (const r of runs) insR.run(repoId, r.tool, r.status, r.version ?? null, r.findings, r.note ?? null, r.durationMs ?? null);
   })();

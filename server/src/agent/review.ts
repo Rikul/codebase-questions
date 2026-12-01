@@ -3,7 +3,7 @@ import type { Review, ReviewEntry, ReviewEvent, ReviewFinding, ReviewSeverity } 
 import type { StaticFinding } from '@cq/shared';
 import { z } from 'zod';
 import { REVIEW_SEVERITIES, ReviewFindingSchema, ReviewSchema, componentTitle, defaultView } from '@cq/shared';
-import { getArchitecture, staticFindings } from '../routes/queries.js';
+import { getArchitecture, safeHelpUri, staticFindings } from '../routes/queries.js';
 import type { DB } from '../db/index.js';
 import { json } from '../db/index.js';
 import { agentGuidance, repositoryFacts } from '../llm/agent.js';
@@ -108,7 +108,8 @@ export function toolFindingLines(findings: StaticFinding[]): string[] {
 /** A static tool finding in review form. */
 export function staticToReview(f: StaticFinding): ReviewFinding {
   const rule = typeof f.extra?.rule === 'string' ? f.extra.rule : f.message.split(/(?<=\.)\s/)[0];
-  const help = typeof f.extra?.helpUri === 'string' ? ` ([rule docs](${f.extra.helpUri}))` : '';
+  const helpUri = safeHelpUri(f.extra?.helpUri);
+  const help = helpUri ? ` ([rule docs](${helpUri}))` : '';
   const loc = f.startLine ? ` at [${f.path}:${f.startLine}-${f.endLine ?? f.startLine}]` : ` in \`${f.path}\``;
   return {
     severity: f.severity,
@@ -128,7 +129,9 @@ export function staticToReview(f: StaticFinding): ReviewFinding {
  * confirmed issue from semgrep, gitleaks or osv-scanner always shows up in the review.
  */
 export function mergeStatic(review: Review, findings: StaticFinding[]): Review {
-  const near = (a: ReviewFinding, f: StaticFinding) => a.path === f.path && (!f.startLine || !a.startLine || Math.abs(a.startLine - f.startLine) <= 3 || (a.endLine !== undefined && f.startLine >= a.startLine && f.startLine <= a.endLine));
+  // A review finding without a line does not cover a tool finding at a specific line.
+  const near = (a: ReviewFinding, f: StaticFinding) =>
+    a.path === f.path && (!f.startLine || (a.startLine !== undefined && (Math.abs(a.startLine - f.startLine) <= 3 || (a.endLine !== undefined && f.startLine >= a.startLine && f.startLine <= a.endLine))));
   const added = findings.filter((f) => !review.findings.some((a) => near(a, f))).map(staticToReview);
   if (!added.length) return review;
   const tools = [...new Set(added.map((f) => f.tool))].join(', ');

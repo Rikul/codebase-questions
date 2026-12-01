@@ -166,7 +166,7 @@ export function StaticAnalysisView({ path, onPath }: { path: string | null; onPa
                     </div>
                     <div className="muted small" style={{ overflowWrap: 'anywhere' }}>
                       <span className="mono">{f.ruleId}</span>
-                      {typeof f.extra?.helpUri === 'string' && <> · <a href={f.extra.helpUri} target="_blank" rel="noreferrer noopener">rule docs</a></>}
+                      {typeof f.extra?.helpUri === 'string' && /^https:\/\//i.test(f.extra.helpUri) && <> · <a href={f.extra.helpUri} target="_blank" rel="noreferrer noopener">rule docs</a></>}
                       {Array.isArray(f.extra?.cwe) && <> · {(f.extra!.cwe as string[]).join(', ')}</>}
                       {typeof f.extra?.commit === 'string' && <> · in commit <span className="mono">{(f.extra.commit as string).slice(0, 10)}</span></>}
                     </div>

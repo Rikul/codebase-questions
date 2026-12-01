@@ -231,6 +231,9 @@ describe('external tools in the pipeline', () => {
     const tool = staticFindings(db, repoId, { tool: 'semgrep' }).findings;
     const covered = mergeStatic({ summaryMd: '', findings: [{ severity: 'high', kind: 'security', title: 'SQLi', path: 'src/services/userService.ts', startLine: 3, endLine: 5, detail: 'x' }] }, tool);
     expect(covered.findings).toHaveLength(1);
+    // A file-level review finding (no line) does not hide a tool finding at a specific line.
+    const fileLevel = mergeStatic({ summaryMd: '', findings: [{ severity: 'low', kind: 'maintainability', title: 'Large file', path: 'src/services/userService.ts', detail: 'x' }] }, tool);
+    expect(fileLevel.findings.map((f) => f.tool)).toEqual(['semgrep', undefined]);
     const elsewhere = mergeStatic({ summaryMd: '', findings: [{ severity: 'low', kind: 'bug', title: 'x', path: 'src/other.ts', startLine: 10, detail: 'x' }] }, tool);
     expect(elsewhere.findings.map((f) => f.tool)).toEqual(['semgrep', undefined]);
   });
@@ -253,6 +256,16 @@ describe('external tools in the pipeline', () => {
     const imported = staticFindings(db, newId);
     expect(imported.total).toBe(exported.staticFindings!.length);
     expect(imported.runs.map((r) => r.tool).sort()).toEqual(exported.staticRuns!.map((r) => r.tool).sort());
+  });
+
+  it('drops non-https help links from imported findings', () => {
+    const exported = exportProject(db, repoId, false);
+    const [first, ...rest] = exported.staticFindings!;
+    const crafted = { ...exported, staticFindings: [{ ...first, extra: { helpUri: 'javascript:alert(document.cookie)', rule: 'x' } }, ...rest] };
+    const newId = importProject(db, JSON.parse(JSON.stringify(crafted)));
+    const extras = (db.prepare('SELECT extra FROM static_findings WHERE repo_id=?').all(newId) as { extra: string | null }[]).map((r) => JSON.parse(r.extra ?? '{}'));
+    expect(JSON.stringify(extras)).not.toContain('javascript:');
+    expect(extras).toContainEqual({ rule: 'x' });
   });
 
   it('reports a tool asked for by name that is not installed, or one without rules', async () => {

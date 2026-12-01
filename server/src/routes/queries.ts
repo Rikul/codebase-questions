@@ -129,7 +129,7 @@ export function staticFindings(db: DB, repoId: string, filter: StaticFindingFilt
   if (filter.minSeverity) where.push(`${SEV_ORDER} <= ?`), args.push(REVIEW_SEVERITIES.indexOf(filter.minSeverity));
   const sql = `FROM static_findings WHERE ${where.join(' AND ')}`;
   const total = (db.prepare(`SELECT count(*) AS n ${sql}`).get(...args) as { n: number }).n;
-  const rows = db.prepare(`SELECT * ${sql} ORDER BY ${SEV_ORDER}, path, start_line LIMIT ? OFFSET ?`).all(...args, Math.max(1, Math.min(filter.limit ?? 2000, 5000)), Math.max(0, filter.offset ?? 0)) as any[];
+  const rows = db.prepare(`SELECT * ${sql} ORDER BY ${SEV_ORDER}, path, start_line, id LIMIT ? OFFSET ?`).all(...args, Math.max(1, Math.min(filter.limit ?? 2000, 5000)), Math.max(0, filter.offset ?? 0)) as any[];
   return { findings: rows.map(staticRow), runs: staticRuns(db, repoId), total };
 }
 

@@ -11,7 +11,7 @@ import { patternFindings, selectTools } from '../src/ingest/static/index.js';
 import { EXTERNAL_TOOLS, runExternalTool } from '../src/ingest/static/tools.js';
 import { findBinary, runTool, toolEnv } from '../src/ingest/static/run.js';
 import { parseFile } from '../src/ingest/parse.js';
-import { getReview, mergeStatic } from '../src/agent/review.js';
+import { getReview, mergeStatic, startReview } from '../src/agent/review.js';
 import { RepoIndex, repoTools } from '../src/agent/tools.js';
 import { saveStaticFindings, staticFindings } from '../src/routes/queries.js';
 import { exportProject, importProject } from '../src/export/export.js';
@@ -257,6 +257,27 @@ describe('external tools in the pipeline', () => {
     const fromTools = review.findings.filter((f) => f.source === 'static' && f.tool !== 'patterns');
     expect(fromTools.map((f) => f.tool).sort()).toEqual(['gitleaks', 'semgrep']);
     expect(fromTools.find((f) => f.tool === 'semgrep')).toMatchObject({ path: 'src/services/userService.ts', startLine: 4, kind: 'security' });
+  });
+
+  it('cleans merged tool findings like the model\'s: no unindexed paths, no lines past the end', async () => {
+    const id = 'merge-clean';
+    db.prepare(`INSERT INTO repos (id, name, url, status) VALUES (?, 'mc', 'upload:mc', 'running')`).run(id);
+    await analyzeDirectory(db, new MockProvider(), null, id, FIXTURE, () => undefined);
+    const base = { severity: 'critical' as const, kind: 'security' as const, message: 'm' };
+    saveStaticFindings(db, id, [
+      { ...base, tool: 'osv-scanner', ruleId: 'GHSA-aaaa', path: 'package-lock.json' },
+      { ...base, tool: 'semgrep', ruleId: 'r-eof', path: 'src/services/userService.ts', startLine: 9999, endLine: 10000 },
+    ], []);
+    await new Promise<void>((resolve, reject) => {
+      const run = startReview(db, new MockProvider(), null, id, null);
+      run.done.then(resolve, reject);
+    });
+    const review = getReview(db, id, null)!.review;
+    const osv = review.findings.find((f) => f.tool === 'osv-scanner')!;
+    expect(osv.path).toBeUndefined();
+    const eof = review.findings.find((f) => f.tool === 'semgrep')!;
+    expect(eof.path).toBe('src/services/userService.ts');
+    expect(eof.startLine).toBeUndefined();
   });
 
   it('does not repeat a tool finding the review already covers', () => {

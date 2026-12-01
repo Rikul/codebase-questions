@@ -163,8 +163,17 @@ function stored(db: DB, repoId: string, key: string): { version: string; review:
 }
 
 /** Drop findings that point at files outside the repo, and keep line numbers inside the file. */
-function clean(ix: RepoIndex, review: Review, scripted = false): Review {
-  const findings = review.findings.map(({ source, tool, ...rest }): ReviewFinding => ({ ...rest, ...(scripted && source ? { source, tool } : {}) })).map((f) => {
+/** Server-set fields come only from our own code: the model's copies are dropped. */
+function stripSource(review: Review, scripted = false): Review {
+  return { ...review, findings: review.findings.map(({ source, tool, ...rest }): ReviewFinding => ({ ...rest, ...(scripted && source ? { source, tool } : {}) })) };
+}
+
+/**
+ * Keep every finding's location inside the indexed repo: unknown paths (outside the repo, or
+ * files the index leaves out such as lockfiles) lose their location, and lines are kept in the file.
+ */
+function clean(ix: RepoIndex, review: Review): Review {
+  const findings = review.findings.map((f) => {
     if (!f.path) return f;
     let row: FileRow | null = null;
     try {
@@ -259,7 +268,8 @@ async function runFull(db: DB, llm: LLMProvider, embeddings: EmbeddingProvider |
     },
     onWarn ?? ((w) => emit({ type: 'step', step: { id: 'fallback', label: w, tool: 'fallback', status: 'error' } })),
   );
-  const review = mergeStatic(clean(ix, scripted ?? (run.final as Review), Boolean(scripted)), toolFindings(db, repoId, { minSeverity: 'high', limit: 25 }));
+  // Merged tool findings go through clean() too, like the model's.
+  const review = clean(ix, mergeStatic(stripSource(scripted ?? (run.final as Review), Boolean(scripted)), toolFindings(db, repoId, { minSeverity: 'high', limit: 25 })));
   if (!db.prepare('SELECT 1 FROM repos WHERE id=?').get(repoId)) return;
   const createdAt = save(db, repoId, FULL_KEY, version, review);
   emit({ type: 'result', path: null, review, cached: false, createdAt });
@@ -303,7 +313,7 @@ async function runFile(db: DB, llm: LLMProvider, embeddings: EmbeddingProvider |
     },
     (w) => emit({ type: 'step', step: { id: 'fallback', label: w, tool: 'fallback', status: 'error' } }),
   );
-  const review = mergeStatic(clean(ix, scripted ?? (run.final as Review), Boolean(scripted)), fileTools.filter((f) => rank(f.severity) <= rank('medium')));
+  const review = clean(ix, mergeStatic(stripSource(scripted ?? (run.final as Review), Boolean(scripted)), fileTools.filter((f) => rank(f.severity) <= rank('medium'))));
   if (!db.prepare('SELECT 1 FROM repos WHERE id=?').get(repoId)) return;
   const createdAt = save(db, repoId, key, file.hash, review);
   emit({ type: 'result', path: p, review, cached: false, createdAt });

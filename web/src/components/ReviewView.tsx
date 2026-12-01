@@ -113,7 +113,9 @@ export function ReviewView({ path }: { path: string | null }) {
       active = false;
     };
   }, [repo.id, repo.status, path]);
-  const staticTools = statics?.runs.filter((r) => r.status === 'ran' && r.tool !== 'patterns').map((r) => r.tool) ?? [];
+  // Tool names from the runs, or from the findings when there are none (an import can carry findings without runs).
+  const ranTools = statics?.runs.filter((r) => r.status === 'ran' && r.tool !== 'patterns').map((r) => r.tool) ?? [];
+  const staticTools = ranTools.length ? ranTools : [...new Set(statics?.findings.map((f) => f.tool) ?? [])];
 
   const files = entries.filter((e) => e.path);
   const full = entries.find((e) => !e.path);
@@ -167,7 +169,7 @@ export function ReviewView({ path }: { path: string | null }) {
           {statics && statics.total > 0 && (
             <div className="card insight small row" style={{ flexWrap: 'wrap' }}>
               <span className="grow">
-                ⚑ Static analysis tools ({staticTools.join(', ')}) found <b>{statics.total}</b> item{statics.total === 1 ? '' : 's'}{path ? ' in this file' : ''}. Those rated {path ? 'medium' : 'high'} or above that the review did not already cover are included below, marked with the tool's name.
+                ⚑ Static analysis tools{staticTools.length ? ` (${staticTools.join(', ')})` : ''} found <b>{statics.total}</b> item{statics.total === 1 ? '' : 's'}{path ? ' in this file' : ''}. Those rated {path ? 'medium' : 'high'} or above that the review did not already cover are included below, marked with the tool's name.
               </span>
               <button className="btn sm" onClick={() => openStatic(path ?? undefined)}>Open Static Analysis</button>
             </div>

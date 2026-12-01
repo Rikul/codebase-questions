@@ -380,7 +380,9 @@ function Diagram({ arch }: { arch: Architecture }) {
     },
     [visible, arch, shownComp],
   );
-  const rawHighlight = ans?.answer && sel?.kind === 'answer' ? ans.answer.highlight : null;
+  // An answer the diagram cannot show comes with an empty highlight: treat it as none, so nothing is dimmed.
+  const answerHighlight = ans?.answer && sel?.kind === 'answer' ? ans.answer.highlight : null;
+  const rawHighlight = answerHighlight && (answerHighlight.componentIds.length || answerHighlight.connectionIds.length) ? answerHighlight : null;
   const highlight = useMemo(
     () => rawHighlight && { componentIds: [...new Set(rawHighlight.componentIds.map(shownComp))], connectionIds: [...new Set(rawHighlight.connectionIds.map(shownEdge))] },
     [rawHighlight, shownComp, shownEdge],

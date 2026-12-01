@@ -113,7 +113,8 @@ describe('commit stats, filters and classification', () => {
     Object.defineProperty(llm, 'name', { value: 'test' });
     let sent: string[] = [];
     llm.completeJSON = async <T,>(opts: import('../src/llm/provider.js').JSONOptions<T>): Promise<T> => {
-      sent = String(opts.messages[0].content).split('\n');
+      // Only the numbered commit lines, not the <repository_facts> wrapper around them.
+      sent = String(opts.messages[0].content).split('\n').filter((l) => /^\d+\. /.test(l));
       return opts.schema.parse({ types: sent.map((l, i) => ({ i, type: l.includes('sidebar') ? 'feat' : 'chore' })) });
     };
     expect(await classifyCommits(db, llm, id, { concurrency: 2 })).toBe(2);

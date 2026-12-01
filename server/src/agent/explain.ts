@@ -3,7 +3,7 @@ import type { AgentStep, AgentStreamEvent, Explanation, ExplainEvent, ExplainReq
 import { ExplanationSchema } from '@cq/shared';
 import type { DB } from '../db/index.js';
 import type { AgentEvent, ToolCaller } from '../llm/agent.js';
-import { agentGuidance } from '../llm/agent.js';
+import { agentGuidance, repositoryFacts } from '../llm/agent.js';
 import type { EmbeddingProvider, LLMProvider } from '../llm/index.js';
 import { agentWithFallback } from '../llm/index.js';
 import { RepoIndex, repoTools } from './tools.js';
@@ -92,7 +92,9 @@ function startingContext(ix: RepoIndex, target: ExplainTarget, symbol: SymbolRow
     if (symbol) parts.push(`The selection is inside \`${symbol.parent ? symbol.parent + '.' : ''}${symbol.name}\` (lines ${symbol.line}-${symbol.endLine}).`);
     parts.push('Explain the SELECTED CODE, answering all six questions for it: what it does, how it fits, when it runs, what it contains, who reaches it and what it calls, and its history (use symbol_history with start_line/end_line).');
   }
-  return parts.filter(Boolean).join('\n\n');
+  // The last part is the instruction; everything before it is repository content.
+  const instruction = parts.pop()!;
+  return `${repositoryFacts(parts.filter(Boolean).join('\n\n'))}\n\n${instruction}`;
 }
 
 /** Offline investigation: the same tools, composed deterministically. */

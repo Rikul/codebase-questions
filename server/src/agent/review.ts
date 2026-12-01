@@ -4,7 +4,7 @@ import { REVIEW_SEVERITIES, ReviewSchema, componentTitle, defaultView } from '@c
 import { getArchitecture } from '../routes/queries.js';
 import type { DB } from '../db/index.js';
 import { json } from '../db/index.js';
-import { agentGuidance } from '../llm/agent.js';
+import { agentGuidance, repositoryFacts } from '../llm/agent.js';
 import { SIGNAL_SEVERITY } from '../analyze/context.js';
 import type { ToolCaller } from '../llm/agent.js';
 import type { EmbeddingProvider, LLMProvider } from '../llm/index.js';
@@ -207,14 +207,14 @@ async function runFile(db: DB, llm: LLMProvider, embeddings: EmbeddingProvider |
   const file = ix.fileRow(p) as FileRow;
   const key = fileKey(p);
   const meta = json<any>(file.meta, {});
-  const context = [
-    `Review this file: \`${p}\` (${file.lines} lines${meta.isTest ? ', test file' : ''}${meta.isEntry ? ', entry point' : ''}).`,
+  const facts = [
     file.summary ? `Summary: ${file.summary}` : '',
     meta.routes?.length ? `HTTP routes: ${meta.routes.map((r: any) => `${r.method} ${r.path} (line ${r.line})`).join(', ')}` : '',
     meta.security?.length ? `Static security signals (regex; may be false positives):\n${meta.security.filter((s: any) => s.kind !== 'auth').map((s: any) => `- line ${s.line} [${s.kind}] ${String(s.detail).slice(0, 140)}`).join('\n')}` : '',
   ]
     .filter(Boolean)
     .join('\n\n');
+  const context = `Review this file: \`${p}\` (${file.lines} lines${meta.isTest ? ', test file' : ''}${meta.isEntry ? ', entry point' : ''}).${facts ? `\n\n${repositoryFacts(facts)}` : ''}`;
   const run = await agentWithFallback(
     llm,
     {

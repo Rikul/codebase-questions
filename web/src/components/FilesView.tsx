@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import type { FileNode } from '@cq/shared';
+import type { FileNode, StaticFindingList } from '@cq/shared';
 import { api } from '../lib/api';
 import { useRepo } from '../lib/repoContext';
 import { CodeViewer } from './CodeViewer';
@@ -70,7 +70,21 @@ export function FilesView({ target }: { target: FileTarget | null }) {
   const [blameOn, setBlameOn] = useState(false);
   const [blameData, setBlameData] = useState<any[] | null>(null);
   const [blameNote, setBlameNote] = useState<string | null>(null);
-  const { openCommit, openReview } = useRepo();
+  const { openCommit, openReview, openStatic } = useRepo();
+  // Findings from external static analysis tools (the built-in patterns show as ⚠ chips from the file's meta).
+  const [toolHits, setToolHits] = useState<{ tool: string; ruleId: string; severity: string; startLine?: number | null; endLine?: number | null; message: string }[]>([]);
+  useEffect(() => {
+    setToolHits([]);
+    if (!path) return;
+    let active = true;
+    api<StaticFindingList>(`/repos/${repo.id}/static-findings?toolsOnly=true&limit=50&path=${encodeURIComponent(path)}`).then(
+      (r) => active && setToolHits(r.findings),
+      () => undefined,
+    );
+    return () => {
+      active = false;
+    };
+  }, [repo.id, path]);
   useEffect(() => {
     setBlameData(null);
     setBlameNote(null);
@@ -202,6 +216,14 @@ export function FilesView({ target }: { target: FileTarget | null }) {
                 {signals.slice(0, 8).map((s, i) => (
                   <button key={`s${i}`} className="chip" style={{ cursor: 'pointer', color: 'var(--danger)' }} onClick={() => openCode(file.path, s.line, s.line)}>⚠ {s.kind}:{s.line}</button>
                 ))}
+                {toolHits.slice(0, 8).map((h, i) => (
+                  <button key={`t${i}`} className={`chip tool-chip`} style={{ cursor: 'pointer' }} title={`${h.tool} ${h.ruleId} (${h.severity}): ${h.message}`} onClick={() => (h.startLine ? openCode(file.path, h.startLine, h.endLine ?? h.startLine) : openStatic(file.path))}>
+                    ⚑ {h.tool}{h.startLine ? `:${h.startLine}` : ''}
+                  </button>
+                ))}
+                {(toolHits.length > 0 || signals.length > 0) && (
+                  <button className="plain-btn link small" onClick={() => openStatic(file.path)}>Static analysis →</button>
+                )}
                 <span className="muted small">Click an underlined name to explain it, or select code and choose <b>Explain selection</b>.</span>
               </div>
             </div>

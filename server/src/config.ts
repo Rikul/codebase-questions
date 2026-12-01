@@ -57,6 +57,25 @@ export const config = {
     /** Max commits indexed for file timelines. */
     historyIndexCommits: num('HISTORY_INDEX_COMMITS', 5000),
   },
+  staticAnalysis: {
+    /**
+     * Which external tools to run: 'auto' (every supported tool found on PATH), 'none', or a comma
+     * list (semgrep, opengrep, gitleaks, osv-scanner). The built-in pattern scan always runs.
+     */
+    tools: (process.env.STATIC_TOOLS ?? 'auto').trim().toLowerCase(),
+    timeoutMs: num('STATIC_TOOL_TIMEOUT_MS', 3 * 60_000),
+    /** Rules for semgrep/opengrep (a file or directory). Neither runs without it: the repo's own config is never used. */
+    semgrepRules: process.env.SEMGREP_RULES || undefined,
+    /** Rules for gitleaks (a .toml file). Defaults to gitleaks' built-in rules, never the repo's .gitleaks.toml. */
+    gitleaksConfig: process.env.GITLEAKS_CONFIG || undefined,
+    /**
+     * osv-scanner: 'off' (default), 'offline' (local vulnerability database only), or 'online'
+     * (sends package names and versions to osv.dev).
+     */
+    osvMode: (['off', 'offline', 'online'].includes((process.env.OSV_MODE ?? '').toLowerCase()) ? process.env.OSV_MODE!.toLowerCase() : 'off') as 'off' | 'offline' | 'online',
+    /** Max findings kept per tool. */
+    maxFindings: num('STATIC_MAX_FINDINGS', 500),
+  },
   auth: {
     /** Set AUTH_DISABLED=true only for local development behind a trusted network. */
     disabled: process.env.AUTH_DISABLED === 'true',

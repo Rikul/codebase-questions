@@ -30,6 +30,8 @@ import { classifyCommits } from '../history/classify.js';
 import { listCommits, repoStats } from '../history/commits.js';
 import { repoDir } from '../paths.js';
 import { scanRepo } from './scan.js';
+import { runStaticAnalysis } from './static/index.js';
+import { saveStaticFindings } from '../routes/queries.js';
 import type { UploadResult } from './upload.js';
 
 export const jobEvents = new EventEmitter();
@@ -188,7 +190,7 @@ async function executeJob(db: DB, llm: LLMProvider, embeddings: EmbeddingProvide
     await analyzeDirectory(db, llm, embeddings, repoId, dir, (stage, msg, p) => emit(stage, msg, p), (w) => {
       warnings.push(w);
       // Detailed LLM failures are logged at their source; avoid logging raw response data here.
-      log('warn', 'analysis.warning', { stage: 'analysis', warningType: /^(insights_(?:architecture|onboarding|security|api)|agent run failed|Embeddings failed|History indexing failed|Code review)/.exec(w)?.[0] ?? 'analysis warning' });
+      log('warn', 'analysis.warning', { stage: 'analysis', warningType: /^(insights_(?:architecture|onboarding|security|api)|agent run failed|Embeddings failed|History indexing failed|Code review|Static analysis: [\w-]+ (?:failed|did not run))/.exec(w)?.[0] ?? 'analysis warning' });
     }, history, () => {
       db.prepare("UPDATE repos SET status='enriching', updated_at=datetime('now') WHERE id=?").run(repoId);
       emit('review', 'Results available; reviewing the code in the background', analysisProgress('review'));
@@ -297,6 +299,14 @@ export async function analyzeDirectory(
     progress: () => undefined,
   };
 
+  // Static analysis: the built-in patterns plus any configured external tools (semgrep, gitleaks, ...).
+  progress('static', 'Running static analysis', 0);
+  const staticResult = await runStaticAnalysis(dir, files, facts, config.staticAnalysis, warn, (m, f) => progress('static', m, f));
+  ctx.staticFindings = staticResult.findings;
+  const ranTools = staticResult.runs.filter((r) => r.status === 'ran' && r.tool !== 'patterns').map((r) => r.tool);
+  log('info', 'analysis.static', { findings: staticResult.findings.length, runs: staticResult.runs.map((r) => `${r.tool}:${r.status}`) });
+  progress('static', `${staticResult.findings.length} static finding(s)${ranTools.length ? ` from patterns, ${ranTools.join(', ')}` : ' from built-in patterns'}`, 1);
+
   // Previous summaries are reused when the file content hash is unchanged.
   const cached = new Map<string, { hash: string; summary: string }>();
   for (const r of db.prepare('SELECT path, summary, summary_hash FROM files WHERE repo_id=? AND summary_hash IS NOT NULL').all(repoId) as any[]) {
@@ -361,6 +371,7 @@ export async function analyzeDirectory(
     for (const r of refs) insRef.run(repoId, r.name, r.path, r.line, r.kind, r.fromSymbol, r.targetPath, r.targetLine, r.confidence);
     for (const [f, pkgs] of graph.external) for (const p of pkgs) insEdge.run(repoId, f, `pkg:${p}`, 'package', null);
   })();
+  saveStaticFindings(db, repoId, staticResult.findings, staticResult.runs);
 
   const skippedTotal = [...skipped.values()].reduce((a, b) => a + b, 0);
   log('info', 'analysis.index', { files: files.length, keywordOnly, skipped: Object.fromEntries(skipped), reusedVectors, toEmbed: embeddings ? chunkIds.length : 0 });

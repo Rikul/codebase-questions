@@ -217,6 +217,7 @@ export function ConnectionPanel({
   conn,
   arch,
   expanded,
+  focus,
   onClose,
   onSelectComponent,
 }: {
@@ -224,6 +225,8 @@ export function ConnectionPanel({
   arch: Architecture;
   /** The diagram's expanded components, so the server resolves the edge exactly as drawn. */
   expanded?: Set<string>;
+  /** The component the diagram is drilled into, if any. */
+  focus?: string | null;
   onClose: () => void;
   onSelectComponent: (id: string) => void;
 }) {
@@ -231,9 +234,20 @@ export function ConnectionPanel({
   const [snips, setSnips] = useState<Snip[] | null>(null);
   useEffect(() => {
     setSnips(null);
-    const q = expanded ? `?expanded=${encodeURIComponent([...expanded].join(','))}` : '';
-    api<{ snippets: Snip[] }>(`/repos/${repo.id}/connections/${encodeURIComponent(conn.id)}${q}`).then((r) => setSnips(r.snippets), () => setSnips([]));
-  }, [repo.id, conn.id, expanded]);
+    // Ignore a slow answer for a previous arrow or view.
+    let cancelled = false;
+    const params = new URLSearchParams();
+    if (expanded) params.set('expanded', [...expanded].join(','));
+    if (focus) params.set('focus', focus);
+    const q = params.toString() ? `?${params}` : '';
+    api<{ snippets: Snip[] }>(`/repos/${repo.id}/connections/${encodeURIComponent(conn.id)}${q}`).then(
+      (r) => !cancelled && setSnips(r.snippets),
+      () => !cancelled && setSnips([]),
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [repo.id, conn.id, expanded, focus]);
   const from = arch.components.find((c) => c.id === conn.from);
   const to = arch.components.find((c) => c.id === conn.to);
   const label = `${from?.name ?? conn.from} → ${to?.name ?? conn.to}`;

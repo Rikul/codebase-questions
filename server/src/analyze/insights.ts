@@ -1,9 +1,10 @@
 import { z } from 'zod';
 import type { Architecture, Category, Insight, SuggestedQuestion } from '@cq/shared';
 import { CATEGORY_LABELS, componentTitle, markdownField } from '@cq/shared';
+import { UNTRUSTED_CONTENT, repositoryFacts as wrapFacts } from '../llm/agent.js';
 import { jsonWithFallback } from '../llm/index.js';
 import type { RepoContext } from './context.js';
-import { allRoutes, cleanRefs, dirTree, entryPoints, isCode, packageScripts, readmeIntro, truncate } from './context.js';
+import { SIGNAL_SEVERITY, allRoutes, cleanRefs, dirTree, entryPoints, isCode, packageScripts, readmeIntro, truncate } from './context.js';
 
 // Optional pieces default instead of failing: rejecting a whole category's write-up because one
 // section left out its refs (or used an odd severity) would throw away an otherwise good answer.
@@ -28,11 +29,11 @@ const GUIDES: Record<Category, string> = {
   repository:
     'Describe the repository as a project, from its facts and git history. Write sections: "At a glance" (what it is, size, languages, maturity and how active it is), "Activity over time" (trends from the monthly activity: busy and quiet periods, recent pace), "Contributors" (who works on it and on what, from authors and lines changed), "How the codebase evolved" (main phases, inferred from commit types and subjects over time; cite commits by short sha), "Hotspots & churn" (most-changed files and what that suggests), and "Recent changes" (what the latest commits did). Use only the facts given; if history is shallow or capped, say the picture covers only the indexed commits. Skip history sections when there is no git history.',
   architecture:
-    'Write sections: "System overview", "Request / data flow" (trace one representative flow end to end, step by step with file refs), "Key design decisions & patterns", "Deployment & runtime" (containers, processes, config), and "Extension points".',
+    'Write sections: "System overview", "Request / data flow" (trace one representative flow end to end, step by step with file refs; build it from the routes, connections and file summaries given, and say where a step is inferred rather than shown), "Key design decisions & patterns", "Deployment & runtime" (containers, processes, config), and "Extension points".',
   onboarding:
     'Write a practical guide for a new engineer: "What this project is", "Getting set up" (exact commands from scripts/manifests), "Entry points", "Suggested reading order" (6-10 files with why), "Core concepts & vocabulary", "Conventions" (structure, naming, error handling, testing), "Where to make common changes".',
   security:
-    'Act as an application security reviewer. Write: "Attack surface" (every externally reachable entry: routes, CLIs, message consumers, file inputs), "Authentication & authorization", "Input handling & injection risks", "Secrets & configuration", "Dependency risk", then one "finding" insight per concrete issue with severity, evidence refs, impact and a recommended fix. Do not invent issues; tie each finding to cited code. If a signal is a false positive, say so.',
+    'Act as an application security reviewer. Write: "Attack surface" (every externally reachable entry: routes, CLIs, message consumers, file inputs), "Authentication & authorization", "Input handling & injection risks", "Secrets & configuration", "Dependency risk", then one "finding" insight per concrete issue with severity, evidence refs, impact and a recommended fix. Do not invent issues; tie each finding to cited code. Source is included only for the most security-relevant files: a signal you could not confirm from that source may still be reported as a finding titled "To verify: ..." with severity low or info. If a signal is a false positive, say so.',
   api:
     'Explain how to integrate with and use this codebase as a library/service: "Public API surface" (exported functions/classes with signatures and usage examples), "HTTP / RPC API" (endpoints table with method, path, handler), then one "library-usage" insight for each of the 4-8 most important third-party libraries: how this code uses it, where, lifecycle/runtime behavior (initialization, async, errors, retries) and gotchas. End with "Integration recipes" showing example code.',
 };
@@ -294,10 +295,6 @@ export function heuristicInsights(ctx: RepoContext, cat: Category, arch: Archite
       bodyMd: auth.length ? `Auth-related code found in ${new Set(auth.map((a) => a.path)).size} files:\n\n${auth.slice(0, 10).map((a) => `- \`${a.path}:${a.line}\` — \`${truncate(a.detail, 100)}\``).join('\n')}` : 'No authentication code detected. If this service is network-facing, verify how access is controlled.',
       refs: auth.slice(0, 10).map((a) => ref(a.path, a.line)),
     });
-    const SEV: Record<string, 'low' | 'medium' | 'high'> = {
-      'code-exec': 'high', 'command-exec': 'medium', 'shell-true': 'high', 'sql-concat': 'high', 'xss-sink': 'medium', deserialization: 'high',
-      'weak-crypto': 'low', 'hardcoded-secret': 'high', 'tls-disabled': 'medium', 'cors-wildcard': 'medium', 'path-traversal': 'medium', ssrf: 'medium', redirect: 'low',
-    };
     const TITLES: Record<string, string> = {
       'code-exec': 'Dynamic code execution', 'command-exec': 'OS command execution', 'shell-true': 'Shell invocation with shell=true', 'sql-concat': 'SQL built by string concatenation',
       'xss-sink': 'Raw HTML rendering (XSS sink)', deserialization: 'Unsafe deserialization', 'weak-crypto': 'Weak cryptography / non-crypto randomness', 'hardcoded-secret': 'Possible hard-coded secret',
@@ -308,7 +305,7 @@ export function heuristicInsights(ctx: RepoContext, cat: Category, arch: Archite
       out.push({
         kind: 'finding',
         title: TITLES[kind] ?? kind,
-        severity: SEV[kind] ?? 'info',
+        severity: SIGNAL_SEVERITY[kind] ?? 'info',
         bodyMd: `Pattern-based detection (verify manually):\n\n${hits.slice(0, 8).map((h) => `- \`${h.path}:${h.line}\` — \`${truncate(h.detail, 120)}\``).join('\n')}`,
         refs: hits.slice(0, 8).map((h) => ref(h.path, h.line)),
       });
@@ -427,8 +424,8 @@ export async function analyzeInsights(
               {
                 name: `insights_${cat}`,
                 maxTokens: 16_384,
-                system: `You are an expert engineer producing the "${CATEGORY_LABELS[cat]}" section of a codebase knowledge base. ${GUIDES[cat]} Ground every statement in the provided facts and cite files as refs. Give line numbers only when they appear in the facts (routes, signals, symbols, numbered source); never guess them. Be concrete and concise; prefer bullet lists and tables.`,
-                messages: [{ role: 'user', content: categoryFacts(ctx, cat, arch) }],
+                system: `You are an expert engineer producing the "${CATEGORY_LABELS[cat]}" section of a codebase knowledge base. ${GUIDES[cat]} Ground every statement in the provided facts and cite files as refs. Give line numbers only when they appear in the facts (routes, signals, symbols, numbered source); never guess them. Severity is only for security findings and must be one of info, low, medium, high, critical. Also return 6-8 specific follow-up questions a user might ask about this repository that the code can answer. Be concrete and concise; prefer bullet lists and tables. ${UNTRUSTED_CONTENT}`,
+                messages: [{ role: 'user', content: wrapFacts(categoryFacts(ctx, cat, arch)) }],
                 schema: InsightsOut,
                 heuristic,
               },

@@ -1,6 +1,7 @@
 import pLimit from 'p-limit';
 import { z } from 'zod';
 import type { Architecture } from '@cq/shared';
+import { UNTRUSTED_CONTENT, repositoryFacts } from '../llm/agent.js';
 import { jsonWithFallback } from '../llm/index.js';
 import type { RepoContext } from './context.js';
 
@@ -59,9 +60,8 @@ export async function annotateComponents(ctx: RepoContext, arch: Architecture, c
             name: 'component_labels',
             fast: true,
             maxTokens: 120 * ids.length + 400,
-            system:
-              'You name the boxes of a codebase architecture diagram. Each component is a package or directory, found by static analysis. For each one, write a short label saying what it does (2-4 words, Title Case, no file paths, no package or module paths, no words like "module" or "package" unless needed) and a one-sentence summary. Base both on the key files and what the component contains; do not invent features. Return every id you were given.',
-            messages: [{ role: 'user', content: `Repository: ${ctx.repoName}\n\nComponents:\n${ids.map(describe).join('\n')}` }],
+            system: `You name the boxes of a codebase architecture diagram. Each component is a package or directory, found by static analysis. For each one, write a short label saying what it does (2-4 words, Title Case, no file or package paths) and a one-sentence summary. Name the job, not the container: "Request Routing", not "Routes Module"; "Billing Service", not "Billing Package". Base both on the key files and what the component contains; do not invent features. Return every id you were given. ${UNTRUSTED_CONTENT}`,
+            messages: [{ role: 'user', content: repositoryFacts(`Repository: ${ctx.repoName}\n\nComponents:\n${ids.map(describe).join('\n')}`) }],
             schema: LabelsSchema,
             heuristic: () => ({ components: [] }),
           },

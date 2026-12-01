@@ -523,7 +523,9 @@ function Diagram({ arch }: { arch: Architecture }) {
     },
     [visible, arch, shownComp],
   );
-  const rawHighlight = ans?.answer && sel?.kind === 'answer' ? ans.answer.highlight : null;
+  // An answer the diagram cannot show comes with an empty highlight: treat it as none, so nothing is dimmed.
+  const answerHighlight = ans?.answer && sel?.kind === 'answer' ? ans.answer.highlight : null;
+  const rawHighlight = answerHighlight && (answerHighlight.componentIds.length || answerHighlight.connectionIds.length) ? answerHighlight : null;
   // Drilled in somewhere else: step out so what the answer names is on screen.
   // Answers can name a merged arrow between collapsed boxes, which is not a stored connection.
   const endsOf = useCallback((id: string) => {

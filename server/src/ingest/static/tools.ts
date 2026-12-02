@@ -184,8 +184,11 @@ export async function runExternalTool(tool: ExternalTool, dir: string, cfg: Stat
       }
       // Notes are stored and shown, so they never quote tool output (stderr or a report can hold code or a secret).
       if (!tool.okCodes.includes(res.code) || !fs.existsSync(report)) {
-        // No retry after a timeout or a kill (code -1): a second full scan would only take as long again.
-        const fb = res.code === -1 ? null : tool.fallback?.(mode, cfg);
+        // A stalled registry download usually shows up as a timeout, so a timeout is retried with the
+        // local rules (which need no download). A crash, an outside kill, a failure to start or
+        // oversized output would happen again, so those are not.
+        const retryable = res.code !== -1 || /^timed out/.test(res.stderr);
+        const fb = retryable ? tool.fallback?.(mode, cfg) : null;
         if (fb) {
           // Not a failure: the fallback scan stands in for this one.
           notes.push(fb.note);

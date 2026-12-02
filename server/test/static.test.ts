@@ -8,7 +8,7 @@ import { analyzeDirectory } from '../src/ingest/pipeline.js';
 import { MockProvider } from '../src/llm/mock.js';
 import { parseSarif, sarifPath } from '../src/ingest/static/sarif.js';
 import { patternFindings, runStaticAnalysis, selectTools } from '../src/ingest/static/index.js';
-import { EXTERNAL_TOOLS, runExternalTool } from '../src/ingest/static/tools.js';
+import { EXTERNAL_TOOLS, FALLBACK_MEMORY_MS, rememberFallback, runExternalTool } from '../src/ingest/static/tools.js';
 import { findBinary, runTool, toolEnv } from '../src/ingest/static/run.js';
 import { parseFile } from '../src/ingest/parse.js';
 import { getReview, mergeStatic, startReview } from '../src/agent/review.js';
@@ -439,6 +439,7 @@ fs.writeFileSync(out, JSON.stringify({ version: '2.1.0', runs: [{ tool: { driver
   });
 
   it('falls back to the local rules when the registry ruleset cannot be loaded', async () => {
+    rememberFallback('semgrep', null);
     const before = calls().length;
     const [semgrep] = selectTools('semgrep');
     const out = await runExternalTool(semgrep.tool, FIXTURE, { ...config.staticAnalysis, semgrepRules: [rules, 'p/default'] }, { requested: true });
@@ -451,7 +452,32 @@ fs.writeFileSync(out, JSON.stringify({ version: '2.1.0', runs: [{ tool: { driver
     expect(out.note).toContain('the scan with the registry rules failed, so only the local rules ran');
   });
 
+  it('skips the registry rules for an hour after they failed to load, then tries them again', async () => {
+    rememberFallback('semgrep', null);
+    const [semgrep] = selectTools('semgrep');
+    const cfg = { ...config.staticAnalysis, semgrepRules: [rules, 'p/default'] };
+    const scans = () => calls().filter((c) => c.name === 'semgrep').length;
+    // First run: the registry scan fails (the stub exits before logging) and the local retry runs.
+    let before = scans();
+    await runExternalTool(semgrep.tool, FIXTURE, cfg, { requested: true });
+    expect(scans() - before).toBe(1);
+    // Within the hour: straight to the local rules, with a note, and no registry attempt at all.
+    before = calls().length;
+    const second = await runExternalTool(semgrep.tool, FIXTURE, cfg, { requested: true });
+    const run = calls().slice(before).filter((c) => c.name === 'semgrep');
+    expect(run).toHaveLength(1);
+    expect(run[0].args).not.toContain('p/default');
+    expect(second).toMatchObject({ status: 'ran' });
+    expect(second.note).toContain('could not be loaded in the last hour');
+    // After the hour, the registry rules are tried again.
+    rememberFallback('semgrep', Date.now() - FALLBACK_MEMORY_MS - 1);
+    const third = await runExternalTool(semgrep.tool, FIXTURE, cfg, { requested: true });
+    expect(third.note).toContain('the scan with the registry rules failed');
+    rememberFallback('semgrep', null);
+  });
+
   it('retries a timed-out semgrep scan with the local rules only', async () => {
+    rememberFallback('semgrep', null);
     const bin3 = path.join(tmp, 'bin-slow');
     fs.mkdirSync(bin3);
     const log3 = path.join(tmp, 'slow.jsonl');
@@ -494,6 +520,8 @@ fs.writeFileSync(args[args.indexOf('--output') + 1], JSON.stringify({ version: '
 const fs = require('node:fs');
 const args = process.argv.slice(2);
 if (args[0] === '--version') { console.log('1.0.0'); process.exit(0); }
+// Like real opengrep: exit at startup when the configured XDG folders do not exist.
+for (const v of ['XDG_CONFIG_HOME', 'XDG_CACHE_HOME']) if (!fs.existsSync(process.env[v])) { console.error('Sys_error ' + v); process.exit(2); }
 fs.writeFileSync(args[args.indexOf('--output') + 1], JSON.stringify({ version: '2.1.0', runs: [{ tool: { driver: { name: ${JSON.stringify(name)} } }, results: [] }] }));
 `,
         { mode: 0o755 },

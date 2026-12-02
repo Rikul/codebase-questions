@@ -34,8 +34,9 @@ RUN set -eu; \
     curl -fsSL -o /tmp/opengrep "$url"; \
     curl -fsSL -o /tmp/opengrep.cert "$url.cert"; \
     curl -fsSL -o /tmp/opengrep.sig "$url.sig"; \
-    # Only opengrep's release workflow may have signed it. Check the identity in the .cert when
-    # bumping OPENGREP_VERSION: openssl x509 -noout -ext subjectAltName -in <(base64 -d < opengrep_linux_x86.cert)
+    # Only opengrep's release workflow may have signed it. Check the identity when bumping
+    # OPENGREP_VERSION (the .cert asset is base64-encoded PEM, hence the base64 -d):
+    #   openssl x509 -noout -ext subjectAltName -in <(base64 -d < opengrep_linux_x86.cert)
     /cosign/cosign verify-blob --cert /tmp/opengrep.cert --signature /tmp/opengrep.sig \
       --certificate-identity 'https://github.com/opengrep/opengrep/.github/workflows/rolling-release.yml@refs/heads/main' \
       --certificate-oidc-issuer https://token.actions.githubusercontent.com /tmp/opengrep; \

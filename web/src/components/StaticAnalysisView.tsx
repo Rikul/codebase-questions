@@ -24,10 +24,10 @@ const STATUS_TEXT: Record<StaticRun['status'], string> = {
 };
 
 const HOW_TO_ENABLE: Record<string, string> = {
-  semgrep: 'Install semgrep (or opengrep) on the server and set SEMGREP_RULES to a rules file or folder.',
-  opengrep: 'Install opengrep on the server and set SEMGREP_RULES to a rules file or folder.',
+  semgrep: 'Install semgrep (or opengrep) on the server. It uses the bundled rules plus semgrep\'s p/default ruleset unless SEMGREP_RULES says otherwise (none turns it off).',
+  opengrep: 'Install opengrep on the server. It uses the bundled rules unless SEMGREP_RULES says otherwise (none turns it off).',
   gitleaks: 'Install gitleaks on the server.',
-  'osv-scanner': 'Install osv-scanner on the server and set OSV_MODE to offline or online.',
+  'osv-scanner': 'Install osv-scanner on the server. OSV_MODE is online by default (set offline or off to change it).',
 };
 
 const rank = (s: ReviewSeverity) => REVIEW_SEVERITIES.indexOf(s);

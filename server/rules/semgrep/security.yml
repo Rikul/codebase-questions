@@ -1,0 +1,198 @@
+# Bundled semgrep/opengrep rules for codebase-questions (MIT, same license as the project).
+# A small, conservative set: each rule targets a pattern that is usually a real problem.
+# Operators can replace or extend these with SEMGREP_RULES.
+rules:
+  # ---------- JavaScript / TypeScript ----------
+  - id: cq.js.eval
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: Dynamic code execution with eval() or new Function(); if the argument can come from input, this is code injection.
+    metadata: { category: security, cwe: ["CWE-95: Eval Injection"], confidence: MEDIUM }
+    patterns:
+      - pattern-either:
+          - pattern: eval($X)
+          - pattern: new Function(...)
+      - pattern-not: eval("...")
+
+  - id: cq.js.child-process-dynamic
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: A shell command is built from a non-constant value; if it includes input, this is command injection. Prefer execFile/spawn with an argument list.
+    metadata: { category: security, cwe: ["CWE-78: OS Command Injection"], confidence: MEDIUM }
+    patterns:
+      - pattern-either:
+          - pattern: $CP.exec($CMD, ...)
+          - pattern: $CP.execSync($CMD, ...)
+          - pattern: exec($CMD, ...)
+          - pattern: execSync($CMD, ...)
+      - pattern-not: $CP.exec("...", ...)
+      - pattern-not: $CP.execSync("...", ...)
+      - pattern-not: exec("...", ...)
+      - pattern-not: execSync("...", ...)
+      - metavariable-pattern:
+          metavariable: $CMD
+          patterns:
+            - pattern-either:
+                - pattern: '"..." + $Y'
+                - pattern: $Y + "..."
+                - pattern: '`...${$Y}...`'
+
+  - id: cq.js.sql-string-building
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: SQL built by concatenating or interpolating values; use query parameters instead.
+    metadata: { category: security, cwe: ["CWE-89: SQL Injection"], confidence: MEDIUM }
+    patterns:
+      - pattern: $DB.$Q($SQL, ...)
+      - metavariable-regex:
+          metavariable: $Q
+          regex: ^(query|execute|raw|run|all|get|prepare)$
+      - metavariable-pattern:
+          metavariable: $SQL
+          patterns:
+            - pattern-either:
+                - pattern: '"..." + $Y'
+                - pattern: $Y + "..."
+                - pattern: '`...${$Y}...`'
+            - pattern-regex: (?i)\b(select|insert|update|delete)\b
+
+  - id: cq.js.inner-html
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: Assigning a non-constant value to innerHTML/outerHTML can inject script (XSS); use textContent or sanitize the HTML.
+    metadata: { category: security, cwe: ["CWE-79: Cross-site Scripting"], confidence: MEDIUM }
+    patterns:
+      - pattern-either:
+          - pattern: $EL.innerHTML = $X
+          - pattern: $EL.outerHTML = $X
+      - pattern-not: $EL.innerHTML = "..."
+      - pattern-not: $EL.outerHTML = "..."
+
+  - id: cq.js.tls-verification-disabled
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: TLS certificate verification is turned off, so connections can be intercepted.
+    metadata: { category: security, cwe: ["CWE-295: Improper Certificate Validation"], confidence: HIGH }
+    pattern-either:
+      - pattern: '{..., rejectUnauthorized: false, ...}'
+      - pattern: process.env.NODE_TLS_REJECT_UNAUTHORIZED = "0"
+
+  - id: cq.js.weak-hash
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: MD5 and SHA-1 are broken for security uses (passwords, signatures, tokens); use SHA-256 or a password hash.
+    metadata: { category: security, cwe: ["CWE-328: Use of Weak Hash"], confidence: LOW }
+    pattern-either:
+      - pattern: $C.createHash("md5")
+      - pattern: $C.createHash("sha1")
+
+  # ---------- Python ----------
+  - id: cq.py.subprocess-shell
+    languages: [python]
+    severity: ERROR
+    message: subprocess with shell=True runs the command through a shell; with any input in it, this is command injection. Pass an argument list without shell=True.
+    metadata: { category: security, cwe: ["CWE-78: OS Command Injection"], confidence: MEDIUM }
+    patterns:
+      - pattern: subprocess.$F(..., shell=True, ...)
+      - pattern-not: subprocess.$F("...", ..., shell=True, ...)
+
+  - id: cq.py.os-system-dynamic
+    languages: [python]
+    severity: ERROR
+    message: os.system/os.popen with a non-constant command is command injection if it includes input.
+    metadata: { category: security, cwe: ["CWE-78: OS Command Injection"], confidence: MEDIUM }
+    patterns:
+      - pattern-either:
+          - pattern: os.system($X)
+          - pattern: os.popen($X, ...)
+      - pattern-not: os.system("...")
+      - pattern-not: os.popen("...", ...)
+
+  - id: cq.py.eval
+    languages: [python]
+    severity: ERROR
+    message: eval()/exec() on a non-constant value is code injection if the value can come from input.
+    metadata: { category: security, cwe: ["CWE-95: Eval Injection"], confidence: MEDIUM }
+    patterns:
+      - pattern-either:
+          - pattern: eval($X)
+          - pattern: exec($X)
+      - pattern-not: eval("...")
+      - pattern-not: exec("...")
+
+  - id: cq.py.unsafe-deserialization
+    languages: [python]
+    severity: ERROR
+    message: pickle/marshal can run arbitrary code while loading; never load data that may come from outside.
+    metadata: { category: security, cwe: ["CWE-502: Deserialization of Untrusted Data"], confidence: MEDIUM }
+    pattern-either:
+      - pattern: pickle.loads(...)
+      - pattern: pickle.load(...)
+      - pattern: marshal.loads(...)
+
+  - id: cq.py.yaml-unsafe-load
+    languages: [python]
+    severity: ERROR
+    message: yaml.load without SafeLoader can build arbitrary Python objects; use yaml.safe_load.
+    metadata: { category: security, cwe: ["CWE-502: Deserialization of Untrusted Data"], confidence: HIGH }
+    patterns:
+      - pattern: yaml.load(...)
+      - pattern-not: yaml.load(..., Loader=yaml.SafeLoader, ...)
+      - pattern-not: yaml.load(..., Loader=SafeLoader, ...)
+      - pattern-not: yaml.load(..., Loader=yaml.CSafeLoader, ...)
+
+  - id: cq.py.sql-string-building
+    languages: [python]
+    severity: ERROR
+    message: SQL built with string formatting; pass values as query parameters instead.
+    metadata: { category: security, cwe: ["CWE-89: SQL Injection"], confidence: MEDIUM }
+    pattern-either:
+      - pattern: $C.execute("..." % $X, ...)
+      - pattern: $C.execute("..." + $X, ...)
+      - pattern: $C.execute("...".format(...), ...)
+      - pattern: $C.execute(f"...", ...)
+
+  - id: cq.py.tls-verification-disabled
+    languages: [python]
+    severity: ERROR
+    message: TLS certificate verification is turned off (verify=False), so connections can be intercepted.
+    metadata: { category: security, cwe: ["CWE-295: Improper Certificate Validation"], confidence: HIGH }
+    pattern: requests.$M(..., verify=False, ...)
+
+  - id: cq.py.weak-hash
+    languages: [python]
+    severity: WARNING
+    message: MD5 and SHA-1 are broken for security uses; use SHA-256 or a password hash.
+    metadata: { category: security, cwe: ["CWE-328: Use of Weak Hash"], confidence: LOW }
+    pattern-either:
+      - pattern: hashlib.md5(...)
+      - pattern: hashlib.sha1(...)
+
+  # ---------- Go ----------
+  - id: cq.go.tls-insecure-skip-verify
+    languages: [go]
+    severity: ERROR
+    message: InsecureSkipVerify turns off TLS certificate checks, so connections can be intercepted.
+    metadata: { category: security, cwe: ["CWE-295: Improper Certificate Validation"], confidence: HIGH }
+    pattern: 'tls.Config{..., InsecureSkipVerify: true, ...}'
+
+  - id: cq.go.shell-command
+    languages: [go]
+    severity: WARNING
+    message: A command run through a shell with a non-constant string is command injection if it includes input.
+    metadata: { category: security, cwe: ["CWE-78: OS Command Injection"], confidence: MEDIUM }
+    patterns:
+      - pattern-either:
+          - pattern: exec.Command("sh", "-c", $X)
+          - pattern: exec.Command("bash", "-c", $X)
+      - pattern-not: exec.Command($SH, "-c", "...")
+
+  # ---------- Java ----------
+  - id: cq.java.runtime-exec
+    languages: [java]
+    severity: WARNING
+    message: Runtime.exec with a built string is command injection if it includes input; use ProcessBuilder with an argument list.
+    metadata: { category: security, cwe: ["CWE-78: OS Command Injection"], confidence: MEDIUM }
+    patterns:
+      - pattern: Runtime.getRuntime().exec($X)
+      - pattern-not: Runtime.getRuntime().exec("...")

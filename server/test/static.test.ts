@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { openDb } from '../src/db/index.js';
-import { config } from '../src/config.js';
+import { BUNDLED_SEMGREP_RULES, config, parseSemgrepRules } from '../src/config.js';
 import { analyzeDirectory } from '../src/ingest/pipeline.js';
 import { MockProvider } from '../src/llm/mock.js';
 import { parseSarif, sarifPath } from '../src/ingest/static/sarif.js';
@@ -78,6 +78,19 @@ describe('built-in patterns', () => {
     expect(found.map((f) => f.ruleId).sort()).toEqual(['code-exec', 'hardcoded-secret']);
     expect(found.every((f) => f.path === 'src/config.ts' && f.tool === 'patterns')).toBe(true);
     expect(JSON.stringify(found)).not.toContain('abcdefghijklmnop');
+  });
+});
+
+describe('default settings', () => {
+  it('uses the bundled rules and p/default unless SEMGREP_RULES says otherwise', () => {
+    expect(parseSemgrepRules(undefined)).toEqual([BUNDLED_SEMGREP_RULES, 'p/default']);
+    expect(fs.existsSync(path.join(BUNDLED_SEMGREP_RULES, 'security.yml'))).toBe(true);
+    expect(parseSemgrepRules('none')).toEqual([]);
+    expect(parseSemgrepRules('bundled, /opt/rules, auto')).toEqual([BUNDLED_SEMGREP_RULES, '/opt/rules']);
+  });
+
+  it('turns osv-scanner on (online) by default', () => {
+    expect(process.env.OSV_MODE === undefined ? config.staticAnalysis.osvMode : 'online').toBe('online');
   });
 });
 
@@ -158,6 +171,7 @@ function writeStubs(binDir: string, logFile: string) {
 const fs = require('node:fs');
 const args = process.argv.slice(2);
 if (args[0] === '--version') { console.log('${name} version 9.8.7'); process.exit(0); }
+if (args.includes('p/default')) { console.error('could not download p/default'); process.exit(2); }
 fs.appendFileSync(${JSON.stringify(logFile)}, JSON.stringify({ name: ${JSON.stringify(name)}, args, cwd: process.cwd(), token: process.env.GITHUB_TOKEN ?? null, home: process.env.HOME, gitleaksConfig: process.env.GITLEAKS_CONFIG_TOML ?? null }) + '\\n');
 const at = (flag) => args[args.indexOf(flag) + 1];
 const out = args.includes('--output') ? at('--output') : at('--report-path');
@@ -190,7 +204,7 @@ describe('external tools in the pipeline', () => {
     writeStubs(binDir, logFile);
     process.env.PATH = `${binDir}${path.delimiter}${savedPath}`;
     process.env.GITHUB_TOKEN = 'ghp_must_not_reach_tools';
-    Object.assign(config.staticAnalysis, { tools: 'auto', semgrepRules: rules, osvMode: 'off' });
+    Object.assign(config.staticAnalysis, { tools: 'auto', semgrepRules: [rules], osvMode: 'off' });
     db.prepare(`INSERT INTO repos (id, name, url, status) VALUES (?, 'acme/sample-app', 'https://github.com/acme/sample-app', 'running')`).run(repoId);
     await analyzeDirectory(db, new MockProvider(), null, repoId, FIXTURE, () => undefined);
   });
@@ -384,7 +398,7 @@ fs.writeFileSync(out, JSON.stringify({ version: '2.1.0', runs: [{ tool: { driver
 
   it('turns off nosemgrep comments', () => {
     const semgrep = EXTERNAL_TOOLS.find((t) => t.name === 'semgrep')!;
-    expect(semgrep.args({ dir: '/repo', report: '/s/r', scratch: '/s', hasGit: false, cfg: { timeoutMs: 1, maxFindings: 1, osvMode: 'off', semgrepRules: '/rules' } })).toContain('--disable-nosem');
+    expect(semgrep.args({ dir: '/repo', report: '/s/r', scratch: '/s', hasGit: false, cfg: { timeoutMs: 1, maxFindings: 1, osvMode: 'off', semgrepRules: ['/rules'] } })).toContain('--disable-nosem');
   });
 
   it('exports every finding, and findings without runs', () => {
@@ -408,10 +422,23 @@ fs.writeFileSync(out, JSON.stringify({ version: '2.1.0', runs: [{ tool: { driver
     expect(staticFindings(db, id, { scope: 'docs/😀' }).findings.map((x) => x.path).sort()).toEqual(['docs/😀', 'docs/😀/a.ts']);
   });
 
+  it('falls back to the local rules when the registry ruleset cannot be loaded', async () => {
+    const before = calls().length;
+    const [semgrep] = selectTools('semgrep');
+    const out = await runExternalTool(semgrep.tool, FIXTURE, { ...config.staticAnalysis, semgrepRules: [rules, 'p/default'] }, { requested: true });
+    const runs = calls().slice(before).filter((c) => c.name === 'semgrep');
+    expect(runs).toHaveLength(1); // the first scan exits before logging (it asked for p/default)
+    expect(runs[0].args).not.toContain('p/default');
+    expect(out).toMatchObject({ status: 'ran' });
+    expect(out.partial).toBe(false);
+    expect(out.findings).toHaveLength(1);
+    expect(out.note).toContain('registry rules could not be loaded');
+  });
+
   it('reports a tool asked for by name that is not installed, or one without rules', async () => {
     const [osv] = selectTools('osv-scanner');
     expect(await runExternalTool(osv.tool, FIXTURE, { ...config.staticAnalysis, osvMode: 'online' }, { requested: true })).toMatchObject({ status: 'not-installed' });
     const [semgrep] = selectTools('semgrep');
-    expect(await runExternalTool(semgrep.tool, FIXTURE, { ...config.staticAnalysis, semgrepRules: undefined }, { requested: true })).toMatchObject({ status: 'not-configured', note: 'SEMGREP_RULES is not set' });
+    expect(await runExternalTool(semgrep.tool, FIXTURE, { ...config.staticAnalysis, semgrepRules: [] }, { requested: true })).toMatchObject({ status: 'not-configured', note: 'SEMGREP_RULES is none' });
   });
 });

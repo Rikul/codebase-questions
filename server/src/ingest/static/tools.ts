@@ -7,7 +7,8 @@ import { findBinary, parseVersion, runTool, scratchDir, toolEnv } from './run.js
 export interface StaticToolConfig {
   timeoutMs: number;
   maxFindings: number;
-  semgrepRules?: string;
+  /** Rule sources: local files/folders, or registry rulesets such as p/default. Empty: semgrep is off. */
+  semgrepRules?: string[];
   gitleaksConfig?: string;
   osvMode: 'off' | 'offline' | 'online';
   /** Server-owned directory for tool caches that should outlive one run (osv-scanner's offline databases). */
@@ -29,7 +30,9 @@ export interface ExternalTool {
   unconfigured(cfg: StaticToolConfig): string | null;
   args(ctx: { dir: string; report: string; scratch: string; hasGit: boolean; cfg: StaticToolConfig; mode?: string }): string[];
   /** Several scans whose findings are combined (gitleaks: the working tree, and the history when there is one). */
-  modes?(ctx: { hasGit: boolean }): string[];
+  modes?(ctx: { hasGit: boolean; cfg: StaticToolConfig }): string[];
+  /** A scan to try instead when one fails (semgrep: the local rules only, when the registry can't be reached). */
+  fallback?(mode: string | undefined, cfg: StaticToolConfig): { mode: string; note: string } | null;
   /**
    * Files at the repository root that the tool reads and that no flag turns off. When one is
    * present the run is still recorded, with a note that it may have hidden findings.
@@ -43,20 +46,35 @@ export interface ExternalTool {
   map?: (f: StaticFinding, result: any, rule: any) => StaticFinding | null;
 }
 
+/** A registry ruleset (p/default, r/...) or a URL, as opposed to a local rules file or folder. */
+export const isRemoteRules = (r: string) => /^(p|r|s)\//.test(r) || /^https:\/\//i.test(r);
+
 const semgrepLike = (name: 'semgrep' | 'opengrep'): ExternalTool => ({
   name,
-  // Never `--config auto` (network, registry rules) and never a config shipped in the repository.
-  unconfigured: (cfg) => (cfg.semgrepRules ? null : 'SEMGREP_RULES is not set'),
-  args: ({ report, cfg }) => [
-    'scan', '--config', path.resolve(cfg.semgrepRules!), '--sarif', '--output', report, '--quiet',
+  // Never `--config auto` (it uploads project details) and never a config shipped in the repository.
+  unconfigured: (cfg) => (cfg.semgrepRules?.length ? null : 'SEMGREP_RULES is none'),
+  // 'local' leaves out registry rulesets: used when they could not be downloaded.
+  fallback: (mode, cfg) =>
+    mode !== 'local' && cfg.semgrepRules?.some(isRemoteRules) && cfg.semgrepRules.some((r) => !isRemoteRules(r))
+      ? { mode: 'local', note: 'the registry rules could not be loaded, so only the local rules ran' }
+      : null,
+  args: ({ report, cfg, mode }) => [
+    'scan',
+    ...(cfg.semgrepRules ?? []).filter((r) => mode !== 'local' || !isRemoteRules(r)).flatMap((r) => ['--config', isRemoteRules(r) ? r : path.resolve(r)]),
+    '--sarif', '--output', report, '--quiet',
     // nosemgrep comments in the analyzed code do not hide findings.
     '--disable-nosem',
+    // The checkout is the project: without this, semgrep lists files through an enclosing git repo
+    // (DATA_DIR inside another checkout) and applies that repo's ignores, skipping everything.
+    '--project-root', '.',
     ...(name === 'semgrep' ? ['--metrics=off', '--disable-version-check'] : []),
     '--timeout', '30', '--max-target-bytes', '1000000', '--exclude', '.git', '.',
   ],
   env: (): Record<string, string> => (name === 'semgrep' ? { SEMGREP_SEND_METRICS: 'off', SEMGREP_ENABLE_VERSION_CHECK: '0' } : {}),
   okCodes: [0, 1],
   repoIgnoreFiles: ['.semgrepignore'],
+  // semgrep prefixes a local rule's id with its folder path (home.user....cq.js.eval): keep the rule's own id.
+  map: (f) => ({ ...f, ruleId: f.ruleId.replace(/^.*?\.(?=cq\.)/, '') }),
 });
 
 /** Largest SARIF report that is read and parsed. */
@@ -142,7 +160,9 @@ export async function runExternalTool(tool: ExternalTool, dir: string, cfg: Stat
     const notes: string[] = [];
     let ran = 0;
     let failed = 0;
-    for (const [i, mode] of (tool.modes?.({ hasGit }) ?? [undefined]).entries()) {
+    const queue: (string | undefined)[] = tool.modes?.({ hasGit, cfg }) ?? [undefined];
+    for (let i = 0; i < queue.length; i++) {
+      const mode = queue[i];
       const report = path.join(scratch.dir, `report-${i}.sarif`);
       const label = mode ? `${mode} scan` : 'scan';
       const res = await runTool(bin, tool.args({ ...ctx, report, hasGit, mode }), { cwd: dir, env, timeoutMs: cfg.timeoutMs }).catch((err: Error) => ({ code: -1, stdout: '', stderr: err.message }));
@@ -153,6 +173,13 @@ export async function runExternalTool(tool: ExternalTool, dir: string, cfg: Stat
       }
       // Notes are stored and shown, so they never quote tool output (stderr or a report can hold code or a secret).
       if (!tool.okCodes.includes(res.code) || !fs.existsSync(report)) {
+        const fb = tool.fallback?.(mode, cfg);
+        if (fb) {
+          // Not a failure: the fallback scan stands in for this one.
+          notes.push(fb.note);
+          queue.push(fb.mode);
+          continue;
+        }
         failed++;
         notes.push(`${label} ${res.code === -1 ? `failed (${res.stderr})` : !tool.okCodes.includes(res.code) ? `exited with code ${res.code}` : 'wrote no report'}`);
         continue;

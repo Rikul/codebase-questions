@@ -1,4 +1,6 @@
+import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 function num(name: string, fallback: number): number {
   const v = process.env[name];
@@ -15,6 +17,29 @@ function pickProvider(): ProviderName {
   if (process.env.ANTHROPIC_API_KEY) return 'anthropic';
   if (process.env.OPENAI_API_KEY) return 'openai';
   return 'mock';
+}
+
+/** The semgrep rules shipped with the app: server/rules/semgrep, found from src/ (dev) or dist/ (build). */
+export const BUNDLED_SEMGREP_RULES = (() => {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const candidates = [path.resolve(here, '../rules/semgrep'), path.resolve(here, '../../rules/semgrep')];
+  return candidates.find((p) => fs.existsSync(p)) ?? candidates[0];
+})();
+
+/**
+ * SEMGREP_RULES: comma-separated rule sources for semgrep/opengrep, by default the bundled rules
+ * plus semgrep's maintained p/default ruleset (downloaded from semgrep.dev at run time).
+ * 'bundled' names the bundled rules; 'none' turns semgrep off. 'auto' is never used: it uploads
+ * project details to choose rules.
+ */
+export function parseSemgrepRules(value: string | undefined): string[] {
+  const raw = (value ?? 'bundled,p/default').trim();
+  if (!raw || /^(none|off|false)$/i.test(raw)) return [];
+  return raw
+    .split(',')
+    .map((s) => s.trim())
+    .filter((s) => s && s.toLowerCase() !== 'auto')
+    .map((s) => (s.toLowerCase() === 'bundled' ? BUNDLED_SEMGREP_RULES : s));
 }
 
 const dataDir = path.resolve(process.env.DATA_DIR ?? path.join(process.cwd(), 'data'));
@@ -64,15 +89,15 @@ export const config = {
      */
     tools: (process.env.STATIC_TOOLS ?? 'auto').trim().toLowerCase(),
     timeoutMs: num('STATIC_TOOL_TIMEOUT_MS', 3 * 60_000),
-    /** Rules for semgrep/opengrep (a file or directory). Neither runs without it: the repo's own config is never used. */
-    semgrepRules: process.env.SEMGREP_RULES || undefined,
+    /** Rule sources for semgrep/opengrep (see parseSemgrepRules). The repo's own config is never used. */
+    semgrepRules: parseSemgrepRules(process.env.SEMGREP_RULES),
     /** Rules for gitleaks (a .toml file). Defaults to gitleaks' built-in rules, never the repo's .gitleaks.toml. */
     gitleaksConfig: process.env.GITLEAKS_CONFIG || undefined,
     /**
-     * osv-scanner: 'off' (default), 'offline' (local vulnerability database only), or 'online'
-     * (sends package names and versions to osv.dev).
+     * osv-scanner: 'online' (default; sends package names and versions to osv.dev), 'offline'
+     * (downloads the vulnerability databases, sends nothing), or 'off'.
      */
-    osvMode: (['off', 'offline', 'online'].includes((process.env.OSV_MODE ?? '').toLowerCase()) ? process.env.OSV_MODE!.toLowerCase() : 'off') as 'off' | 'offline' | 'online',
+    osvMode: (['off', 'offline', 'online'].includes((process.env.OSV_MODE ?? '').toLowerCase()) ? process.env.OSV_MODE!.toLowerCase() : 'online') as 'off' | 'offline' | 'online',
     /** Max findings kept per tool. */
     maxFindings: num('STATIC_MAX_FINDINGS', 500),
     /** Caches kept between runs (osv-scanner's offline vulnerability databases). */

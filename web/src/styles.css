@@ -142,12 +142,21 @@ textarea.input { height: auto; padding: 10px 12px; resize: none; line-height: 1.
 
 /* ---------- layout ---------- */
 .topbar {
-  height: 52px; display: flex; align-items: center; gap: 12px; padding: 0 16px;
+  height: 36px; display: flex; align-items: center; gap: 8px; padding: 0 12px;
   background: var(--surface); border-bottom: 1px solid var(--border); position: sticky; top: 0; z-index: 20;
 }
-.brand { display: flex; align-items: center; gap: 8px; font-weight: 650; color: var(--text); }
+/* App controls live in the top bar and in the repo header; icon-sized so the bars stay short. */
+.app-controls { display: flex; align-items: center; gap: 2px; }
+.menu-anchor { position: relative; }
+.menu-pop {
+  position: absolute; right: 0; top: 30px; z-index: 40; width: 256px; padding: 6px; display: grid; gap: 2px;
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow);
+}
+.menu-sep { height: 1px; margin: 4px 0; background: var(--border); }
+.bar-sep { width: 1px; height: 18px; background: var(--border); }
+.brand { display: flex; align-items: center; gap: 7px; font-weight: 650; font-size: 13.5px; color: var(--text); }
 .brand:hover { text-decoration: none; }
-.brand-mark { width: 26px; height: 26px; border-radius: 7px; background: var(--accent); display: grid; place-items: center; color: #fff; font-family: var(--mono); font-size: 12px; font-weight: 700; }
+.brand-mark { width: 22px; height: 22px; border-radius: 6px; background: var(--accent); display: grid; place-items: center; color: #fff; font-family: var(--mono); font-size: 11px; font-weight: 700; }
 .page { max-width: 1080px; margin: 0 auto; padding: 32px 16px 64px; }
 
 /* ---------- login ---------- */
@@ -176,7 +185,7 @@ textarea.input { height: auto; padding: 10px 12px; resize: none; line-height: 1.
 
 /* ---------- repo page ---------- */
 .repo-shell { display: flex; flex-direction: column; height: 100%; }
-.repo-head { display: flex; align-items: center; gap: 12px; padding: 0 16px; height: 48px; border-bottom: 1px solid var(--border); background: var(--surface); }
+.repo-head { display: flex; align-items: center; gap: 10px; padding: 0 12px; height: 40px; border-bottom: 1px solid var(--border); background: var(--surface); }
 .tabs { display: flex; gap: 2px; padding: 0 12px; border-bottom: 1px solid var(--border); background: var(--surface); overflow-x: auto; }
 .tab {
   height: 40px; padding: 0 12px; display: inline-flex; align-items: center; gap: 6px; border: 0; background: transparent;
@@ -195,6 +204,7 @@ textarea.input { height: auto; padding: 10px 12px; resize: none; line-height: 1.
 .diagram-toolbar .hint { padding: 6px 10px; color: var(--text-2); }
 .btn.icon { width: 28px; padding: 0; justify-content: center; }
 .btn.icon.on { background: var(--surface-2); color: var(--accent); }
+.btn.icon svg { display: block; }
 .crumbs { max-width: min(520px, 50vw); overflow: hidden; }
 .crumb-step { display: inline-flex; align-items: center; min-width: 0; }
 .crumbs .sep { color: var(--text-3); padding: 0 1px; }
@@ -259,6 +269,8 @@ span.crumb { display: inline-flex; align-items: center; }
 .link-list { display: grid; gap: 2px; }
 .link-row { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 6px; cursor: pointer; border: 0; background: transparent; color: var(--text); text-align: left; width: 100%; }
 .link-row:hover { background: var(--surface-2); }
+.link-row:disabled, .link-row[aria-disabled="true"] { opacity: .5; cursor: default; }
+.link-row:disabled:hover, .link-row[aria-disabled="true"]:hover { background: transparent; }
 .link-row .arrow { color: var(--text-3); font-family: var(--mono); }
 
 /* ---------- code ---------- */

@@ -6,6 +6,8 @@ import { api, post } from '../lib/api';
 import { CATEGORY_META, sourceLabel } from '../lib/format';
 import type { AskIntent, RepoCtx } from '../lib/repoContext';
 import { RepoContext } from '../lib/repoContext';
+import { useShell } from '../lib/shell';
+import { AppControls, type AppMenuItem } from '../components/AppControls';
 import { ArchDiagram } from '../components/ArchDiagram';
 import { Chat } from '../components/Chat';
 import { CommitModal } from '../components/CommitModal';
@@ -55,12 +57,13 @@ function Progress({ repo, onDone }: { repo: RepoSummary; onDone: () => void }) {
 
 export function Repo() {
   const { id = '' } = useParams();
+  // Repo pages render the app controls in the header below instead of the top bar.
+  const { onLogout, authDisabled } = useShell();
   const [params, setParams] = useSearchParams();
   const tab = (params.get('tab') as TabId) || 'architecture';
   const [repo, setRepo] = useState<RepoSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [intent, setIntent] = useState<AskIntent | null>(null);
-  const [menu, setMenu] = useState(false);
   const [commit, setCommit] = useState<{ sha: string; path?: string } | null>(null);
 
   const load = useCallback(() => api<RepoSummary>(`/repos/${id}`).then(setRepo, (e) => setError(e.message)), [id]);
@@ -157,6 +160,37 @@ export function Repo() {
   if (!repo || !ctx) return <div className="empty"><span className="spinner" /></div>;
 
   const busy = repo.status === 'running' || repo.status === 'queued';
+  const uploading = isUploadUrl(repo.url);
+  const settled = !busy && repo.status !== 'enriching';
+  const canReanalyze = settled && (repo.url.startsWith('https://') || uploading);
+  // Export and Re-analyze live in the header's overflow menu so the bar stays short.
+  const menuItems: AppMenuItem[] = [
+    {
+      label: 'Export knowledge base',
+      hint: 'JSON: architecture, insights, summaries, chats',
+      href: `/api/repos/${repo.id}/export`,
+      disabled: busy,
+    },
+    {
+      label: 'Export with source code',
+      hint: 'Larger; the code viewer works after import',
+      href: `/api/repos/${repo.id}/export?includeSource=true`,
+      disabled: busy,
+    },
+    {
+      label: 'Re-analyze',
+      hint: !settled
+        ? 'Available once the current analysis finishes'
+        : uploading
+          ? 'Rebuild from the uploaded files (unchanged file summaries are reused)'
+          : 'Fetch the latest commits and rebuild (unchanged file summaries are reused)',
+      disabled: !canReanalyze,
+      onClick: async () => {
+        await post(`/repos/${repo.id}/reanalyze`);
+        load();
+      },
+    },
+  ];
   return (
     <RepoContext.Provider value={ctx}>
       <div className="repo-shell">
@@ -167,35 +201,13 @@ export function Repo() {
           <span className={`status ${repo.status}`}>{repo.status}</span>
           {repo.commit && <code className="small">{repo.commit.slice(0, 8)}</code>}
           <span className="grow" />
-          {isUploadUrl(repo.url) ? (
+          {uploading ? (
             <span className="muted small" title="Uploaded as a ZIP or folder; there is no remote or git history">{sourceLabel(repo.url)}</span>
           ) : (
             <a className="btn sm ghost" href={repo.url.split('#')[0]} target="_blank" rel="noreferrer">Source ↗</a>
           )}
-          <div style={{ position: 'relative' }}>
-            <button className="btn sm" onClick={() => setMenu((m) => !m)} disabled={busy}>Export ▾</button>
-            {menu && (
-              <div className="card" style={{ position: 'absolute', right: 0, top: 34, zIndex: 30, padding: 6, width: 240, display: 'grid' }} onMouseLeave={() => setMenu(false)}>
-                <a className="link-row" href={`/api/repos/${repo.id}/export`} onClick={() => setMenu(false)}>
-                  <span className="grow">Knowledge base (JSON)<div className="muted small">Architecture, insights, summaries, chats</div></span>
-                </a>
-                <a className="link-row" href={`/api/repos/${repo.id}/export?includeSource=true`} onClick={() => setMenu(false)}>
-                  <span className="grow">With source code (JSON)<div className="muted small">Larger; the code viewer works after import</div></span>
-                </a>
-              </div>
-            )}
-          </div>
-          <button
-            className="btn sm"
-            disabled={busy || repo.status === 'enriching' || !(repo.url.startsWith('https://') || isUploadUrl(repo.url))}
-            onClick={async () => {
-              await post(`/repos/${repo.id}/reanalyze`);
-              load();
-            }}
-            title={isUploadUrl(repo.url) ? 'Rebuild the knowledge base from the uploaded files (unchanged file summaries are reused)' : 'Fetch the latest commits and rebuild the knowledge base (clones only if the checkout is missing; unchanged file summaries are reused)'}
-          >
-            Re-analyze
-          </button>
+          <span className="bar-sep" />
+          <AppControls onLogout={onLogout} authDisabled={authDisabled} items={menuItems} />
         </div>
         {busy ? (
           <Progress repo={repo} onDone={load} />

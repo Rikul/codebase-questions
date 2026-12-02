@@ -29,7 +29,8 @@ export function sarifPath(uri: string, root: string): string | null {
   }
   const abs = path.resolve(root, p);
   const rel = path.relative(path.resolve(root), abs).split(path.sep).join('/');
-  if (!rel || rel.startsWith('..') || path.isAbsolute(rel) || rel.split('/').includes('.git')) return null;
+  // A parent-directory segment, not just a leading '..': '..env' is an ordinary file in the repo.
+  if (!rel || rel === '..' || rel.startsWith('../') || path.isAbsolute(rel) || rel.split('/').includes('.git')) return null;
   return rel;
 }
 

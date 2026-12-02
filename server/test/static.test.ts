@@ -33,6 +33,10 @@ describe('SARIF parsing', () => {
     expect(sarifPath('.git/config', ROOT)).toBeNull();
     expect(sarifPath('https://example.com/a.ts', ROOT)).toBeNull();
     expect(sarifPath('', ROOT)).toBeNull();
+    // Names that only start with '..' are ordinary files.
+    expect(sarifPath('..env', ROOT)).toBe('..env');
+    expect(sarifPath('src/..notes.txt', ROOT)).toBe('src/..notes.txt');
+    expect(sarifPath('..', ROOT)).toBeNull();
   });
 
   it('maps severity, kind, location and rule details', () => {
@@ -444,7 +448,40 @@ fs.writeFileSync(out, JSON.stringify({ version: '2.1.0', runs: [{ tool: { driver
     expect(out).toMatchObject({ status: 'ran' });
     expect(out.partial).toBe(false);
     expect(out.findings).toHaveLength(1);
-    expect(out.note).toContain('registry rules could not be loaded');
+    expect(out.note).toContain('the scan with the registry rules failed, so only the local rules ran');
+  });
+
+  it('retries a timed-out semgrep scan with the local rules only', async () => {
+    const bin3 = path.join(tmp, 'bin-slow');
+    fs.mkdirSync(bin3);
+    const log3 = path.join(tmp, 'slow.jsonl');
+    // Hangs while "downloading" the registry ruleset; with local rules only it answers at once.
+    fs.writeFileSync(
+      path.join(bin3, 'semgrep'),
+      `#!${process.execPath}
+const fs = require('node:fs');
+const args = process.argv.slice(2);
+if (args[0] === '--version') { console.log('1.0.0'); process.exit(0); }
+fs.appendFileSync(${JSON.stringify(log3)}, JSON.stringify(args) + '\\n');
+if (args.includes('p/default')) { setTimeout(() => {}, 60000); return; }
+fs.writeFileSync(args[args.indexOf('--output') + 1], JSON.stringify({ version: '2.1.0', runs: [{ tool: { driver: { name: 'semgrep' } }, results: [] }] }));
+`,
+      { mode: 0o755 },
+    );
+    const oldPath = process.env.PATH;
+    process.env.PATH = `${bin3}${path.delimiter}${oldPath}`;
+    try {
+      const [semgrep] = selectTools('semgrep');
+      const out = await runExternalTool(semgrep.tool, FIXTURE, { ...config.staticAnalysis, semgrepRules: [rules, 'p/default'], timeoutMs: 800 }, { requested: true });
+      const runs = fs.readFileSync(log3, 'utf8').trim().split('\n').map((l) => JSON.parse(l) as string[]);
+      expect(runs).toHaveLength(2);
+      expect(runs[0]).toContain('p/default');
+      expect(runs[1]).not.toContain('p/default');
+      expect(out).toMatchObject({ status: 'ran', partial: false });
+      expect(out.note).toContain('only the local rules ran');
+    } finally {
+      process.env.PATH = oldPath;
+    }
   });
 
   it('reports a tool asked for by name that is not installed, or one without rules', async () => {

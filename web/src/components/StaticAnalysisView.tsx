@@ -40,7 +40,8 @@ const loc = (f: Finding) => (f.startLine ? `:${f.startLine}${f.endLine && f.endL
 export function StaticAnalysisView({ path, onPath }: { path: string | null; onPath: (p: string | null) => void }) {
   const { repo, paths, openCode, openReview, askAbout } = useRepo();
   // Tools also scan files the index leaves out (lockfiles, generated files): those cannot be opened or reviewed.
-  const indexed = (p: string) => !paths || paths.has(p);
+  // Until the indexed paths have loaded (or if they fail to), nothing is treated as openable.
+  const indexed = (p: string) => Boolean(paths?.has(p));
   const [data, setData] = useState<StaticFindingList | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [tool, setTool] = useState<string | null>(null);
@@ -184,7 +185,9 @@ export function StaticAnalysisView({ path, onPath }: { path: string | null; onPa
                   </div>
                   <button
                     className="btn sm ghost"
-                    onClick={() => askAbout({ question: `Is this static analysis finding a real problem, and how should I fix it? ${f.tool} rule ${f.ruleId} at ${f.path}${loc(f)}: "${f.message}"`, autoSend: true, focus: indexed(f.path) ? { path: f.path, label: `${f.path}${loc(f)}` } : undefined })}
+                    onClick={() => askAbout({
+                        // The tool's message stays out of the question (it is untrusted text); the agent reads the finding with its static_findings tool.
+                        question: `Is the ${f.tool} finding for rule ${f.ruleId} at ${f.path}${loc(f)} a real problem, and how should I fix it? Look it up with the static_findings tool.`, autoSend: true, focus: indexed(f.path) ? { path: f.path, label: `${f.path}${loc(f)}` } : undefined })}
                   >
                     Ask
                   </button>

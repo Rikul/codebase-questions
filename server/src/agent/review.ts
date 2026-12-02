@@ -313,7 +313,8 @@ async function runFile(db: DB, llm: LLMProvider, embeddings: EmbeddingProvider |
     },
     (w) => emit({ type: 'step', step: { id: 'fallback', label: w, tool: 'fallback', status: 'error' } }),
   );
-  const review = clean(ix, mergeStatic(stripSource(scripted ?? (run.final as Review), Boolean(scripted)), fileTools.filter((f) => rank(f.severity) <= rank('medium'))));
+  // Merged: every medium-or-worse tool finding in the file, not just the ones that fit in the prompt.
+  const review = clean(ix, mergeStatic(stripSource(scripted ?? (run.final as Review), Boolean(scripted)), toolFindings(db, repoId, { path: p, minSeverity: 'medium', limit: 200 })));
   if (!db.prepare('SELECT 1 FROM repos WHERE id=?').get(repoId)) return;
   const createdAt = save(db, repoId, key, file.hash, review);
   emit({ type: 'result', path: p, review, cached: false, createdAt });

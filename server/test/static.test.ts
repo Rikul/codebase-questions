@@ -396,6 +396,18 @@ fs.writeFileSync(out, JSON.stringify({ version: '2.1.0', runs: [{ tool: { driver
     }
   });
 
+  it('keeps semgrep\'s message template, not the message with the matched code filled in', () => {
+    const semgrep = EXTERNAL_TOOLS.find((t) => t.name === 'semgrep')!;
+    const log = sarif(
+      [{ ruleId: 'home.user.app.rules.cq.py.leak', message: { text: 'Found token "SECRET123" here' }, locations: [{ physicalLocation: { artifactLocation: { uri: 'a.py' }, region: { startLine: 1 } } }] }],
+      [{ id: 'home.user.app.rules.cq.py.leak', shortDescription: { text: 'Semgrep Finding: home.user.app.rules.cq.py.leak' }, fullDescription: { text: 'Found token $X here' }, properties: { tags: ['security'] } }],
+    );
+    const [f] = parseSarif(log, { tool: 'semgrep', root: ROOT, maxFindings: 5, map: semgrep.map }).findings;
+    expect(f).toMatchObject({ ruleId: 'cq.py.leak', message: 'Found token $X here' });
+    expect(JSON.stringify(f)).not.toContain('SECRET123');
+    expect(f.extra?.rule).toBeUndefined();
+  });
+
   it('turns off nosemgrep comments', () => {
     const semgrep = EXTERNAL_TOOLS.find((t) => t.name === 'semgrep')!;
     expect(semgrep.args({ dir: '/repo', report: '/s/r', scratch: '/s', hasGit: false, cfg: { timeoutMs: 1, maxFindings: 1, osvMode: 'off', semgrepRules: ['/rules'] } })).toContain('--disable-nosem');

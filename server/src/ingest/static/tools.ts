@@ -73,8 +73,19 @@ const semgrepLike = (name: 'semgrep' | 'opengrep'): ExternalTool => ({
   env: (): Record<string, string> => (name === 'semgrep' ? { SEMGREP_SEND_METRICS: 'off', SEMGREP_ENABLE_VERSION_CHECK: '0' } : {}),
   okCodes: [0, 1],
   repoIgnoreFiles: ['.semgrepignore'],
-  // semgrep prefixes a local rule's id with its folder path (home.user....cq.js.eval): keep the rule's own id.
-  map: (f) => ({ ...f, ruleId: f.ruleId.replace(/^.*?\.(?=cq\.)/, '') }),
+  map: (f, _result, rule) => {
+    // A result's message fills in the rule's metavariables with the matched code (which can be a
+    // secret); the rule's own message template does not, so that is what is kept.
+    const template = [rule?.fullDescription?.text, rule?.help?.text].find((t) => typeof t === 'string' && t.trim()) as string | undefined;
+    const { rule: _generic, ...extra } = f.extra ?? {}; // "Semgrep Finding: <id>": nothing to add
+    return {
+      ...f,
+      // semgrep prefixes a local rule's id with its folder path (home.user....cq.js.eval): keep the rule's own id.
+      ruleId: f.ruleId.replace(/^.*?\.(?=cq\.)/, ''),
+      message: (template ?? f.ruleId).trim().replace(/\s+/g, ' ').slice(0, 600),
+      ...(Object.keys(extra).length ? { extra } : { extra: undefined }),
+    };
+  },
 });
 
 /** Largest SARIF report that is read and parsed. */

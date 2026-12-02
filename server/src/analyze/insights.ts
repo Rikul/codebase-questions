@@ -1,10 +1,10 @@
 import { z } from 'zod';
-import type { Architecture, Category, Insight, SuggestedQuestion } from '@cq/shared';
+import type { Architecture, Category, Insight, StaticFinding, SuggestedQuestion } from '@cq/shared';
 import { CATEGORY_LABELS, componentTitle, markdownField } from '@cq/shared';
 import { UNTRUSTED_CONTENT, repositoryFacts as wrapFacts } from '../llm/agent.js';
 import { jsonWithFallback } from '../llm/index.js';
 import type { RepoContext } from './context.js';
-import { SIGNAL_SEVERITY, allRoutes, cleanRefs, dirTree, entryPoints, isCode, packageScripts, readmeIntro, truncate } from './context.js';
+import { SIGNAL_SEVERITY, SIGNAL_TITLES, allRoutes, cleanRefs, dirTree, entryPoints, isCode, packageScripts, readmeIntro, truncate } from './context.js';
 
 // Optional pieces default instead of failing: rejecting a whole category's write-up because one
 // section left out its refs (or used an odd severity) would throw away an otherwise good answer.
@@ -79,6 +79,10 @@ function categoryFacts(ctx: RepoContext, cat: Category, arch: Architecture): str
     );
   }
   if (cat === 'security') {
+    const toolLines = (ctx.staticFindings ?? [])
+      .filter((f) => f.tool !== 'patterns')
+      .slice(0, 100)
+      .map((f) => `- ${f.path}${f.startLine ? `:${f.startLine}` : ''} [${f.tool} ${f.ruleId}, ${f.severity}] ${f.message.replace(/\s+/g, ' ').slice(0, 200)}`);
     const signals: string[] = [];
     for (const f of ctx.files) {
       const fx = ctx.facts.get(f.path);
@@ -88,6 +92,7 @@ function categoryFacts(ctx: RepoContext, cat: Category, arch: Architecture): str
     base.push(
       routes.length ? `# HTTP routes\n${routesTxt}` : '# HTTP routes\n(none detected)',
       `# Security-relevant code signals (regex; may include false positives)\n${signals.join('\n') || '(none)'}`,
+      toolLines.length ? `# Static analysis tool findings (semgrep, gitleaks, osv-scanner, ...; more precise than the regex signals)\n${toolLines.join('\n')}` : '',
       env.size ? `# Environment variables / config\n${[...env].map(([k, v]) => `${k} (${v})`).join('\n')}` : '',
       `# Dependencies\n${deps}`,
       `# Key files\n${keyFiles}`,
@@ -295,16 +300,11 @@ export function heuristicInsights(ctx: RepoContext, cat: Category, arch: Archite
       bodyMd: auth.length ? `Auth-related code found in ${new Set(auth.map((a) => a.path)).size} files:\n\n${auth.slice(0, 10).map((a) => `- \`${a.path}:${a.line}\` — \`${truncate(a.detail, 100)}\``).join('\n')}` : 'No authentication code detected. If this service is network-facing, verify how access is controlled.',
       refs: auth.slice(0, 10).map((a) => ref(a.path, a.line)),
     });
-    const TITLES: Record<string, string> = {
-      'code-exec': 'Dynamic code execution', 'command-exec': 'OS command execution', 'shell-true': 'Shell invocation with shell=true', 'sql-concat': 'SQL built by string concatenation',
-      'xss-sink': 'Raw HTML rendering (XSS sink)', deserialization: 'Unsafe deserialization', 'weak-crypto': 'Weak cryptography / non-crypto randomness', 'hardcoded-secret': 'Possible hard-coded secret',
-      'tls-disabled': 'TLS verification disabled', 'cors-wildcard': 'Permissive CORS', 'path-traversal': 'File access from request input', ssrf: 'Outbound request from user input', redirect: 'Open redirect',
-    };
     for (const [kind, hits] of byKind) {
       if (kind === 'auth') continue;
       out.push({
         kind: 'finding',
-        title: TITLES[kind] ?? kind,
+        title: SIGNAL_TITLES[kind] ?? kind,
         severity: SIGNAL_SEVERITY[kind] ?? 'info',
         bodyMd: `Pattern-based detection (verify manually):\n\n${hits.slice(0, 8).map((h) => `- \`${h.path}:${h.line}\` — \`${truncate(h.detail, 120)}\``).join('\n')}`,
         refs: hits.slice(0, 8).map((h) => ref(h.path, h.line)),
@@ -318,11 +318,30 @@ export function heuristicInsights(ctx: RepoContext, cat: Category, arch: Archite
       bodyMd: env.size ? `Environment variables read by the code:\n\n${[...env].slice(0, 40).map((e) => `- \`${e}\``).join('\n')}` : 'No environment variable reads detected.',
       refs: [],
     });
+    // Findings from external tools (the regex patterns are already covered above), one insight per tool.
+    const byTool = new Map<string, StaticFinding[]>();
+    for (const f of ctx.staticFindings ?? []) if (f.tool !== 'patterns') (byTool.get(f.tool) ?? byTool.set(f.tool, []).get(f.tool)!).push(f);
+    for (const [tool, hits] of byTool) {
+      if (tool === 'osv-scanner') continue;
+      out.push({
+        kind: 'finding',
+        title: tool === 'gitleaks' ? 'Possible secrets (gitleaks)' : `Static analysis findings (${tool})`,
+        severity: hits[0].severity,
+        bodyMd: `${hits.length} finding(s) from ${tool}, most severe first:\n\n${hits.slice(0, 12).map((h) => `- **${h.severity}** \`${h.path}${h.startLine ? `:${h.startLine}` : ''}\` — ${truncate(h.message.replace(/\s+/g, ' '), 160)}`).join('\n')}${hits.length > 12 ? `\n\n…and ${hits.length - 12} more in the Static Analysis tab.` : ''}`,
+        refs: hits.filter((h) => h.startLine).slice(0, 12).map((h) => ref(h.path, h.startLine ?? undefined)),
+      });
+    }
+    const vulns = byTool.get('osv-scanner') ?? [];
     out.push({
       kind: 'dependencies',
       title: 'Dependencies',
-      bodyMd: `${ctx.deps.filter((d) => !d.dev).length} runtime and ${ctx.deps.filter((d) => d.dev).length} dev dependencies. Run your ecosystem's audit tool (npm audit, pip-audit, govulncheck, cargo audit) for known CVEs.`,
-      refs: [...new Set(ctx.deps.map((d) => d.manifest))].map((m) => ref(m)),
+      ...(vulns.length ? { severity: vulns[0].severity } : {}),
+      bodyMd: `${ctx.deps.filter((d) => !d.dev).length} runtime and ${ctx.deps.filter((d) => d.dev).length} dev dependencies. ${
+        vulns.length
+          ? `osv-scanner reported ${vulns.length} known vulnerabilit${vulns.length === 1 ? 'y' : 'ies'}:\n\n${vulns.slice(0, 12).map((v) => `- **${v.severity}** ${truncate(v.message.replace(/\s+/g, ' '), 160)} (\`${v.path}\`)`).join('\n')}`
+          : "Run your ecosystem's audit tool (npm audit, pip-audit, govulncheck, cargo audit) for known CVEs, or enable osv-scanner (OSV_MODE)."
+      }`,
+      refs: [...new Set([...ctx.deps.map((d) => d.manifest), ...vulns.map((v) => v.path)])].slice(0, 12).map((m) => ref(m)),
     });
     q.push(
       'What are the externally reachable entry points and how are they protected?',

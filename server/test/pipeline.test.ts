@@ -159,12 +159,12 @@ describe('background code review', () => {
       expect(count('components')).toBeGreaterThan(0);
       expect(count('reviews')).toBe(0);
       expect(stages).not.toContain('architecture');
-      expect(progress[stages.indexOf('store')]).toBeCloseTo(7 / 9);
+      expect(progress[stages.indexOf('store')]).toBeCloseTo(8 / 10);
     } finally {
       release();
     }
     await analysis;
-    expect(progress[stages.indexOf('review')]).toBeCloseTo(8 / 9);
+    expect(progress[stages.indexOf('review')]).toBeCloseTo(9 / 10);
     expect(progress.every((value, i) => i === 0 || value >= progress[i - 1])).toBe(true);
     expect(count('reviews')).toBe(1);
     db.close();

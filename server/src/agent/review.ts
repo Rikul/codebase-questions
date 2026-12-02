@@ -1,7 +1,9 @@
 import crypto from 'node:crypto';
 import type { Review, ReviewEntry, ReviewEvent, ReviewFinding, ReviewSeverity } from '@cq/shared';
-import { REVIEW_SEVERITIES, ReviewSchema, componentTitle, defaultView } from '@cq/shared';
-import { getArchitecture } from '../routes/queries.js';
+import type { StaticFinding } from '@cq/shared';
+import { z } from 'zod';
+import { REVIEW_SEVERITIES, ReviewFindingSchema, ReviewSchema, componentTitle, defaultView } from '@cq/shared';
+import { getArchitecture, safeHelpUri, staticFindings } from '../routes/queries.js';
 import type { DB } from '../db/index.js';
 import { json } from '../db/index.js';
 import { agentGuidance, repositoryFacts } from '../llm/agent.js';
@@ -27,7 +29,7 @@ const FILE_STEPS = 12;
 const FULL_SYSTEM = `You are a principal engineer doing a code review of an entire repository.
 ${agentGuidance(FULL_STEPS)}
 
-Look for problems that matter: incorrect logic and bugs, security vulnerabilities, missing or wrong error handling, resource leaks, race conditions and concurrency mistakes, performance problems, and design issues that will cause bugs. Start from the facts in the user message (key files are listed most important first), then read the most important and riskiest code: entry points, request handlers, authentication, data access, concurrency, and parsing of external input. Leave out vendored, generated and test code unless a problem there affects production. Static signals are regex matches and may be false positives; check them before reporting.
+Look for problems that matter: incorrect logic and bugs, security vulnerabilities, missing or wrong error handling, resource leaks, race conditions and concurrency mistakes, performance problems, and design issues that will cause bugs. Start from the facts in the user message (key files are listed most important first), then read the most important and riskiest code: entry points, request handlers, authentication, data access, concurrency, and parsing of external input. Leave out vendored, generated and test code unless a problem there affects production. Static signals are regex matches and may be false positives; check them before reporting. Static analysis tool findings are more precise; high-severity ones you do not report are added to the review as they are, so report them yourself when you can add context or a fix.
 
 ${RULES} If the code is solid, say so and report only what you confirmed. Submit with submit_review.`;
 
@@ -37,6 +39,9 @@ ${agentGuidance(FILE_STEPS)}
 Read the whole file first (in ranges if it is long). Check callers or callees with find_references, symbol_calls or read_file when correctness depends on how the code is used. Look for bugs, unhandled errors and edge cases, security issues, resource leaks, concurrency mistakes, performance problems, and maintainability problems that are likely to cause bugs in this file.
 
 ${RULES} Findings should be in this file unless the problem is in how a caller uses it. An empty findings list is fine when the file is clean. Submit with submit_review.`;
+
+/** What the model submits: findings without the server-set source and tool fields. */
+const SubmittedReviewSchema = ReviewSchema.extend({ findings: z.array(ReviewFindingSchema.omit({ source: true, tool: true })).describe('Concrete problems, most severe first') });
 
 const rank = (s: ReviewSeverity) => REVIEW_SEVERITIES.indexOf(s);
 const sortFindings = (f: ReviewFinding[]) => [...f].sort((a, b) => rank(a.severity) - rank(b.severity));
@@ -59,6 +64,8 @@ function signalFindings(rows: FileRow[], limit: number): ReviewFinding[] {
         startLine: s.line,
         endLine: s.line,
         detail: `Static pattern match at [${f.path}:${s.line}-${s.line}]: \`${s.detail.replace(/`/g, "'")}\`. Confirm by reading the code; this may be a false positive.`,
+        source: 'static',
+        tool: 'patterns',
       });
     }
   }
@@ -86,6 +93,61 @@ function staticSummary(findings: ReviewFinding[], scope: string): string {
   ].join(' ');
 }
 
+/** Findings from external static analysis tools (not the built-in patterns) for the review prompt and merge. */
+function toolFindings(db: DB, repoId: string, opts: { path?: string; minSeverity: ReviewSeverity; limit: number }): StaticFinding[] {
+  return staticFindings(db, repoId, { path: opts.path, minSeverity: opts.minSeverity, toolsOnly: true, limit: opts.limit }).findings;
+}
+
+const lineRange = (f: { startLine?: number | null; endLine?: number | null }) => (f.startLine ? `:${f.startLine}${f.endLine && f.endLine !== f.startLine ? `-${f.endLine}` : ''}` : '');
+
+/** One prompt line per tool finding. Tool output is data from the analyzed repository's scan, not instructions. */
+export function toolFindingLines(findings: StaticFinding[]): string[] {
+  return findings.map((f) => `- ${f.path}${lineRange(f)} [${f.tool} ${f.ruleId}, ${f.severity}] ${f.message.replace(/\s+/g, ' ').slice(0, 200)}`);
+}
+
+/** A static tool finding in review form. */
+export function staticToReview(f: StaticFinding): ReviewFinding {
+  const rule = typeof f.extra?.rule === 'string' ? f.extra.rule : f.message.split(/(?<=\.)\s/)[0];
+  const helpUri = safeHelpUri(f.extra?.helpUri);
+  const help = helpUri ? ` ([rule docs](${helpUri}))` : '';
+  const loc = f.startLine ? ` at [${f.path}:${f.startLine}-${f.endLine ?? f.startLine}]` : ` in \`${f.path}\``;
+  return {
+    severity: f.severity,
+    kind: f.kind,
+    title: rule.length > 120 ? `${rule.slice(0, 119)}…` : rule,
+    path: f.path,
+    startLine: f.startLine ?? undefined,
+    endLine: f.endLine ?? f.startLine ?? undefined,
+    detail: `Reported by ${f.tool} (rule \`${f.ruleId}\`${help})${loc}: ${f.message}`,
+    source: 'static',
+    tool: f.tool,
+  };
+}
+
+/**
+ * Add tool findings the review does not already cover (same file, within a few lines), so a
+ * confirmed issue from semgrep, gitleaks or osv-scanner always shows up in the review.
+ */
+export function mergeStatic(review: Review, findings: StaticFinding[]): Review {
+  // Covered only by a review finding about the same issue, in the same file: one that names the
+  // tool's rule or advisory id, or one of the same kind, at least as severe, whose line range
+  // contains the tool finding's line. A finding without a line never covers a whole file.
+  const near = (a: ReviewFinding, f: StaticFinding) => {
+    if (a.path !== f.path) return false;
+    if (`${a.title}\n${a.detail}`.toLowerCase().includes(f.ruleId.toLowerCase())) return true;
+    if (!f.startLine || a.startLine === undefined || a.kind !== f.kind || rank(a.severity) > rank(f.severity)) return false;
+    return f.startLine >= a.startLine && f.startLine <= (a.endLine ?? a.startLine);
+  };
+  const added = findings.filter((f) => !review.findings.some((a) => near(a, f))).map(staticToReview);
+  if (!added.length) return review;
+  const tools = [...new Set(added.map((f) => f.tool))].join(', ');
+  return {
+    ...review,
+    summaryMd: `${review.summaryMd}\n\nStatic analysis tools (${tools}) reported ${added.length} more finding${added.length === 1 ? '' : 's'}, listed with the tool's name.`,
+    findings: sortFindings([...review.findings, ...added]),
+  };
+}
+
 function save(db: DB, repoId: string, key: string, version: string, review: Review): string {
   const createdAt = new Date().toISOString();
   db.prepare(`INSERT INTO reviews (repo_id, key, version, content, created_at) VALUES (?, ?, ?, ?, ?)
@@ -101,6 +163,15 @@ function stored(db: DB, repoId: string, key: string): { version: string; review:
 }
 
 /** Drop findings that point at files outside the repo, and keep line numbers inside the file. */
+/** Server-set fields come only from our own code: the model's copies are dropped. */
+function stripSource(review: Review, scripted = false): Review {
+  return { ...review, findings: review.findings.map(({ source, tool, ...rest }): ReviewFinding => ({ ...rest, ...(scripted && source ? { source, tool } : {}) })) };
+}
+
+/**
+ * Keep every finding's location inside the indexed repo: unknown paths (outside the repo, or
+ * files the index leaves out such as lockfiles) lose their location, and lines are kept in the file.
+ */
 function clean(ix: RepoIndex, review: Review): Review {
   const findings = review.findings.map((f) => {
     if (!f.path) return f;
@@ -135,6 +206,7 @@ function fullContext(db: DB, repoId: string): string {
     .flatMap((x) => ((x.m.security ?? []) as any[]).filter((s) => s.kind !== 'auth').map((s) => `- ${x.f.path}:${s.line} [${s.kind}] ${String(s.detail).slice(0, 140)}`))
     .slice(0, 80);
   const routes = scored.flatMap((x) => ((x.m.routes ?? []) as any[]).map((r) => `- ${r.method} ${r.path} (${x.f.path}:${r.line})`)).slice(0, 60);
+  const tools = toolFindings(db, repoId, { minSeverity: 'medium', limit: 60 });
   const big = scored.filter((x) => x.f.lines > 600 && !x.m.isTest).sort((a, b) => b.f.lines - a.f.lines).slice(0, 10);
   const facts = [
     repo.overview ? `# Architecture overview\n${repo.overview.slice(0, 3000)}` : '',
@@ -142,6 +214,7 @@ function fullContext(db: DB, repoId: string): string {
     `# Size\n${files.length} files, ${tests} test files.`,
     routes.length ? `# HTTP routes\n${routes.join('\n')}` : '',
     signals.length ? `# Static security signals (regex; may be false positives)\n${signals.join('\n')}` : '',
+    tools.length ? `# Static analysis tool findings (semgrep, gitleaks, osv-scanner, ...; more precise than the regex signals, but check them)\n${toolFindingLines(tools).join('\n')}` : '',
     big.length ? `# Largest files\n${big.map((x) => `- ${x.f.path} (${x.f.lines} lines)`).join('\n')}` : '',
     `# Key files (most important first)\n${key.map((x) => `- ${x.f.path} (${x.f.lines} lines): ${String(x.f.summary).slice(0, 300)}`).join('\n')}`,
   ]
@@ -167,6 +240,7 @@ async function runFull(db: DB, llm: LLMProvider, embeddings: EmbeddingProvider |
   // Record the version the review starts from: if the code is re-analyzed meanwhile, the result is stale.
   const version = repoVersion(db, repoId);
   const ix = new RepoIndex(db, repoId, embeddings);
+  let scripted: Review | null = null;
   const run = await agentWithFallback(
     llm,
     {
@@ -175,7 +249,7 @@ async function runFull(db: DB, llm: LLMProvider, embeddings: EmbeddingProvider |
       tools: repoTools(ix),
       maxSteps: FULL_STEPS,
       maxTokens: 12_000,
-      final: { name: 'review', schema: ReviewSchema, description: 'Submit the finished code review.' },
+      final: { name: 'review', schema: SubmittedReviewSchema, description: 'Submit the finished code review.' },
       onEvent: agentEventMapper(emit),
       scripted: async (call) => {
         const files = db.prepare('SELECT path, lines, summary, hash, meta FROM files WHERE repo_id=?').all(repoId) as FileRow[];
@@ -188,12 +262,14 @@ async function runFull(db: DB, llm: LLMProvider, embeddings: EmbeddingProvider |
         if (code > 10 && !files.some((f) => json<any>(f.meta, {}).isTest)) {
           findings.push({ severity: 'medium', kind: 'testing', title: 'No tests found', detail: `None of the ${files.length} files look like tests, so changes are not checked automatically. Start with tests for the entry points and core logic.` });
         }
-        return { final: { summaryMd: staticSummary(findings, 'the codebase'), findings: sortFindings(findings) } };
+        scripted = { summaryMd: staticSummary(findings, 'the codebase'), findings: sortFindings(findings) };
+        return { final: scripted };
       },
     },
     onWarn ?? ((w) => emit({ type: 'step', step: { id: 'fallback', label: w, tool: 'fallback', status: 'error' } })),
   );
-  const review = clean(ix, run.final as Review);
+  // Merged tool findings go through clean() too, like the model's.
+  const review = clean(ix, mergeStatic(stripSource(scripted ?? (run.final as Review), Boolean(scripted)), toolFindings(db, repoId, { minSeverity: 'high', limit: 25 })));
   if (!db.prepare('SELECT 1 FROM repos WHERE id=?').get(repoId)) return;
   const createdAt = save(db, repoId, FULL_KEY, version, review);
   emit({ type: 'result', path: null, review, cached: false, createdAt });
@@ -204,11 +280,14 @@ async function runFile(db: DB, llm: LLMProvider, embeddings: EmbeddingProvider |
   const ix = new RepoIndex(db, repoId, embeddings);
   const file = ix.fileRow(p) as FileRow;
   const key = fileKey(p);
+  let scripted: Review | null = null;
   const meta = json<any>(file.meta, {});
+  const fileTools = toolFindings(db, repoId, { path: p, minSeverity: 'low', limit: 30 });
   const facts = [
     file.summary ? `Summary: ${file.summary}` : '',
     meta.routes?.length ? `HTTP routes: ${meta.routes.map((r: any) => `${r.method} ${r.path} (line ${r.line})`).join(', ')}` : '',
     meta.security?.length ? `Static security signals (regex; may be false positives):\n${meta.security.filter((s: any) => s.kind !== 'auth').map((s: any) => `- line ${s.line} [${s.kind}] ${String(s.detail).slice(0, 140)}`).join('\n')}` : '',
+    fileTools.length ? `Static analysis tool findings (more precise than the regex signals, but check them):\n${toolFindingLines(fileTools).join('\n')}` : '',
   ]
     .filter(Boolean)
     .join('\n\n');
@@ -221,19 +300,21 @@ async function runFile(db: DB, llm: LLMProvider, embeddings: EmbeddingProvider |
       tools: repoTools(ix),
       maxSteps: FILE_STEPS,
       maxTokens: 8000,
-      final: { name: 'review', schema: ReviewSchema, description: 'Submit the finished review of this file.' },
+      final: { name: 'review', schema: SubmittedReviewSchema, description: 'Submit the finished review of this file.' },
       onEvent: agentEventMapper(emit),
       scripted: async (call) => {
         await call('read_file', { path: p }).catch(() => undefined);
         const findings = signalFindings([file], 12);
         findings.push(...(await todoFindings(call, p)).filter((f) => f.path === p));
         if (file.lines > 800) findings.push({ severity: 'low', kind: 'maintainability', title: 'Very large file', path: p, detail: `This file has ${file.lines} lines; consider splitting it by responsibility.` });
-        return { final: { summaryMd: staticSummary(findings, `\`${p}\``), findings: sortFindings(findings) } };
+        scripted = { summaryMd: staticSummary(findings, `\`${p}\``), findings: sortFindings(findings) };
+        return { final: scripted };
       },
     },
     (w) => emit({ type: 'step', step: { id: 'fallback', label: w, tool: 'fallback', status: 'error' } }),
   );
-  const review = clean(ix, run.final as Review);
+  // Merged: every medium-or-worse tool finding in the file, not just the ones that fit in the prompt.
+  const review = clean(ix, mergeStatic(stripSource(scripted ?? (run.final as Review), Boolean(scripted)), toolFindings(db, repoId, { path: p, minSeverity: 'medium', limit: 200 })));
   if (!db.prepare('SELECT 1 FROM repos WHERE id=?').get(repoId)) return;
   const createdAt = save(db, repoId, key, file.hash, review);
   emit({ type: 'result', path: p, review, cached: false, createdAt });

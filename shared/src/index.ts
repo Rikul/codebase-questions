@@ -367,6 +367,10 @@ export const ReviewFindingSchema = z.object({
   endLine: z.number().int().optional(),
   detail: markdownField('Markdown: what is wrong, why it matters, and the evidence (cite [path:start-end])'),
   suggestion: markdownField('Markdown: a concrete fix').optional(),
+  /** Set by the server, not the model: 'static' marks a finding reported by a static analysis tool. */
+  source: z.enum(['llm', 'static']).optional(),
+  /** For static findings: the tool that reported it (e.g. semgrep, gitleaks). */
+  tool: z.string().optional(),
 });
 export type ReviewFinding = z.infer<typeof ReviewFindingSchema>;
 
@@ -391,6 +395,48 @@ export interface ReviewEntry {
 export interface ReviewList {
   reviews: ReviewEntry[];
   running: { full: boolean; files: string[] };
+}
+
+// ---------- Static analysis ----------
+
+/**
+ * Static analysis tools. 'patterns' is the built-in regex scan (always on); the others are external
+ * programs used when they are installed (see STATIC_TOOLS).
+ */
+export const STATIC_TOOLS = ['patterns', 'semgrep', 'opengrep', 'gitleaks', 'osv-scanner'] as const;
+export type StaticTool = (typeof STATIC_TOOLS)[number];
+
+export const StaticFindingSchema = z.object({
+  tool: z.string(),
+  ruleId: z.string(),
+  severity: z.enum(REVIEW_SEVERITIES).catch('low'),
+  kind: z.enum(REVIEW_KINDS).catch('security'),
+  path: z.string(),
+  startLine: z.number().int().nullable().optional(),
+  endLine: z.number().int().nullable().optional(),
+  message: z.string(),
+  /** Tool-specific details, e.g. a rule's help link or a vulnerable package and its fixed version. */
+  extra: z.record(z.unknown()).optional(),
+});
+export type StaticFinding = z.infer<typeof StaticFindingSchema>;
+
+export const STATIC_RUN_STATUSES = ['ran', 'not-installed', 'disabled', 'not-configured', 'failed'] as const;
+export const StaticRunSchema = z.object({
+  tool: z.string(),
+  status: z.enum(STATIC_RUN_STATUSES),
+  version: z.string().nullable().optional(),
+  findings: z.number().int(),
+  /** Why the tool was skipped or failed, or what it scanned. */
+  note: z.string().nullable().optional(),
+  durationMs: z.number().nullable().optional(),
+});
+export type StaticRun = z.infer<typeof StaticRunSchema>;
+
+/** GET /api/repos/:id/static-findings */
+export interface StaticFindingList {
+  findings: (StaticFinding & { id: number })[];
+  runs: StaticRun[];
+  total: number;
 }
 
 export interface ReviewRequest {
@@ -494,6 +540,8 @@ export const ExportSchema = z.object({
   flows: z.array(z.unknown()).optional(),
   explanations: z.array(z.object({ key: z.string(), fileHash: z.string(), content: z.string(), createdAt: z.string() })).optional(),
   reviews: z.array(z.object({ key: z.string(), version: z.string(), content: z.string(), createdAt: z.string() })).optional(),
+  staticFindings: z.array(StaticFindingSchema).optional(),
+  staticRuns: z.array(StaticRunSchema).optional(),
   history: z
     .object({
       commits: z.array(
@@ -523,6 +571,7 @@ export const ANALYSIS_STEPS = [
   { id: 'clone', label: 'Clone or update repository' },
   { id: 'scan', label: 'Scan files' },
   { id: 'parse', label: 'Parse imports, routes and signals' },
+  { id: 'static', label: 'Run static analysis tools' },
   { id: 'index', label: 'Build search index' },
   { id: 'history', label: 'Index git history' },
   { id: 'summarize', label: 'Summarize key files with the LLM' },

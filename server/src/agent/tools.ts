@@ -1,13 +1,13 @@
 import { z } from 'zod';
 import type { SizeBucket } from '@cq/shared';
-import { CATEGORIES, COMMIT_TYPES, defaultView, SIZE_BUCKETS } from '@cq/shared';
+import { CATEGORIES, COMMIT_TYPES, defaultView, REVIEW_KINDS, REVIEW_SEVERITIES, SIZE_BUCKETS } from '@cq/shared';
 import { listCommits } from '../history/commits.js';
 import type { DB } from '../db/index.js';
 import { json } from '../db/index.js';
 import type { AgentTool } from '../llm/agent.js';
 import type { EmbeddingProvider } from '../llm/index.js';
 import { retrieve } from '../qa/retrieve.js';
-import { fileContent, getArchitecture } from '../routes/queries.js';
+import { fileContent, getArchitecture, staticFindings } from '../routes/queries.js';
 import { fileHistory, historyAvailable } from '../history/index.js';
 import { safeGitPath } from '../history/git.js';
 import { blame, commitDetails, searchHistory, symbolHistory } from '../history/symbol.js';
@@ -442,6 +442,29 @@ export function repoTools(ix: RepoIndex): AgentTool[] {
         (ix.db.prepare('SELECT title, body_md FROM insights WHERE repo_id=? AND category=? ORDER BY position').all(ix.repoId, i.category) as any[])
           .map((r) => `## ${r.title}\n${String(r.body_md).slice(0, 2500)}`)
           .join('\n\n'),
+    },
+    {
+      name: 'static_findings',
+      description:
+        'Findings from static analysis: the built-in regex patterns (tool "patterns", may be false positives) and, when installed, semgrep/opengrep (code rules), gitleaks (secrets, values redacted) and osv-scanner (known-vulnerable dependencies). Filter by file, directory, tool, kind or minimum severity. Also lists which tools ran.',
+      schema: z.object({
+        path: z.string().optional().describe('A file, or a directory ending in /'),
+        tool: z.string().optional().describe('patterns, semgrep, opengrep, gitleaks or osv-scanner'),
+        kind: z.enum(REVIEW_KINDS).optional(),
+        min_severity: z.enum(REVIEW_SEVERITIES).optional(),
+        limit: z.number().int().min(1).max(100).optional(),
+      }),
+      label: (i) => `Checking static analysis${i.path ? ` for ${i.path}` : ''}`,
+      run: async (i) => {
+        const p = i.path ? safeGitPath(i.path) : undefined;
+        const dirPrefix = p && (i.path!.endsWith('/') || !ix.hasFile(p)) ? `${p.replace(/\/$/, '')}/` : undefined;
+        const r = staticFindings(ix.db, ix.repoId, { path: dirPrefix ? undefined : p, prefix: dirPrefix, tool: i.tool, kind: i.kind, minSeverity: i.min_severity, limit: i.limit ?? 40 });
+        return {
+          tools: r.runs.map((x) => `${x.tool}: ${x.status}${x.status === 'ran' ? ` (${x.findings} findings)` : x.note ? ` (${x.note})` : ''}`),
+          total: r.total,
+          findings: r.findings.map((f) => ({ tool: f.tool, rule: f.ruleId, severity: f.severity, kind: f.kind, path: f.path, startLine: f.startLine, endLine: f.endLine, message: f.message })),
+        };
+      },
     },
   ];
 }

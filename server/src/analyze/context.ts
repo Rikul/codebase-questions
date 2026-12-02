@@ -1,4 +1,4 @@
-import type { CommitListItem, RepoStats } from '@cq/shared';
+import type { CommitListItem, RepoStats, StaticFinding } from '@cq/shared';
 import type { ScannedFile } from '../ingest/scan.js';
 import type { Dependency, FileFacts } from '../ingest/parse.js';
 import type { ImportGraph, ModuleEdge, ModuleGroup } from '../ingest/graph.js';
@@ -26,6 +26,8 @@ export interface RepoContext {
   repo?: { stats: RepoStats; recent: CommitListItem[] };
   warn: (msg: string) => void;
   progress: (message: string, fraction: number) => void;
+  /** Findings from the static analysis step (built-in patterns and external tools). */
+  staticFindings?: StaticFinding[];
 }
 
 export const NON_CODE = new Set(['markdown', 'mdx', 'text', 'rst', 'json', 'jsonc', 'yaml', 'toml', 'ini', 'xml', 'dotenv', 'html', 'css', 'scss', 'less', 'svg']);
@@ -37,6 +39,13 @@ export const NON_CODE = new Set(['markdown', 'mdx', 'text', 'rst', 'json', 'json
 export const SIGNAL_SEVERITY: Record<string, 'low' | 'medium' | 'high'> = {
   'code-exec': 'high', 'command-exec': 'medium', 'shell-true': 'high', 'sql-concat': 'high', 'xss-sink': 'medium', deserialization: 'high',
   'weak-crypto': 'low', 'hardcoded-secret': 'high', 'tls-disabled': 'high', 'cors-wildcard': 'low', 'path-traversal': 'high', ssrf: 'high', redirect: 'medium',
+};
+
+/** Readable title for each static security signal kind. */
+export const SIGNAL_TITLES: Record<string, string> = {
+  'code-exec': 'Dynamic code execution', 'command-exec': 'OS command execution', 'shell-true': 'Shell invocation with shell=true', 'sql-concat': 'SQL built by string concatenation',
+  'xss-sink': 'Raw HTML rendering (XSS sink)', deserialization: 'Unsafe deserialization', 'weak-crypto': 'Weak cryptography / non-crypto randomness', 'hardcoded-secret': 'Possible hard-coded secret',
+  'tls-disabled': 'TLS verification disabled', 'cors-wildcard': 'Permissive CORS', 'path-traversal': 'File access from request input', ssrf: 'Outbound request from user input', redirect: 'Open redirect',
 };
 
 export function isCode(f: { lang: string | null }): boolean {

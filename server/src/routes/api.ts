@@ -1,8 +1,8 @@
 import express from 'express';
 import type { Request, Response } from 'express';
 import multer from 'multer';
-import type { AskEvent, AskRequest, Category, CommitType, JobEvent, SizeBucket } from '@cq/shared';
-import { CategorySchema, defaultExpanded, descendants, findConnection, focusView } from '@cq/shared';
+import type { AskEvent, AskRequest, Category, CommitType, JobEvent, ReviewSeverity, SizeBucket } from '@cq/shared';
+import { CategorySchema, REVIEW_SEVERITIES, defaultExpanded, descendants, findConnection, focusView } from '@cq/shared';
 import { z } from 'zod';
 import type { Auth } from '../auth.js';
 import { COOKIE_NAME, mintCode } from '../auth.js';
@@ -16,7 +16,7 @@ import { extractZip, writeEntries } from '../ingest/upload.js';
 import type { EmbeddingProvider, LLMProvider } from '../llm/index.js';
 import { answerQuestion } from '../qa/answer.js';
 import { invalidateVectors } from '../qa/retrieve.js';
-import { fileContent, fileTree, getArchitecture, snippet } from './queries.js';
+import { fileContent, fileTree, getArchitecture, snippet, staticFindings } from './queries.js';
 import { clickableIdentifiers, explain } from '../agent/explain.js';
 import { listCommits, repoStats } from '../history/commits.js';
 import { getReview, listReviews, reviewRunning, runningFileReviews, streamReview } from '../agent/review.js';
@@ -394,6 +394,26 @@ export function apiRouter(db: DB, llm: LLMProvider, embeddings: EmbeddingProvide
     const p = typeof req.query.path === 'string' ? req.query.path : '';
     const rows = db.prepare(`SELECT key, created_at FROM explanations WHERE repo_id=? AND (key = ? OR key LIKE ?)`).all(req.params.id, `file:${p}`, `sym:${p}#%`) as any[];
     res.json(rows.map((r) => ({ key: r.key, createdAt: r.created_at })));
+  });
+
+  // ---------- static analysis ----------
+  r.get('/repos/:id/static-findings', (req, res) => {
+    if (!getRepo(req, res)) return;
+    const q = (v: unknown) => (typeof v === 'string' && v ? v : undefined);
+    const sev = q(req.query.minSeverity);
+    res.json(
+      staticFindings(db, req.params.id, {
+        path: q(req.query.path),
+        tool: q(req.query.tool),
+        kind: q(req.query.kind),
+        minSeverity: sev && (REVIEW_SEVERITIES as readonly string[]).includes(sev) ? (sev as ReviewSeverity) : undefined,
+        toolsOnly: req.query.toolsOnly === 'true',
+        limit: typeof req.query.limit === 'string' && /^\d+$/.test(req.query.limit) ? Number(req.query.limit) : undefined,
+        offset: typeof req.query.offset === 'string' && /^\d+$/.test(req.query.offset) ? Number(req.query.offset) : undefined,
+        prefix: q(req.query.prefix),
+        scope: q(req.query.scope),
+      }),
+    );
   });
 
   // ---------- code review ----------

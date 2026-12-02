@@ -179,6 +179,34 @@ CREATE TABLE IF NOT EXISTS reviews (
   PRIMARY KEY (repo_id, key)
 );
 
+-- Findings from static analysis tools (built-in patterns, semgrep, gitleaks, osv-scanner, ...).
+CREATE TABLE IF NOT EXISTS static_findings (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  repo_id TEXT NOT NULL REFERENCES repos(id) ON DELETE CASCADE,
+  tool TEXT NOT NULL,
+  rule_id TEXT NOT NULL,
+  severity TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  path TEXT NOT NULL,
+  start_line INTEGER,
+  end_line INTEGER,
+  message TEXT NOT NULL,
+  extra TEXT
+);
+CREATE INDEX IF NOT EXISTS static_findings_repo_path ON static_findings(repo_id, path);
+
+-- One row per tool for the last analysis: whether it ran, and why not.
+CREATE TABLE IF NOT EXISTS static_runs (
+  repo_id TEXT NOT NULL REFERENCES repos(id) ON DELETE CASCADE,
+  tool TEXT NOT NULL,
+  status TEXT NOT NULL,
+  version TEXT,
+  findings INTEGER NOT NULL DEFAULT 0,
+  note TEXT,
+  duration_ms INTEGER,
+  PRIMARY KEY (repo_id, tool)
+);
+
 CREATE TABLE IF NOT EXISTS diagram_answers (
   repo_id TEXT NOT NULL REFERENCES repos(id) ON DELETE CASCADE,
   question TEXT NOT NULL,
@@ -338,7 +366,7 @@ export function json<T>(v: string | null | undefined, fallback: T): T {
 /** Remove all derived analysis for a repo (keeps the repo row, jobs and conversations). */
 export function clearAnalysis(db: DB, repoId: string) {
   const tx = db.transaction(() => {
-    for (const t of ['file_edges', 'symbols', 'refs', 'chunks', 'components', 'connections', 'insights', 'suggested_questions', 'diagram_answers', 'commits', 'file_commits', 'symbol_history']) {
+    for (const t of ['file_edges', 'symbols', 'refs', 'chunks', 'components', 'connections', 'insights', 'suggested_questions', 'diagram_answers', 'commits', 'file_commits', 'symbol_history', 'static_findings', 'static_runs']) {
       db.prepare(`DELETE FROM ${t} WHERE repo_id = ?`).run(repoId);
     }
   });

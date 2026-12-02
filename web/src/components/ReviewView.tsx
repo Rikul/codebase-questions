@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { AgentStep, Review, ReviewEvent, ReviewList, ReviewSeverity } from '@cq/shared';
+import type { AgentStep, Review, ReviewEvent, ReviewList, ReviewSeverity, StaticFindingList } from '@cq/shared';
 import { REVIEW_SEVERITIES } from '@cq/shared';
 import { api, streamPost } from '../lib/api';
 import { useRepo } from '../lib/repoContext';
@@ -13,7 +13,7 @@ const dirName = (p: string) => p.split('/').slice(0, -1).join('/');
 
 /** Code review tab: the full codebase review (written in the background) plus per-file reviews. `path` null = full review. */
 export function ReviewView({ path }: { path: string | null }) {
-  const { repo, openCode, openReview, askAbout } = useRepo();
+  const { repo, openCode, openReview, openStatic, askAbout } = useRepo();
   const [list, setList] = useState<ReviewList | null>(null);
   const [result, setResult] = useState<Result | null>(null);
   const [loading, setLoading] = useState(false);
@@ -100,6 +100,23 @@ export function ReviewView({ path }: { path: string | null }) {
     };
   }, [path, listLoaded, liveFull, repo.id, repo.status, run]);
 
+  // Static analysis findings for this scope (the whole repo, or this file), for the strip linking to the Static Analysis tab.
+  const [statics, setStatics] = useState<StaticFindingList | null>(null);
+  useEffect(() => {
+    let active = true;
+    setStatics(null);
+    // Only external tools: their findings are what the review merges (the built-in patterns are prompt hints).
+    api<StaticFindingList>(`/repos/${repo.id}/static-findings?toolsOnly=true&limit=1${path ? `&path=${encodeURIComponent(path)}` : ''}`)
+      .then((d) => active && setStatics(d))
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [repo.id, repo.status, path]);
+  // Tool names come from the runs. An import can carry findings without runs, and this request loads
+  // only one finding, so then no names are shown rather than a partial list.
+  const staticTools = statics?.runs.filter((r) => r.status === 'ran' && r.tool !== 'patterns').map((r) => r.tool) ?? [];
+
   const files = entries.filter((e) => e.path);
   const full = entries.find((e) => !e.path);
   const review = result?.review;
@@ -149,6 +166,14 @@ export function ReviewView({ path }: { path: string | null }) {
             <div className="card insight small"><span className="spinner" /> The codebase review starts in the background once architecture synthesis finishes. It will appear here when ready.</div>
           )}
           {error && <div className="error-box">{error}</div>}
+          {statics && statics.total > 0 && (
+            <div className="card insight small row" style={{ flexWrap: 'wrap' }}>
+              <span className="grow">
+                ⚑ Static analysis tools{staticTools.length ? ` (${staticTools.join(', ')})` : ''} found <b>{statics.total}</b> item{statics.total === 1 ? '' : 's'}{path ? ' in this file' : ''}. Those rated {path ? 'medium' : 'high'} or above that the review did not already cover are included below, marked with the tool's name.
+              </span>
+              <button className="btn sm" onClick={() => openStatic(path ?? undefined)}>Open Static Analysis</button>
+            </div>
+          )}
           {running && (
             <div className="card insight">
               <div className="small muted" style={{ marginBottom: 6 }}>
@@ -195,6 +220,9 @@ export function ReviewView({ path }: { path: string | null }) {
                   <div className="insight-head">
                     <span className={`sev ${f.severity}`}>{f.severity}</span>
                     <span className="chip">{f.kind}</span>
+                    {f.source === 'static' && f.tool && (
+                      <span className="chip tool-chip" title={f.tool === 'patterns' ? 'Built-in pattern match; confirm it in the code' : `Reported by ${f.tool}`}>⚑ {f.tool}</span>
+                    )}
                     <h3 className="grow">{f.title}</h3>
                     <button
                       className="btn sm ghost"
@@ -228,7 +256,7 @@ export function ReviewView({ path }: { path: string | null }) {
 }
 
 /** Most severe finding's color; green when clean, grey when there is no review yet (undefined). */
-function SevDot({ sev }: { sev?: ReviewSeverity | null }) {
+export function SevDot({ sev }: { sev?: ReviewSeverity | null }) {
   if (sev === undefined) return <span className="rev-dot" />;
   return <span className={`rev-dot ${sev ?? 'none'}`} title={sev ? `Most severe: ${sev}` : 'No findings'} />;
 }

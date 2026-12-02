@@ -13,6 +13,7 @@ import { FilesView, type FileTarget } from '../components/FilesView';
 import { InsightsView } from '../components/InsightsView';
 import { RepositoryView } from '../components/RepositoryView';
 import { ReviewView } from '../components/ReviewView';
+import { StaticAnalysisView } from '../components/StaticAnalysisView';
 import { useJobProgress } from './Home';
 
 const TABS = [
@@ -23,6 +24,7 @@ const TABS = [
   { id: 'repository', label: `${CATEGORY_META.repository.icon} Repository` },
   { id: 'ask', label: '✦ Ask' },
   { id: 'review', label: '✓ Review' },
+  { id: 'static', label: '⚑ Static Analysis' },
   { id: 'files', label: '▤ Files' },
 ] as const;
 type TabId = (typeof TABS)[number]['id'];
@@ -99,7 +101,18 @@ export function Repo() {
       }),
     [setParams],
   );
+  const openStatic = useCallback(
+    (path?: string | null) =>
+      setParams((p) => {
+        p.set('tab', 'static');
+        if (path) p.set('spath', path);
+        else p.delete('spath');
+        return p;
+      }),
+    [setParams],
+  );
   const reviewPath = params.get('rpath');
+  const staticPath = params.get('spath');
   const [fPath, fLines, fSym, fSymLine] = ['path', 'lines', 'sym', 'symLine'].map((k) => params.get(k));
   const fileTarget = useMemo<FileTarget | null>(() => {
     if (!fPath) return null;
@@ -135,8 +148,9 @@ export function Repo() {
         openCommit: (sha, path) => setCommit({ sha, path }),
         openFile: (p, symbol) => showFile({ path: p, symbol }),
         openReview,
+        openStatic: (p?: string) => openStatic(p),
       },
-    [repo, paths, setTab, showFile, openReview],
+    [repo, paths, setTab, showFile, openReview, openStatic],
   );
 
   if (error) return <div className="page"><div className="error-box">{error}</div><p><Link to="/">← Back</Link></p></div>;
@@ -211,6 +225,7 @@ export function Repo() {
               {tab === 'repository' && <div className="insights-layout"><RepositoryView /></div>}
               {tab === 'ask' && <Chat intent={intent} onIntentConsumed={() => setIntent(null)} />}
               {tab === 'review' && <ReviewView path={reviewPath} />}
+              {tab === 'static' && <StaticAnalysisView path={staticPath} onPath={openStatic} />}
               {tab === 'files' && <FilesView target={fileTarget} />}
             </div>
           </>

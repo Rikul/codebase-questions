@@ -345,6 +345,11 @@ span.crumb { display: inline-flex; align-items: center; }
 .sev-btn { border: 0; cursor: pointer; }
 .sev-btn.dim { opacity: .35; }
 .rev-fix { margin-top: 10px; padding: 10px 12px; border-left: 3px solid var(--ok); background: var(--surface-2); border-radius: 6px; }
+.chip.tool-chip { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 35%, var(--border)); }
+.static-row { display: flex; align-items: flex-start; gap: 8px; padding: 8px 0; border-top: 1px solid var(--border); }
+.static-row:first-of-type { border-top: 0; }
+.static-row .sev, .static-row .chip { flex-shrink: 0; }
+@media (max-width: 640px) { .static-row { flex-wrap: wrap; } }
 
 /* ---------- chat ---------- */
 .chat { flex: 1; display: flex; min-height: 0; }

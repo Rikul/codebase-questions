@@ -25,6 +25,8 @@ export interface RepoCtx {
   openFile: (path: string, symbol?: { name?: string; line?: number }) => void;
   /** Open the Review tab on a file's review (starting it if needed), or on the full codebase review. */
   openReview: (path?: string) => void;
+  /** Open the Static Analysis tab, optionally filtered to a file or folder. */
+  openStatic: (path?: string) => void;
   /** Open the commit viewer (optionally focused on one file's diff). */
   openCommit: (sha: string, path?: string) => void;
 }

@@ -56,7 +56,7 @@ const semgrepLike = (name: 'semgrep' | 'opengrep'): ExternalTool => ({
   // 'local' leaves out registry rulesets: used when they could not be downloaded.
   fallback: (mode, cfg) =>
     mode !== 'local' && cfg.semgrepRules?.some(isRemoteRules) && cfg.semgrepRules.some((r) => !isRemoteRules(r))
-      ? { mode: 'local', note: 'the registry rules could not be loaded, so only the local rules ran' }
+      ? { mode: 'local', note: 'the scan with the registry rules failed, so only the local rules ran' }
       : null,
   args: ({ report, cfg, mode }) => [
     'scan',
@@ -184,7 +184,8 @@ export async function runExternalTool(tool: ExternalTool, dir: string, cfg: Stat
       }
       // Notes are stored and shown, so they never quote tool output (stderr or a report can hold code or a secret).
       if (!tool.okCodes.includes(res.code) || !fs.existsSync(report)) {
-        const fb = tool.fallback?.(mode, cfg);
+        // No retry after a timeout or a kill (code -1): a second full scan would only take as long again.
+        const fb = res.code === -1 ? null : tool.fallback?.(mode, cfg);
         if (fb) {
           // Not a failure: the fallback scan stands in for this one.
           notes.push(fb.note);

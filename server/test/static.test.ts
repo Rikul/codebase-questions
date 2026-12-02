@@ -33,6 +33,10 @@ describe('SARIF parsing', () => {
     expect(sarifPath('.git/config', ROOT)).toBeNull();
     expect(sarifPath('https://example.com/a.ts', ROOT)).toBeNull();
     expect(sarifPath('', ROOT)).toBeNull();
+    // Names that only start with '..' are ordinary files.
+    expect(sarifPath('..env', ROOT)).toBe('..env');
+    expect(sarifPath('src/..notes.txt', ROOT)).toBe('src/..notes.txt');
+    expect(sarifPath('..', ROOT)).toBeNull();
   });
 
   it('maps severity, kind, location and rule details', () => {
@@ -444,7 +448,34 @@ fs.writeFileSync(out, JSON.stringify({ version: '2.1.0', runs: [{ tool: { driver
     expect(out).toMatchObject({ status: 'ran' });
     expect(out.partial).toBe(false);
     expect(out.findings).toHaveLength(1);
-    expect(out.note).toContain('registry rules could not be loaded');
+    expect(out.note).toContain('the scan with the registry rules failed, so only the local rules ran');
+  });
+
+  it('does not retry a semgrep scan that timed out', async () => {
+    const bin3 = path.join(tmp, 'bin-slow');
+    fs.mkdirSync(bin3);
+    const log3 = path.join(tmp, 'slow.jsonl');
+    fs.writeFileSync(
+      path.join(bin3, 'semgrep'),
+      `#!${process.execPath}
+const args = process.argv.slice(2);
+if (args[0] === '--version') { console.log('1.0.0'); process.exit(0); }
+require('node:fs').appendFileSync(${JSON.stringify(log3)}, 'run\\n');
+setTimeout(() => {}, 60000);
+`,
+      { mode: 0o755 },
+    );
+    const oldPath = process.env.PATH;
+    process.env.PATH = `${bin3}${path.delimiter}${oldPath}`;
+    try {
+      const [semgrep] = selectTools('semgrep');
+      const out = await runExternalTool(semgrep.tool, FIXTURE, { ...config.staticAnalysis, semgrepRules: [rules, 'p/default'], timeoutMs: 800 }, { requested: true });
+      expect(out.status).toBe('failed');
+      expect(out.note).toContain('timed out');
+      expect(fs.readFileSync(log3, 'utf8').trim().split('\n')).toHaveLength(1);
+    } finally {
+      process.env.PATH = oldPath;
+    }
   });
 
   it('reports a tool asked for by name that is not installed, or one without rules', async () => {

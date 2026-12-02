@@ -95,8 +95,9 @@ export const MAX_REPORT_BYTES = 64 * 1024 * 1024;
 const GITLEAKS_DEFAULT_CONFIG = '[extend]\nuseDefault = true\n';
 
 export const EXTERNAL_TOOLS: ExternalTool[] = [
-  semgrepLike('semgrep'),
+  // opengrep first: when both are installed it is the one used (same rules, single static binary).
   semgrepLike('opengrep'),
+  semgrepLike('semgrep'),
   {
     name: 'gitleaks',
     unconfigured: () => null,

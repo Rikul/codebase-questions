@@ -26,7 +26,7 @@ npm test -w server -- test/pipeline.test.ts
 npm test -w server -- test/pipeline.test.ts -t "stores files"
 ```
 
-Docker: `docker compose up -d --build`, then `docker compose logs app | grep "Access code"`. The image includes the static analysis tools (semgrep, opengrep, gitleaks, osv-scanner), pinned by version in the `Dockerfile`: the Go tools are built from source (checksums verified by the Go module system), the opengrep binary is checked with cosign, and semgrep is a pinned pip install.
+Docker: `docker compose up -d --build`, then `docker compose logs app | grep "Access code"`. The image includes the static analysis tools (opengrep, gitleaks, osv-scanner), pinned by version in the `Dockerfile`: the Go tools are built from source (checksums verified by the Go module system), and the opengrep binary is checked with cosign against its release workflow's identity. semgrep is not in the image (it needs Python and makes the image much larger); opengrep runs the same rules, and is preferred when both are installed.
 
 Config is all env vars (see `.env.example`, parsed in `server/src/config.ts`). Data lives under `DATA_DIR` (default `./data`): `codebase.db` and `repos/<id>` checkouts. `AUTH_DISABLED=true` skips the access-code login.
 

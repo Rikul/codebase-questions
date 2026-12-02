@@ -7,7 +7,7 @@ import { BUNDLED_SEMGREP_RULES, config, parseSemgrepRules } from '../src/config.
 import { analyzeDirectory } from '../src/ingest/pipeline.js';
 import { MockProvider } from '../src/llm/mock.js';
 import { parseSarif, sarifPath } from '../src/ingest/static/sarif.js';
-import { patternFindings, selectTools } from '../src/ingest/static/index.js';
+import { patternFindings, runStaticAnalysis, selectTools } from '../src/ingest/static/index.js';
 import { EXTERNAL_TOOLS, runExternalTool } from '../src/ingest/static/tools.js';
 import { findBinary, runTool, toolEnv } from '../src/ingest/static/run.js';
 import { parseFile } from '../src/ingest/parse.js';
@@ -245,7 +245,7 @@ describe('external tools in the pipeline', () => {
     const runs = new Map(all.runs.map((r) => [r.tool, r]));
     expect(runs.get('patterns')?.status).toBe('ran');
     expect(runs.get('semgrep')).toMatchObject({ status: 'ran', version: '9.8.7', findings: 1 });
-    expect(runs.get('opengrep')).toMatchObject({ status: 'disabled', note: 'semgrep is used instead' });
+    expect(runs.get('opengrep')?.status).toBe('not-installed'); // only semgrep is installed here, so semgrep runs
     expect(runs.get('gitleaks')).toMatchObject({ status: 'ran', findings: 1 });
     expect(runs.get('osv-scanner')?.status).toBe('not-installed');
 
@@ -479,6 +479,33 @@ fs.writeFileSync(args[args.indexOf('--output') + 1], JSON.stringify({ version: '
       expect(runs[1]).not.toContain('p/default');
       expect(out).toMatchObject({ status: 'ran', partial: false });
       expect(out.note).toContain('only the local rules ran');
+    } finally {
+      process.env.PATH = oldPath;
+    }
+  });
+
+  it('prefers opengrep over semgrep when both are installed', async () => {
+    const bin4 = path.join(tmp, 'bin-both');
+    fs.mkdirSync(bin4);
+    for (const name of ['opengrep', 'semgrep']) {
+      fs.writeFileSync(
+        path.join(bin4, name),
+        `#!${process.execPath}
+const fs = require('node:fs');
+const args = process.argv.slice(2);
+if (args[0] === '--version') { console.log('1.0.0'); process.exit(0); }
+fs.writeFileSync(args[args.indexOf('--output') + 1], JSON.stringify({ version: '2.1.0', runs: [{ tool: { driver: { name: ${JSON.stringify(name)} } }, results: [] }] }));
+`,
+        { mode: 0o755 },
+      );
+    }
+    const oldPath = process.env.PATH;
+    process.env.PATH = bin4;
+    try {
+      const { runs } = await runStaticAnalysis(FIXTURE, [], new Map(), { ...config.staticAnalysis, tools: 'auto', semgrepRules: [rules], osvMode: 'off' }, () => undefined);
+      const byTool = new Map(runs.map((r) => [r.tool, r]));
+      expect(byTool.get('opengrep')?.status).toBe('ran');
+      expect(byTool.get('semgrep')).toMatchObject({ status: 'disabled', note: 'opengrep is used instead' });
     } finally {
       process.env.PATH = oldPath;
     }

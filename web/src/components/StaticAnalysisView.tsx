@@ -24,8 +24,8 @@ const STATUS_TEXT: Record<StaticRun['status'], string> = {
 };
 
 const HOW_TO_ENABLE: Record<string, string> = {
-  semgrep: 'Install semgrep (or opengrep) on the server. It uses the bundled rules plus semgrep\'s p/default ruleset unless SEMGREP_RULES says otherwise (none turns it off).',
-  opengrep: 'Install opengrep on the server. It uses the bundled rules unless SEMGREP_RULES says otherwise (none turns it off).',
+  semgrep: 'Install semgrep or opengrep on the server (opengrep is used when both are). It uses the bundled rules plus semgrep\'s p/default ruleset unless SEMGREP_RULES says otherwise (none turns it off).',
+  opengrep: 'Install opengrep on the server. It uses the bundled rules plus semgrep\'s p/default ruleset unless SEMGREP_RULES says otherwise (none turns it off).',
   gitleaks: 'Install gitleaks on the server.',
   'osv-scanner': 'Install osv-scanner on the server. OSV_MODE is online by default (set offline or off to change it).',
 };

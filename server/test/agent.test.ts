@@ -58,6 +58,29 @@ describe('agent features', () => {
     expect(again.find((e) => e.type === 'result')).toMatchObject({ cached: true });
   });
 
+  it('sends the static facts before the model starts, and before a cached result', async () => {
+    const events: ExplainEvent[] = [];
+    await explain(db, mock, null, 'r', { path: 'src/services/userService.ts', refresh: true }, (e) => events.push(e));
+    const types = events.map((e) => e.type);
+    expect(types.slice(0, 2)).toEqual(['target', 'facts']);
+    const facts = events[1] as Extract<ExplainEvent, { type: 'facts' }>;
+    expect(facts.facts.contains.map((c) => c.name)).toEqual(['getUser', 'searchUsers']);
+    expect(facts.facts.callers.some((c) => c.path === 'src/routes/users.ts')).toBe(true);
+    expect(facts.facts.callees.some((c) => c.path === 'src/db/client.ts')).toBe(true);
+    expect(facts.facts.summary).toBeTruthy();
+    const cached: ExplainEvent[] = [];
+    await explain(db, mock, null, 'r', { path: 'src/services/userService.ts' }, (e) => cached.push(e));
+    expect(cached.map((e) => e.type)).toEqual(['target', 'facts', 'result']);
+  });
+
+  it('gives a symbol its own callers in the facts, and no file summary', async () => {
+    const events: ExplainEvent[] = [];
+    await explain(db, mock, null, 'r', { path: 'src/services/userService.ts', symbol: { line: 10 } }, (e) => events.push(e));
+    const facts = events.find((e) => e.type === 'facts') as Extract<ExplainEvent, { type: 'facts' }>;
+    expect(facts.facts.callers[0]).toMatchObject({ path: 'src/routes/users.ts', line: 11 });
+    expect(facts.facts.summary).toBeUndefined();
+  });
+
   it('explains a symbol picked by line, with callers and callees', async () => {
     const events: ExplainEvent[] = [];
     await explain(db, mock, null, 'r', { path: 'src/services/userService.ts', symbol: { line: 10 } }, (e) => events.push(e));

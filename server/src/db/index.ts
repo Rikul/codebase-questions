@@ -153,7 +153,9 @@ CREATE TABLE IF NOT EXISTS refs (
   from_symbol TEXT,
   target_path TEXT,
   target_line INTEGER,
-  confidence TEXT NOT NULL
+  confidence TEXT NOT NULL,
+  from_line INTEGER,
+  target_symbol TEXT
 );
 CREATE INDEX IF NOT EXISTS refs_target ON refs(repo_id, target_path, name);
 CREATE INDEX IF NOT EXISTS refs_name ON refs(repo_id, name);
@@ -306,6 +308,10 @@ function migrate(db: DB) {
   add('symbols', 'end_line', 'INTEGER');
   add('symbols', 'parent', 'TEXT');
   add('symbols', 'signature', 'TEXT');
+  // Call graph: the caller's definition line and the target's qualified name.
+  add('refs', 'from_line', 'INTEGER');
+  add('refs', 'target_symbol', 'TEXT');
+  db.exec('CREATE INDEX IF NOT EXISTS refs_target_def ON refs(repo_id, target_path, target_line)');
   // Extra architecture fields (layer, group, protocol, confidence, ...) are stored as JSON.
   add('components', 'extra', "TEXT NOT NULL DEFAULT '{}'");
   add('connections', 'extra', "TEXT NOT NULL DEFAULT '{}'");

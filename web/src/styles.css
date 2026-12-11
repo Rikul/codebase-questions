@@ -423,6 +423,8 @@ span.crumb { display: inline-flex; align-items: center; }
 .x-head h4 { margin: 0 !important; flex: 1; color: var(--text) !important; text-transform: none !important; letter-spacing: 0 !important; font-size: 13.5px !important; }
 .x-body { margin-top: 8px; }
 .sig { margin: 0; background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; overflow: auto; font-size: 12px; }
+.call-paths { margin: 0 0 6px; padding-left: 16px; display: grid; gap: 4px; }
+.call-paths li { overflow-wrap: anywhere; }
 .chip.kind { min-width: 64px; justify-content: center; }
 .chip.ok { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 35%, var(--border)); }
 .chip.warn { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 35%, var(--border)); }

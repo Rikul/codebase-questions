@@ -66,6 +66,12 @@ export const config = {
     provider: (process.env.EMBEDDING_PROVIDER ?? (process.env.OPENAI_API_KEY ? 'openai' : 'none')).toLowerCase(),
     model: process.env.EMBEDDING_MODEL ?? 'text-embedding-3-small',
   },
+  code: {
+    /** Most JS/TS files whose references the TypeScript type checker resolves; larger projects resolve by imports and names. */
+    tsMaxFiles: num('TS_CHECKER_MAX_FILES', 6000),
+    /** Time budget for type-checked resolution, in ms. */
+    tsBudgetMs: num('TS_CHECKER_BUDGET_MS', 180_000),
+  },
   ingest: {
     githubToken: process.env.GITHUB_TOKEN || process.env.GIT_TOKEN || undefined,
     maxLlmFiles: num('MAX_LLM_FILES', 150),

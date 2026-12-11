@@ -296,8 +296,8 @@ export const ExplanationSchema = z.object({
   contains: z
     .array(z.object({ name: z.string(), kind: z.string(), line: z.number().int().optional(), description: z.string() }))
     .describe('Important functions/classes/variables it contains (for a symbol: its key parameters, fields, or inner steps)'),
-  callers: z.array(LinkSchema).describe('Who calls/uses it, verified with find_references'),
-  callees: z.array(LinkSchema.extend({ path: z.string().describe('file path, or package name for external libraries') })).describe('What it calls/depends on'),
+  callers: z.array(LinkSchema).describe('Who calls/uses it: computed from the static call graph, not by the model'),
+  callees: z.array(LinkSchema.extend({ path: z.string().describe('file path, or package name for external libraries') })).describe('What it calls/depends on: computed from the static call graph, not by the model'),
   signature: z.string().optional().describe('For symbols: the signature'),
   examples: z.array(z.object({ path: z.string(), line: z.number().int().optional(), note: z.string() })).optional().describe('Representative usage examples'),
   gotchas: z.array(z.string()).optional().describe('Pitfalls, side effects, error handling or security notes worth knowing'),
@@ -311,6 +311,9 @@ export const ExplanationSchema = z.object({
     .describe('Git history: only when history tools return data'),
 });
 export type Explanation = z.infer<typeof ExplanationSchema>;
+/** What the model writes; callers and callees come from static analysis and are added by the server. */
+export const ExplanationProseSchema = ExplanationSchema.omit({ callers: true, callees: true });
+export type ExplanationProse = z.infer<typeof ExplanationProseSchema>;
 
 export interface ExplainRequest {
   path: string;
@@ -328,9 +331,26 @@ export interface ExplainTarget {
   endLine?: number;
 }
 
+/**
+ * What the explainer knows without the model: sent before the model starts (and before a cached
+ * explanation), so the panel can show structure, callers and callees at once.
+ */
+export interface ExplainFacts {
+  contains: Explanation['contains'];
+  callers: Explanation['callers'];
+  callees: Explanation['callees'];
+  /** Call chains from routes and entry points down to the target. */
+  paths: string[];
+  pathsNote?: string;
+  signature?: string;
+  /** The file's stored one-line summary, for files. */
+  summary?: string;
+}
+
 export type ExplainEvent =
   | AgentStreamEvent
   | { type: 'target'; target: ExplainTarget }
+  | { type: 'facts'; facts: ExplainFacts }
   | { type: 'result'; explanation: Explanation; cached: boolean; createdAt: string };
 
 // ---------- "Ask the diagram" ----------
@@ -558,7 +578,7 @@ export const ExportSchema = z.object({
     })
     .optional(),
   refs: z
-    .array(z.object({ name: z.string(), path: z.string(), line: z.number(), kind: z.string(), fromSymbol: z.string().nullable(), targetPath: z.string().nullable(), targetLine: z.number().nullable(), confidence: z.string() }))
+    .array(z.object({ name: z.string(), path: z.string(), line: z.number(), kind: z.string(), fromSymbol: z.string().nullable(), targetPath: z.string().nullable(), targetLine: z.number().nullable(), confidence: z.string(), fromLine: z.number().nullable().optional(), targetSymbol: z.string().nullable().optional() }))
     .optional(),
   symbols: z
     .array(z.object({ path: z.string(), name: z.string(), kind: z.string(), line: z.number(), endLine: z.number(), exported: z.boolean(), parent: z.string().nullable(), signature: z.string().nullable() }))

@@ -23,6 +23,7 @@ import { buildImportGraph, centrality, groupModules, moduleEdges, moduleOf } fro
 import { MANIFEST_NAMES, parseFile, parseManifest } from './parse.js';
 import type { FileFacts } from './parse.js';
 import { buildRefs } from './refs.js';
+import { extractCode } from './code/index.js';
 import type { HistoryInfo } from '../history/git.js';
 import { verifyUploadedHistory } from '../history/git.js';
 import { indexHistory, repoHistorySummary, storeFileHistorySummaries, llmCommitTypes } from '../history/index.js';
@@ -271,12 +272,23 @@ export async function analyzeDirectory(
   progress('parse', `Parsing ${files.length} files`, 0);
   const facts = new Map<string, FileFacts>();
   for (const f of files) facts.set(f.path, parseFile(f.path, f.lang, f.content));
+  // Real parsers (TypeScript compiler, tree-sitter) replace the regex definitions and imports.
+  progress('parse', 'Parsing definitions and imports', 0.3);
+  const code = await extractCode(files, facts, config.code);
   const manifestFiles = new Map<string, string>();
   const allDeps = files.filter((f) => MANIFEST_NAMES.test(f.path)).flatMap((f) => {
     manifestFiles.set(f.path, f.content);
     return parseManifest(f.path, f.content);
   });
-  const graph = buildImportGraph(files, facts, manifestFiles);
+  const tsconfigs = new Map(files.filter((f) => /(^|\/)[tj]sconfig[\w.-]*\.json$/.test(f.path)).map((f) => [f.path, f.content]));
+  const graph = buildImportGraph(files, facts, manifestFiles, tsconfigs);
+  progress('parse', 'Resolving references and calls', 0.6);
+  const refs = await buildRefs(files, facts, graph, code);
+  for (const n of code.notes) {
+    log('info', 'analysis.code.note', { note: n });
+    if (/failed/.test(n)) warn(n);
+  }
+  log('info', 'analysis.refs', { refs: refs.length, parsed: code.facts.size, byConfidence: countBy(refs.map((r) => r.confidence)) });
   const groups = groupModules(files);
   const fileToModule = moduleOf(groups);
   const readmeFile = files.find((f) => /^readme(\.\w+)?$/i.test(f.path)) ?? files.find((f) => /(^|\/)readme(\.\w+)?$/i.test(f.path));
@@ -335,8 +347,7 @@ export async function analyzeDirectory(
   );
   const insEdge = db.prepare('INSERT OR IGNORE INTO file_edges (repo_id, src, dst, kind, line) VALUES (?, ?, ?, ?, ?)');
   const insSym = db.prepare('INSERT INTO symbols (repo_id, path, name, kind, line, exported, end_line, parent, signature) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
-  const insRef = db.prepare('INSERT INTO refs (repo_id, name, path, line, kind, from_symbol, target_path, target_line, confidence) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
-  const refs = buildRefs(files, facts, graph);
+  const insRef = db.prepare('INSERT INTO refs (repo_id, name, path, line, kind, from_symbol, target_path, target_line, confidence, from_line, target_symbol) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
   const insChunk = db.prepare('INSERT INTO chunks (repo_id, path, start_line, end_line, content, embedding, embedding_model, searchable) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
   /** Chunks to embed: new or changed text in fully indexed files. */
   const chunkIds: { id: number; text: string }[] = [];
@@ -368,7 +379,7 @@ export async function analyzeDirectory(
       }
     }
     for (const e of graph.edges) insEdge.run(repoId, e.from, e.to, e.kind, e.line);
-    for (const r of refs) insRef.run(repoId, r.name, r.path, r.line, r.kind, r.fromSymbol, r.targetPath, r.targetLine, r.confidence);
+    for (const r of refs) insRef.run(repoId, r.name, r.path, r.line, r.kind, r.fromSymbol, r.targetPath, r.targetLine, r.confidence, r.fromLine, r.targetSymbol);
     for (const [f, pkgs] of graph.external) for (const p of pkgs) insEdge.run(repoId, f, `pkg:${p}`, 'package', null);
   })();
   saveStaticFindings(db, repoId, staticResult.findings, staticResult.runs);
@@ -467,6 +478,12 @@ export async function analyzeDirectory(
   if (onReviewStarted) onReviewStarted(review);
   else await review;
   return { architecture: arch };
+}
+
+function countBy(xs: string[]): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const x of xs) out[x] = (out[x] ?? 0) + 1;
+  return out;
 }
 
 export function saveAnalysis(

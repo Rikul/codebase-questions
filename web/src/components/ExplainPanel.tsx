@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { AgentStep, Explanation, ExplainEvent, ExplainRequest, ExplainTarget } from '@cq/shared';
+import type { AgentStep, Explanation, ExplainEvent, ExplainFacts, ExplainRequest, ExplainTarget } from '@cq/shared';
 import { api, streamPost } from '../lib/api';
 import { timeAgo } from '../lib/format';
 import { useRepo } from '../lib/repoContext';
@@ -120,6 +120,25 @@ function HistorySection({ data, narrative, onCommit }: { data: HistoryData | nul
   );
 }
 
+/**
+ * The parsers' list of definitions, with the model's descriptions merged in once it answers. What
+ * the model lists that the parsers do not (parameters, inner steps) is kept after them.
+ */
+function mergeContains(facts: Explanation['contains'] | undefined, model: Explanation['contains'] | undefined): Explanation['contains'] {
+  if (!facts?.length) return model ?? [];
+  if (!model?.length) return facts;
+  const short = (n: string) => n.split('.').pop()!;
+  const byName = new Map(model.map((c) => [c.name, c]));
+  const used = new Set<string>();
+  const merged = facts.map((c) => {
+    const m = byName.get(c.name) ?? model.find((x) => short(x.name) === short(c.name) && (!x.line || x.line === c.line));
+    if (!m) return c;
+    used.add(m.name);
+    return { ...c, description: m.description || c.description };
+  });
+  return [...merged, ...model.filter((m) => !used.has(m.name) && !facts.some((c) => c.name === m.name))];
+}
+
 const isPkg = (p: string) => !p.includes('/') && !/\.\w{1,5}$/.test(p);
 
 export function ExplainPanel({
@@ -137,6 +156,7 @@ export function ExplainPanel({
   const { repo, openCode, askAbout, openCommit } = useRepo();
   const [history, setHistory] = useState<HistoryData | null>(null);
   const [target, setTarget] = useState<ExplainTarget | null>(null);
+  const [facts, setFacts] = useState<ExplainFacts | null>(null);
   const [steps, setSteps] = useState<AgentStep[]>([]);
   const [notes, setNotes] = useState<string[]>([]);
   const [narration, setNarration] = useState('');
@@ -151,6 +171,7 @@ export function ExplainPanel({
       const ctrl = new AbortController();
       abort.current = ctrl;
       setSteps([]);
+      if (!refresh) setFacts(null); // a refresh keeps showing the static facts while the model re-runs
       setNotes([]);
       setNarration('');
       setResult(null);
@@ -162,6 +183,7 @@ export function ExplainPanel({
         body,
         (e) => {
           if (e.type === 'target') setTarget(e.target);
+          else if (e.type === 'facts') setFacts(e.facts);
           else if (e.type === 'step') setSteps((s) => upsertStep(s, e.step));
           else if (e.type === 'token') setNarration((n) => n + e.text);
           else if (e.type === 'reset') {
@@ -202,6 +224,11 @@ export function ExplainPanel({
   }, [repo.id, target?.kind, target?.path, target?.name, target?.line, target?.endLine]);
 
   const x = result?.explanation;
+  // Structure, callers and callees are static: shown as soon as they arrive, before the model answers.
+  const contains = mergeContains(facts?.contains, x?.contains);
+  const callers = x?.callers ?? facts?.callers;
+  const callees = x?.callees ?? facts?.callees;
+  const signature = x?.signature ?? facts?.signature;
   const heading =
     title ??
     (target?.kind === 'symbol' ? target.name : target?.kind === 'snippet' ? `Selection · lines ${target.line}-${target.endLine}` : subject.path.split('/').pop());
@@ -231,11 +258,6 @@ export function ExplainPanel({
         )}
         <AgentTrace steps={steps} running={running} notes={notes} />
         {running && narration && <div className="muted small narration">{narration}</div>}
-        {!x && history?.available && (
-          <Section title="When was it created & how has it changed?" count={history.commitCount ?? history.commits.length}>
-            <HistorySection data={history} onCommit={(sha, p) => openCommit(sha, p ?? target?.path)} />
-          </Section>
-        )}
         {error && <div className="error-box">{error}</div>}
         {result && (
           <div className="muted small row">
@@ -243,21 +265,30 @@ export function ExplainPanel({
             <span>generated {timeAgo(result.createdAt)}</span>
           </div>
         )}
-        {x && (
-          <>
-            {x.signature && <pre className="sig"><code>{x.signature}</code></pre>}
-            {QUESTIONS.map((q) => (
+        {signature && <pre className="sig"><code>{signature}</code></pre>}
+        {x
+          ? QUESTIONS.map((q) => (
               <Section key={q.key} title={q.title}>
                 <Markdown>{x[q.key]}</Markdown>
               </Section>
-            ))}
-            <Section title="When was it created & how has it changed?" count={history?.available ? history.commitCount ?? history.commits.length : undefined}>
-              <HistorySection data={history} narrative={x.history} onCommit={(sha, p) => openCommit(sha, p ?? target?.path)} />
-            </Section>
-            <Section title="What does it contain?" count={x.contains.length}>
-              {x.contains.length ? (
+            ))
+          : facts?.summary && (
+              <Section title="What is it?">
+                <div>{facts.summary}</div>
+                {running && <div className="muted small">Summary from analysis; the full explanation is still being written.</div>}
+              </Section>
+            )}
+        {(x || history?.available) && (
+          <Section title="When was it created & how has it changed?" count={history?.available ? history.commitCount ?? history.commits.length : undefined}>
+            <HistorySection data={history} narrative={x?.history} onCommit={(sha, p) => openCommit(sha, p ?? target?.path)} />
+          </Section>
+        )}
+        {(facts || x) && (
+          <>
+            <Section title="What does it contain?" count={contains.length}>
+              {contains.length ? (
                 <div className="link-list">
-                  {x.contains.map((c, i) => (
+                  {contains.map((c, i) => (
                     <button key={i} className="link-row" onClick={() => onSubject({ path: target?.path ?? subject.path, symbol: { name: c.name, line: c.line } })} title="Explain this">
                       <span className="chip kind">{c.kind}</span>
                       <span className="grow">
@@ -269,15 +300,29 @@ export function ExplainPanel({
                   ))}
                 </div>
               ) : (
-                <div className="muted small">Nothing notable.</div>
+                <div className="muted small">{x ? 'Nothing notable.' : 'No definitions inside it.'}</div>
               )}
             </Section>
-            <Section title="Who calls it?" count={x.callers.length}>
-              <LinkList items={x.callers} empty="No callers found. It may be an entry point, used dynamically, or unused." onOpen={openCode} onExplain={(p, line) => onSubject({ path: p, symbol: line ? { line } : undefined })} />
+            <Section title="Who calls it?" count={callers?.length ?? 0}>
+              <LinkList items={callers ?? []} empty="No callers found. It may be an entry point, used dynamically, or unused." onOpen={openCode} onExplain={(p, line) => onSubject({ path: p, symbol: line ? { line } : undefined })} />
             </Section>
-            <Section title="What does it call?" count={x.callees.length}>
-              <LinkList items={x.callees} empty="It doesn't call anything notable." onOpen={openCode} onExplain={(p, line) => onSubject({ path: p, symbol: line ? { line } : undefined })} />
+            <Section title="What does it call?" count={callees?.length ?? 0}>
+              <LinkList items={callees ?? []} empty="It doesn't call anything notable." onOpen={openCode} onExplain={(p, line) => onSubject({ path: p, symbol: line ? { line } : undefined })} />
             </Section>
+            {facts && (facts.paths.length > 0 || facts.pathsNote) && (
+              <Section title="How is it reached?" count={facts.paths.length || undefined} defaultOpen={false}>
+                {facts.paths.length > 0 && (
+                  <ul className="call-paths">
+                    {facts.paths.map((p, i) => <li key={i} className="mono small">{p}</li>)}
+                  </ul>
+                )}
+                {facts.pathsNote && <div className="muted small">{facts.pathsNote}</div>}
+              </Section>
+            )}
+          </>
+        )}
+        {x && (
+          <>
             {!!x.examples?.length && (
               <Section title="Usage examples" count={x.examples.length} defaultOpen={false}>
                 <LinkList items={x.examples.map((e) => ({ ...e, why: e.note }))} empty="" onOpen={openCode} />

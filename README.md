@@ -20,7 +20,7 @@ The **Files** tab (and every code popup opened from a citation) has an explanati
 2. **How does it fit in** with the rest of the project?
 3. **When is it used?** For example at startup, on which HTTP routes, from jobs, or only in tests. It traces import chains from entry points.
 4. **What does it contain?** Its functions, classes and variables. Click one to explain it.
-5. **Who calls it, and what does it call?** Callers and callees are resolved through a cross-reference index and link to the exact lines.
+5. **Who calls it, and what does it call?** Callers and callees come from a static call graph (the TypeScript type checker for JS/TS, tree-sitter for Python, Go, Java, Kotlin, Rust, Ruby, PHP, C#, C and C++), not from the model, and link to the exact lines.
 
 Click any underlined name in the code to explain that symbol. Select a few lines and choose **Explain selection** to explain just that code. Explanations are cached per file version and included in exports.
 
@@ -61,8 +61,11 @@ No Git URL? On the home page, **Upload ZIP** takes a `.zip` (a GitHub *Download 
 The explainer, diagram answers and the **Ask** tab all run as a tool-use agent. Its tools are read-only and confined to the repository:
 - `read_file`, `list_dir`, `search_code`, `grep`
 - `file_info`, `list_symbols`, `find_definition`
-- `find_references`, `symbol_calls`, `importer_chain`
+- `find_references`, `go_to_definition`, `importer_chain`
+- `call_graph` (callers or callees, several levels deep), `call_paths` (which routes and entry points reach a function), `trace_flow` (what a route or function does downstream, with package calls, environment variables and security signals on the way), `list_entry_points`
 - `get_architecture`, `get_insights`
+
+The model writes descriptions, reviews and answers; how code connects is computed statically. Every edge in the call graph says how it was resolved (`typed`, `import`, `member`, `local`, `external`, or `name-only` when it is only a guess by name).
 
 A live trace shows each step, for example "Reading src/app.ts:1-120" and "Finding references to getUser". Structured results are validated against a schema; an invalid submission goes back to the model to fix. Without an API key, the same tools are called by a scripted static investigation, so all of these features still work offline.
 
@@ -127,18 +130,20 @@ Apache License 2.0. See [LICENSE](LICENSE).
 
 ```
 clone, or fetch into the existing checkout on re-analysis (https only, bounded history), or extract an uploaded ZIP/folder → scan (.gitignore, skip binaries/vendored)
-  → parse (imports, symbols, routes, env vars, security + infra signals, manifests)
-  → import graph → module grouping → chunk + FTS5 index (+ embeddings)
+  → parse: definitions and imports with real parsers (TypeScript compiler, tree-sitter; regex for other languages),
+    routes, env vars, security + infra signals, manifests
+  → import graph (relative imports, tsconfig paths, workspace packages) → references and calls resolved
+    (type checker for JS/TS; import bindings, receivers and class hierarchy elsewhere) → module grouping → chunk + FTS5 index (+ embeddings)
   → git history index (commits, per-file changes, renames)
   → LLM: per-file summaries (batched, cached by content hash)
   → LLM: per-category insights + suggested questions (results open here)
   → static architecture: package/module/directory tree, imports, HTTP calls matched to routes, infrastructure use
   → LLM, in the background: a full codebase review
-  → SQLite knowledge base (+ symbol ranges and a cross-reference index for the agent's tools)
+  → SQLite knowledge base (+ symbol ranges and the call graph for the agent's tools)
 ```
 
 - `server/` contains the Express 5 API, the ingestion pipeline (`src/ingest`), the analysis steps (`src/analyze`), retrieval and answering (`src/qa`), auth, and export/import. It uses SQLite via better-sqlite3 in a single file under `DATA_DIR`.
-- `server/src/agent/` holds the inspection tools (`tools.ts`), the file/symbol explainer (`explain.ts`), code review (`review.ts`) and "ask the diagram" (`diagram.ts`). `server/src/ingest/refs.ts` builds the cross-reference index (call sites, enclosing symbol, resolved target).
+- `server/src/agent/` holds the inspection tools (`tools.ts`), the file/symbol explainer (`explain.ts`), code review (`review.ts`) and "ask the diagram" (`diagram.ts`). `server/src/ingest/code/` parses code (TypeScript compiler API, tree-sitter), `server/src/ingest/refs.ts` resolves every use to its definition (call sites, enclosing symbol, resolved target, confidence), and `server/src/agent/callgraph.ts` answers call graph, path and flow queries over it.
 - `server/src/llm/` holds the provider interface plus Anthropic (structured output via forced tool use), OpenAI (JSON-schema output) and an offline mock. Each provider also has a `runAgent` tool-use loop (`server/src/llm/agent.ts` handles budgets and submission validation). Every LLM step has a static-analysis fallback, so one failed call never fails the whole analysis.
 - `web/` is a React + Vite app: React Flow and ELK for the diagram, Shiki for code highlighting, and react-markdown for insights and answers.
 - `shared/` holds the types and zod schemas used by both sides, including the export format.

@@ -1,6 +1,7 @@
 /**
- * Lightweight, regex-based static extraction. It is deliberately language-tolerant
- * rather than precise: results seed the LLM prompts and power the offline heuristics.
+ * Lightweight, regex-based extraction of runtime signals: routes, env vars, security and
+ * infrastructure patterns, HTTP calls and manifests. Definitions and imports found here are the
+ * fallback for languages without a parser; `ingest/code/` replaces them where a real parser exists.
  */
 export interface ImportRef { spec: string; line: number }
 export interface SymbolRef {
@@ -54,6 +55,57 @@ function lineOf(text: string, index: number): number {
     else hi = mid - 1;
   }
   return lo + 1;
+}
+
+/** Languages whose comments start with `#` (and, for these, never `//`). */
+const HASH_ONLY = new Set(['python', 'ruby', 'shell', 'bash', 'yaml', 'perl', 'r', 'elixir', 'toml', 'dockerfile', 'makefile']);
+
+/**
+ * Comment spans ([start, end) offsets) in source text, skipping over string literals so that `//`
+ * in a URL or `#` in a string is not a comment. Covers `//`, `/* *\/` and `#` comments.
+ */
+export function commentSpans(text: string, lang: string | null): [number, number][] {
+  const hash = HASH_ONLY.has(lang ?? '') || lang === 'php';
+  const slash = !HASH_ONLY.has(lang ?? '');
+  const spans: [number, number][] = [];
+  let i = 0;
+  const n = text.length;
+  while (i < n) {
+    const c = text[i];
+    if (c === '"' || c === "'" || c === '`') {
+      // Python/Ruby triple-quoted strings end at the matching triple quote.
+      const triple = c !== '`' && text.startsWith(c.repeat(3), i);
+      const close = triple ? c.repeat(3) : c;
+      i += close.length;
+      while (i < n && !text.startsWith(close, i)) {
+        if (text[i] === '\\') i++;
+        else if (text[i] === '\n' && !triple && c !== '`') break; // unterminated: stop at the line end
+        i++;
+      }
+      i += close.length;
+    } else if ((slash && c === '/' && text[i + 1] === '/') || (hash && c === '#')) {
+      const end = text.indexOf('\n', i);
+      spans.push([i, end < 0 ? n : end]);
+      i = end < 0 ? n : end;
+    } else if (slash && c === '/' && text[i + 1] === '*') {
+      const end = text.indexOf('*/', i + 2);
+      spans.push([i, end < 0 ? n : end + 2]);
+      i = end < 0 ? n : end + 2;
+    } else i++;
+  }
+  return spans;
+}
+
+function inSpans(spans: [number, number][], index: number): boolean {
+  let lo = 0;
+  let hi = spans.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (index < spans[mid][0]) hi = mid - 1;
+    else if (index >= spans[mid][1]) lo = mid + 1;
+    else return true;
+  }
+  return false;
 }
 
 function allMatches(text: string, re: RegExp, fn: (m: RegExpExecArray, line: number) => void) {
@@ -257,8 +309,11 @@ export function parseFile(p: string, lang: string | null, content: string): File
     facts.isEntry = false;
     return facts;
   }
+  // Examples in comments are not routes or API calls.
+  const comments = commentSpans(text, lang);
   for (const re of ROUTE_PATTERNS) {
     allMatches(text, re, (m, line) => {
+      if (inSpans(comments, m.index)) return;
       const [method, route] = m[2] !== undefined ? [m[1], m[2]] : ['ANY', m[1]];
       if (method.toLowerCase() === 'use' && !String(route).startsWith('/')) return;
       if (!route && !/^(GET|POST|PUT|PATCH|DELETE)$/.test(method)) return;
@@ -267,29 +322,13 @@ export function parseFile(p: string, lang: string | null, content: string): File
   }
   if ((fam === 'js' || fam === 'python') && !facts.isTest) {
     const routeLines = new Set(facts.routes.map((r) => r.line));
-    const srcLines = text.split('\n');
     allMatches(text, HTTP_CALL, (m, line) => {
       if (routeLines.has(line) || NOT_HTTP_CALLEE.test(m[1]) || ASSET_PATH.test(m[3])) return;
-      if (/^\s*(\/\/|\/?\*|#)/.test(srcLines[line - 1] ?? '')) return; // examples in comments
+      if (inSpans(comments, m.index)) return;
       facts.httpCalls.push({ path: m[3].replace(/^(?:\$?\{[^}]*\})/, ''), line });
     });
   }
-  // Inline route handlers become pseudo-symbols so call sites inside them have a meaningful "caller".
-  if (fam && BRACE_FAMS.has(fam)) {
-    const lines = text.split('\n');
-    for (const r of facts.routes) {
-      const l = lines[r.line - 1] ?? '';
-      if (!/=>|function\b/.test(l) || facts.symbols.some((s) => s.line === r.line)) continue;
-      const end = braceEnd(lines, r.line - 1);
-      facts.symbols.push({ name: `${r.method} ${r.path}`, kind: 'route', line: r.line, endLine: (end ?? r.line - 1) + 1, exported: false, signature: l.trim().slice(0, 200) });
-    }
-  } else if (fam === 'python') {
-    // Decorated route functions: attach the route to the following def.
-    for (const r of facts.routes) {
-      const def = facts.symbols.find((s) => s.line > r.line && s.line <= r.line + 3 && (s.kind === 'function' || s.kind === 'method'));
-      if (def) def.signature = `${r.method} ${r.path} → ${def.signature}`;
-    }
-  }
+  linkRouteSymbols(p, lang, text, facts);
   for (const re of ENV_PATTERNS) allMatches(text, re, (m, line) => facts.envVars.push({ kind: 'env', detail: m[1], line }));
 
   const lines = text.split('\n');
@@ -308,6 +347,37 @@ export function parseFile(p: string, lang: string | null, content: string): File
   facts.envVars = dedupeBy(facts.envVars, (s) => s.detail);
   facts.isEntry = isEntryPath(p, text);
   return facts;
+}
+
+/**
+ * Tie routes to code. Inline route handlers (`router.get('/x', (req, res) => {...})`) become
+ * pseudo-symbols of kind 'route', so call sites inside them have a meaningful caller and flows can
+ * start from them; a decorated route function (Flask, FastAPI) gets the route in its signature.
+ * Runs again after a parser replaces the regex symbols.
+ */
+export function linkRouteSymbols(p: string, lang: string | null, content: string, facts: FileFacts) {
+  const fam = langFamily(lang);
+  if (!facts.routes.length) return;
+  const text = content.length > 300_000 ? content.slice(0, 300_000) : content;
+  if (fam && BRACE_FAMS.has(fam)) {
+    const lines = text.split('\n');
+    for (const r of facts.routes) {
+      const l = lines[r.line - 1] ?? '';
+      if (facts.symbols.some((s) => s.line === r.line)) continue;
+      // The registration call, which may span lines: `r.post('/x', mw, (req, res) => { ... })`.
+      const end = parenEnd(lines, r.line - 1) ?? braceEnd(lines, r.line - 1);
+      const body = lines.slice(r.line - 1, (end ?? r.line - 1) + 1).join('\n');
+      if (!/=>|function\b/.test(body)) continue; // a named handler: its own symbol, linked through references
+      facts.symbols.push({ name: `${r.method} ${r.path}`, kind: 'route', line: r.line, endLine: (end ?? r.line - 1) + 1, exported: false, signature: l.trim().slice(0, 200) });
+    }
+    facts.symbols.sort((a, b) => a.line - b.line);
+  } else if (fam === 'python') {
+    // Decorated route functions: attach the route to the following def.
+    for (const r of facts.routes) {
+      const def = facts.symbols.find((s) => s.line > r.line && s.line <= r.line + 3 && (s.kind === 'function' || s.kind === 'method'));
+      if (def && !def.signature?.includes(' → ')) def.signature = `${r.method} ${r.path} → ${def.signature}`;
+    }
+  }
 }
 
 function dedupeBy<T>(arr: T[], key: (t: T) => string): T[] {
@@ -424,6 +494,44 @@ function braceEnd(lines: string[], start: number): number | null {
     // Statement without a block (e.g. `const x = 1;` or an expression arrow fn).
     if (!opened && i - start >= 0 && /[;,)]\s*$/.test(l.trim()) && !/[({[]\s*$/.test(l)) return i;
     if (!opened && i - start > 6) return start;
+  }
+  return null;
+}
+
+/** The line where the first parenthesis opened at/after `start` closes (strings and comments skipped roughly). */
+/** The 0-based line where the call opened on line `start` (0-based) closes, or null. */
+export function parenEnd(lines: string[], start: number): number | null {
+  let depth = 0;
+  let opened = false;
+  let inBlock = false;
+  let quote: string | null = null;
+  for (let i = start; i < Math.min(lines.length, start + 2000); i++) {
+    const l = lines[i];
+    for (let j = 0; j < l.length; j++) {
+      const c = l[j];
+      if (inBlock) {
+        if (c === '*' && l[j + 1] === '/') inBlock = false, j++;
+        continue;
+      }
+      if (quote) {
+        if (c === '\\') j++;
+        else if (c === quote) quote = null;
+        continue;
+      }
+      if (c === '/' && l[j + 1] === '/') break;
+      if (c === '/' && l[j + 1] === '*') {
+        inBlock = true;
+        j++;
+      } else if (c === '"' || c === "'" || c === '`') quote = c;
+      else if (c === '(') {
+        depth++;
+        opened = true;
+      } else if (c === ')') {
+        depth--;
+        if (opened && depth <= 0) return i;
+      }
+    }
+    if (quote !== '`') quote = null; // only template literals span lines
   }
   return null;
 }

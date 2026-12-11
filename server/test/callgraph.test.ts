@@ -7,6 +7,7 @@ import { openDb } from '../src/db/index.js';
 import { buildImportGraph } from '../src/ingest/graph.js';
 import { parseFile } from '../src/ingest/parse.js';
 import { buildRefs } from '../src/ingest/refs.js';
+import { extractCode } from '../src/ingest/code/index.js';
 import { treeSitterExtract } from '../src/ingest/code/treesitter.js';
 import { analyzeDirectory } from '../src/ingest/pipeline.js';
 import { MockProvider } from '../src/llm/mock.js';
@@ -100,6 +101,28 @@ describe('static references across languages', () => {
   it('does not link a member call on an imported value to an unrelated same-named definition', () => {
     const r = ref('py/app/client.py', 'get', 5);
     expect(r?.target_symbol ?? null).not.toBe('get');
+  });
+
+  it('resolves a named route handler registered over several lines', () => {
+    const g = new CallGraph(new RepoIndex(db, 'p'));
+    expect(g.route('POST /checkout')).toMatchObject({ path: 'ts/src/checkout.ts', name: 'POST /checkout → checkout' });
+  });
+
+  it('notes files whose parser failed in pass 1 instead of failing silently', async () => {
+    const files = [{ path: 'a.ts', lang: 'typescript', content: 'export const a = 1;\n' }];
+    const facts = new Map(files.map((f) => [f.path, parseFile(f.path, f.lang, f.content)]));
+    const { TsProject } = await import('../src/ingest/code/typescript.js');
+    const orig = TsProject.prototype.extract;
+    TsProject.prototype.extract = () => {
+      throw new Error('boom');
+    };
+    try {
+      const code = await extractCode(files, facts, { tsMaxFiles: 10, tsBudgetMs: 1000 });
+      expect(code.notes.join('\n')).toMatch(/Parsing a\.ts for definitions failed \(boom\)/);
+      expect(facts.get('a.ts')!.symbols.map((s) => s.name)).toEqual(['a']);
+    } finally {
+      TsProject.prototype.extract = orig;
+    }
   });
 
   it('binds versioned gopkg.in imports by package name', () => {

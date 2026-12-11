@@ -127,7 +127,7 @@ export function staticLinks(ix: RepoIndex, target: ExplainTarget, symbol: Symbol
   const callees: Explanation['callees'] = [];
   const outward = new Map<string, { path: string; line?: number; symbol?: string; names: Set<string>; lines: number[]; pkg: boolean }>();
   for (const r of ix.db
-    .prepare(`SELECT name, line, target_path, target_line, target_symbol FROM refs WHERE repo_id=? AND path=? AND target_path IS NOT NULL AND target_path != ? AND kind != 'import' AND (? IS NULL OR line BETWEEN ? AND ?) ORDER BY line`)
+    .prepare(`SELECT name, line, target_path, target_line, target_symbol FROM refs WHERE repo_id=? AND path=? AND target_path IS NOT NULL AND target_path != ? AND kind != 'import' AND (? IS NULL OR line BETWEEN ? AND ?) ORDER BY line LIMIT 2000`)
     .all(ix.repoId, target.path, target.path, range?.[0] ?? null, range?.[0] ?? null, range?.[1] ?? null) as any[]) {
     const pkg = String(r.target_path).startsWith('pkg:');
     const k = pkg ? r.target_path : `${r.target_path}:${r.target_line}`;

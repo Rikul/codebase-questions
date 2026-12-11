@@ -499,7 +499,8 @@ function braceEnd(lines: string[], start: number): number | null {
 }
 
 /** The line where the first parenthesis opened at/after `start` closes (strings and comments skipped roughly). */
-function parenEnd(lines: string[], start: number): number | null {
+/** The 0-based line where the call opened on line `start` (0-based) closes, or null. */
+export function parenEnd(lines: string[], start: number): number | null {
   let depth = 0;
   let opened = false;
   let inBlock = false;

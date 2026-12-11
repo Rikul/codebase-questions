@@ -4,6 +4,7 @@
  * the parsers' output: no model is involved.
  */
 import { json } from '../db/index.js';
+import { parenEnd } from '../ingest/parse.js';
 import type { RepoIndex, SymbolRow } from './tools.js';
 
 export interface SymbolNode {
@@ -129,8 +130,12 @@ export class CallGraph {
       // A decorated handler (`@app.get(...)` then `def handler`) follows its route line.
       const def = syms.find((s) => s.line > r.line && s.line <= r.line + 3 && (s.kind === 'function' || s.kind === 'method') && s.signature?.includes(' → '));
       if (def) return { ...this.toNode(def), name: `${r.method} ${r.path} → ${def.parent ? `${def.parent}.${def.name}` : def.name}` };
-      // A registration that names its handler: `router.get('/x', listUsers)`.
-      const refs = this.db.prepare(`SELECT target_path, target_line, target_symbol FROM refs WHERE repo_id=? AND path=? AND line=? AND target_line IS NOT NULL AND target_path NOT LIKE 'pkg:%' ORDER BY rowid DESC`).all(this.repoId, f.path, r.line) as any[];
+      // A registration that names its handler: `router.get('/x', listUsers)`, possibly over several lines.
+      this.lineAt(f.path, r.line); // loads the file's lines
+      const end = Math.min((parenEnd(this.lineCache.get(f.path) ?? [], r.line - 1) ?? r.line - 1) + 1, r.line + 30);
+      const refs = this.db
+        .prepare(`SELECT target_path, target_line, target_symbol FROM refs WHERE repo_id=? AND path=? AND line BETWEEN ? AND ? AND target_line IS NOT NULL AND target_path NOT LIKE 'pkg:%' ORDER BY line DESC, rowid DESC`)
+        .all(this.repoId, f.path, r.line, end) as any[];
       for (const h of refs) {
         const s = this.symbolAt(h.target_path, h.target_line, h.target_symbol);
         if (s.kind === 'function' || s.kind === 'method') return { ...s, name: `${r.method} ${r.path} → ${s.name}` };

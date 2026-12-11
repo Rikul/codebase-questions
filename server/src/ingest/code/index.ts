@@ -80,6 +80,7 @@ export async function extractCode(files: CodeFile[], facts: Map<string, FileFact
   const tsp = new TsProject({ resolveImport: (from: string, spec: string): string | null => index?.resolveImport(from, spec) ?? null, maxFiles: opts.tsMaxFiles, budgetMs: opts.tsBudgetMs });
   index = new CodeIndex(tsp);
   let lastYield = Date.now();
+  let failures = 0;
   for (const f of files) {
     // Parsing is synchronous: let the server answer requests between files.
     if (Date.now() - lastYield > 50) {
@@ -92,8 +93,11 @@ export async function extractCode(files: CodeFile[], facts: Map<string, FileFact
     try {
       if (TS_LANGS.has(f.lang)) cf = tsp.extract(f.path, f.content);
       else if (treeSitterLanguage(f.lang)) cf = await treeSitterExtract(f.lang, f.content);
-    } catch {
-      cf = null; // keep the regex results for this file
+    } catch (err) {
+      // Keep the regex results for this file, and say so: a parser failing on every file should be visible.
+      failures++;
+      if (failures <= 5) index.notes.push(`Parsing ${f.path} for definitions failed (${(err as Error).message}); its regex results were kept.`);
+      cf = null;
     }
     if (!cf) continue;
     index.facts.set(f.path, cf);
@@ -102,6 +106,7 @@ export async function extractCode(files: CodeFile[], facts: Map<string, FileFact
     linkRouteSymbols(f.path, f.lang, f.content, fx);
     fx.symbols.sort((a, b) => a.line - b.line);
   }
+  if (failures > 5) index.notes.push(`Parsing for definitions failed in ${failures - 5} more file(s); they kept their regex results.`);
   const err = treeSitterLoadError();
   if (err) index.notes.push(`${err}; those languages use regex extraction.`);
   return index;

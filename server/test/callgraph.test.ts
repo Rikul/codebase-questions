@@ -173,6 +173,21 @@ describe('call graph tools', () => {
     const r = g.paths({ path: 'x.ts', name: 'leaf', kind: 'function', line: 1, endLine: 1 });
     expect(r.paths).toEqual([]);
     expect(queries).toBeLessThanOrEqual(400);
+    // A shared budget bounds several searches together.
+    queries = 0;
+    const budget = { left: 100 };
+    for (const line of [1, 2, 3]) g.paths({ path: 'x.ts', name: 'leaf', kind: 'function', line, endLine: line }, { budget });
+    expect(queries).toBe(100);
+  });
+
+  it('limits and counts the importers of top-level code', () => {
+    const g = new CallGraph(new RepoIndex(db, 's'));
+    const all = g.callers({ path: 'src/services/userService.ts', name: '(top level)', kind: 'file', line: 0, endLine: 0, topLevel: true }, 100);
+    expect(all.total).toBe(all.callers.length);
+    expect(all.total).toBeGreaterThan(1);
+    const one = g.callers({ path: 'src/services/userService.ts', name: '(top level)', kind: 'file', line: 0, endLine: 0, topLevel: true }, 1);
+    expect(one).toMatchObject({ total: all.total });
+    expect(one.callers).toHaveLength(1);
   });
 
   it('reads at most a fixed number of caller rows, most certain first', () => {

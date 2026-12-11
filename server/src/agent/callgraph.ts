@@ -51,6 +51,8 @@ const CTOR_NAMES = new Set(['__init__', '__new__', '__post_init__', 'initialize'
 const MAIN_NAMES = new Set(['main', 'Main']);
 /** Most reference rows read for one target's callers (most certain first). */
 const MAX_CALLER_ROWS = 1000;
+/** Most nodes one call path search (or one shared budget) expands. */
+export const MAX_EXPANDED = 400;
 const RANK: Record<string, number> = { typed: 0, local: 1, member: 2, import: 3, unique: 4, external: 5, 'name-only': 6 };
 const label = (n: SymbolNode) => (n.topLevel ? `(top level of ${n.path})` : n.name);
 const at = (n: SymbolNode) => (n.topLevel ? n.path : `${n.path}:${n.line}${n.endLine > n.line ? `-${n.endLine}` : ''}`);
@@ -151,7 +153,13 @@ export class CallGraph {
 
   /** Who calls or uses a symbol, grouped by the calling symbol. */
   callers(target: SymbolNode, limit = 40): { callers: Caller[]; total: number; truncated?: boolean } {
-    if (target.topLevel) return { callers: this.ix.importers(target.path).map((i) => ({ caller: this.topLevel(i.path), sites: [{ path: i.path, line: i.line, kind: 'import', code: this.lineAt(i.path, i.line) }], confidence: 'import' })), total: 0 };
+    if (target.topLevel) {
+      const importers = this.ix.importers(target.path);
+      return {
+        callers: importers.slice(0, limit).map((i) => ({ caller: this.topLevel(i.path), sites: [{ path: i.path, line: i.line, kind: 'import', code: this.lineAt(i.path, i.line) }], confidence: 'import' })),
+        total: importers.length,
+      };
+    }
     const rows = this.db
       .prepare(
         `SELECT path, line, kind, from_symbol, from_line, confidence FROM refs WHERE repo_id=? AND target_path=? AND target_line=? AND kind != 'import'
@@ -290,7 +298,7 @@ export class CallGraph {
    * How execution reaches `target`: call chains found walking callers upward until a route
    * handler, top-level code of an entry point, or (if `from` is given) that symbol.
    */
-  paths(target: SymbolNode, opts: { from?: SymbolNode; max?: number; maxDepth?: number } = {}): { paths: string[]; note?: string } {
+  paths(target: SymbolNode, opts: { from?: SymbolNode; max?: number; maxDepth?: number; budget?: { left: number } } = {}): { paths: string[]; note?: string } {
     const max = opts.max ?? 5;
     const maxDepth = opts.maxDepth ?? 12;
     const fromKey = opts.from ? nodeKey(opts.from) : null;
@@ -299,15 +307,15 @@ export class CallGraph {
     const dangling: Step[] = [];
     const seen = new Set<string>([nodeKey(target)]);
     let frontier: Step[] = [{ node: target, via: null, next: null }];
-    // A hard bound on the work: every expanded node costs one callers() query.
-    const MAX_EXPANDED = 400;
+    // A hard bound on the work: every expanded node costs one callers() query. Callers tracing several
+    // targets pass one budget so the bound holds across all of them.
+    const budget = opts.budget ?? { left: MAX_EXPANDED };
     let visited = 0;
-    let expanded = 0;
-    for (let d = 0; d < maxDepth && frontier.length && found.length < max && visited < 3000 && expanded < MAX_EXPANDED; d++) {
+    for (let d = 0; d < maxDepth && frontier.length && found.length < max && visited < 3000 && budget.left > 0; d++) {
       const nextFrontier: Step[] = [];
       for (const s of frontier) {
-        if (expanded >= MAX_EXPANDED || visited >= 3000) break;
-        expanded++;
+        if (budget.left <= 0 || visited >= 3000) break;
+        budget.left--;
         const { callers } = this.callers(s.node, 60);
         if (!callers.length) dangling.push(s);
         for (const c of callers) {

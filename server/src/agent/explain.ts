@@ -6,7 +6,7 @@ import type { AgentEvent, ToolCaller } from '../llm/agent.js';
 import { agentGuidance, repositoryFacts } from '../llm/agent.js';
 import type { EmbeddingProvider, LLMProvider } from '../llm/index.js';
 import { agentWithFallback } from '../llm/index.js';
-import { CallGraph } from './callgraph.js';
+import { CallGraph, MAX_EXPANDED } from './callgraph.js';
 import type { SymbolNode } from './callgraph.js';
 import { RepoIndex, repoTools } from './tools.js';
 import type { SymbolRow } from './tools.js';
@@ -138,16 +138,18 @@ export function staticLinks(ix: RepoIndex, target: ExplainTarget, symbol: Symbol
   for (const e of [...outward.values()].sort((a, b) => Number(a.pkg) - Number(b.pkg)).slice(0, MAX_LINKS))
     callees.push({ path: e.path, line: e.line, symbol: e.symbol, why: `${e.pkg ? `package: uses ${[...e.names].slice(0, 4).map((n) => `\`${n}\``).join(', ')}` : `uses \`${[...e.names][0]}\``} at line ${e.lines.join(', ')}` });
   if (!range) for (const i of ix.imports(target.path)) if (callees.length < MAX_LINKS && 'path' in i && i.path && !callees.some((c) => c.path === i.path)) callees.push({ path: i.path, why: 'imported module' });
-  // How the file's code is reached: paths to its most used exported definitions, then to its top-level code.
+  // How the file's code is reached: paths to a few exported definitions, then to its top-level code. This
+  // runs on every request (cached ones too), so all searches share one budget of caller queries.
   const paths: string[] = [];
   let pathsNote: string | undefined;
-  const used = ix.symbols(target.path).filter((s) => s.exported || s.kind === 'route').slice(0, 8);
+  const budget = { left: MAX_EXPANDED };
+  const used = ix.symbols(target.path).filter((s) => s.exported || s.kind === 'route').slice(0, 3);
   for (const s of used) {
-    if (paths.length >= 3) break;
-    for (const p of g.paths(g.node(s), { max: 2 }).paths) if (paths.length < 3 && !paths.includes(p)) paths.push(p);
+    if (paths.length >= 3 || budget.left <= 0) break;
+    for (const p of g.paths(g.node(s), { max: 2, budget }).paths) if (paths.length < 3 && !paths.includes(p)) paths.push(p);
   }
-  if (!paths.length) {
-    const p = g.paths(file, { max: 3 });
+  if (!paths.length && budget.left > 0) {
+    const p = g.paths(file, { max: 3, budget });
     paths.push(...p.paths);
     pathsNote = p.note;
   }

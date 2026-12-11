@@ -31,27 +31,25 @@ RUN GOBIN=/out go install -ldflags "-s -w -X github.com/zricethezav/gitleaks/v8/
 RUN set -eu; \
     case "$(dpkg --print-architecture)" in amd64) arch=x86 ;; arm64) arch=aarch64 ;; *) echo "opengrep: unsupported architecture" >&2; exit 1 ;; esac; \
     url="https://github.com/opengrep/opengrep/releases/download/${OPENGREP_VERSION}/opengrep_linux_${arch}"; \
-    curl -fsSL -o /tmp/opengrep "$url" && curl -fsSL -o /tmp/opengrep.cert "$url.cert" && curl -fsSL -o /tmp/opengrep.sig "$url.sig"; \
+    curl -fsSL -o /tmp/opengrep "$url"; \
+    curl -fsSL -o /tmp/opengrep.cert "$url.cert"; \
+    curl -fsSL -o /tmp/opengrep.sig "$url.sig"; \
+    # Only opengrep's release workflow may have signed it. Check the identity when bumping
+    # OPENGREP_VERSION (the .cert asset is base64-encoded PEM, hence the base64 -d):
+    #   openssl x509 -noout -ext subjectAltName -in <(base64 -d < opengrep_linux_x86.cert)
     /cosign/cosign verify-blob --cert /tmp/opengrep.cert --signature /tmp/opengrep.sig \
-      --certificate-identity-regexp '^https://github.com/opengrep/opengrep/' \
+      --certificate-identity 'https://github.com/opengrep/opengrep/.github/workflows/rolling-release.yml@refs/heads/main' \
       --certificate-oidc-issuer https://token.actions.githubusercontent.com /tmp/opengrep; \
     install -m 755 /tmp/opengrep /out/opengrep
 
-# semgrep is a Python package (it bundles its own semgrep-core binary for the platform).
-FROM node:22-slim AS semgrep
-ARG SEMGREP_VERSION=1.187.0
-RUN apt-get update && apt-get install -y --no-install-recommends python3 python3-venv && rm -rf /var/lib/apt/lists/* \
- && python3 -m venv /opt/semgrep && /opt/semgrep/bin/pip install --no-cache-dir "semgrep==${SEMGREP_VERSION}"
-
 # ---- runtime ----
 FROM node:22-slim
-RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates tini python3 && rm -rf /var/lib/apt/lists/*
-# Static analysis tools: found on PATH by the app (STATIC_TOOLS=auto). semgrep is used over opengrep
-# when both are installed; STATIC_TOOLS=none, SEMGREP_RULES=none or OSV_MODE=off turn them off.
+RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates tini && rm -rf /var/lib/apt/lists/*
+# Static analysis tools: found on PATH by the app (STATIC_TOOLS=auto). opengrep runs the semgrep
+# rules (SEMGREP_RULES), without semgrep's Python install. STATIC_TOOLS=none, SEMGREP_RULES=none or
+# OSV_MODE=off turn them off.
 COPY --from=tools /out/gitleaks /out/osv-scanner /out/opengrep /usr/local/bin/
-COPY --from=semgrep /opt/semgrep /opt/semgrep
-RUN ln -s /opt/semgrep/bin/semgrep /usr/local/bin/semgrep \
- && gitleaks version && osv-scanner --version && opengrep --version && semgrep --version
+RUN gitleaks version && osv-scanner --version && opengrep --version
 WORKDIR /app
 ENV NODE_ENV=production \
     DATA_DIR=/data \

@@ -30,7 +30,9 @@ export interface ExternalTool {
   unconfigured(cfg: StaticToolConfig): string | null;
   args(ctx: { dir: string; report: string; scratch: string; hasGit: boolean; cfg: StaticToolConfig; mode?: string }): string[];
   /** Several scans whose findings are combined (gitleaks: the working tree, and the history when there is one). */
-  modes?(ctx: { hasGit: boolean; cfg: StaticToolConfig }): string[];
+  modes?(ctx: { hasGit: boolean; cfg: StaticToolConfig }): (string | undefined)[];
+  /** A note for the run from the start (semgrep/opengrep: why the registry rules were skipped). */
+  startNote?(cfg: StaticToolConfig): string | null;
   /** A scan to try instead when one fails (semgrep: the local rules only, when the registry can't be reached). */
   fallback?(mode: string | undefined, cfg: StaticToolConfig): { mode: string; note: string } | null;
   /**
@@ -49,15 +51,35 @@ export interface ExternalTool {
 /** A registry ruleset (p/default, r/...) or a URL, as opposed to a local rules file or folder. */
 export const isRemoteRules = (r: string) => /^(p|r|s)\//.test(r) || /^https:\/\//i.test(r);
 
+/**
+ * When a tool last had to fall back (semgrep/opengrep: the registry rules could not be loaded).
+ * For an hour after that, runs skip the registry rules and go straight to the local ones, so a
+ * host without network access waits for the timeout once, not on every analysis.
+ */
+const fallbackSince = new Map<string, number>();
+export const FALLBACK_MEMORY_MS = 60 * 60_000;
+export function rememberFallback(tool: string, at: number | null = Date.now()) {
+  if (at === null) fallbackSince.delete(tool);
+  else fallbackSince.set(tool, at);
+}
+const recentFallback = (tool: string) => {
+  const at = fallbackSince.get(tool);
+  return at !== undefined && Date.now() - at < FALLBACK_MEMORY_MS;
+};
+
+/** Both registry and local rule sources are configured, so a local-only scan is possible. */
+const canRunLocalOnly = (cfg: StaticToolConfig) => Boolean(cfg.semgrepRules?.some(isRemoteRules) && cfg.semgrepRules.some((r) => !isRemoteRules(r)));
+
 const semgrepLike = (name: 'semgrep' | 'opengrep'): ExternalTool => ({
   name,
   // Never `--config auto` (it uploads project details) and never a config shipped in the repository.
   unconfigured: (cfg) => (cfg.semgrepRules?.length ? null : 'SEMGREP_RULES is none'),
+  modes: ({ cfg }) => (canRunLocalOnly(cfg) && recentFallback(name) ? ['local'] : [undefined]),
+  startNote: (cfg) =>
+    canRunLocalOnly(cfg) && recentFallback(name) ? 'the registry rules could not be loaded in the last hour, so only the local rules ran (they are tried again after that)' : null,
   // 'local' leaves out registry rulesets: used when they could not be downloaded.
   fallback: (mode, cfg) =>
-    mode !== 'local' && cfg.semgrepRules?.some(isRemoteRules) && cfg.semgrepRules.some((r) => !isRemoteRules(r))
-      ? { mode: 'local', note: 'the scan with the registry rules failed, so only the local rules ran' }
-      : null,
+    mode !== 'local' && canRunLocalOnly(cfg) ? { mode: 'local', note: 'the scan with the registry rules failed, so only the local rules ran' } : null,
   args: ({ report, cfg, mode }) => [
     'scan',
     ...(cfg.semgrepRules ?? []).filter((r) => mode !== 'local' || !isRemoteRules(r)).flatMap((r) => ['--config', isRemoteRules(r) ? r : path.resolve(r)]),
@@ -95,8 +117,9 @@ export const MAX_REPORT_BYTES = 64 * 1024 * 1024;
 const GITLEAKS_DEFAULT_CONFIG = '[extend]\nuseDefault = true\n';
 
 export const EXTERNAL_TOOLS: ExternalTool[] = [
-  semgrepLike('semgrep'),
+  // opengrep first: when both are installed it is the one used (same rules, single static binary).
   semgrepLike('opengrep'),
+  semgrepLike('semgrep'),
   {
     name: 'gitleaks',
     unconfigured: () => null,
@@ -172,6 +195,8 @@ export async function runExternalTool(tool: ExternalTool, dir: string, cfg: Stat
     let ran = 0;
     let failed = 0;
     const queue: (string | undefined)[] = tool.modes?.({ hasGit, cfg }) ?? [undefined];
+    const startNote = tool.startNote?.(cfg);
+    if (startNote) notes.push(startNote);
     for (let i = 0; i < queue.length; i++) {
       const mode = queue[i];
       const report = path.join(scratch.dir, `report-${i}.sarif`);
@@ -193,6 +218,7 @@ export async function runExternalTool(tool: ExternalTool, dir: string, cfg: Stat
           // Not a failure: the fallback scan stands in for this one.
           notes.push(fb.note);
           queue.push(fb.mode);
+          rememberFallback(tool.name);
           continue;
         }
         failed++;
@@ -214,6 +240,8 @@ export async function runExternalTool(tool: ExternalTool, dir: string, cfg: Stat
         continue;
       }
       ran++;
+      // The registry rules loaded again: later runs use them.
+      if (mode === undefined && tool.fallback) rememberFallback(tool.name, null);
       // The same secret found in the tree and in history is reported once (the history copy, with its commit, wins).
       for (const f of parsed.findings) {
         const key = `${f.ruleId}\0${f.path}\0${f.startLine}`;

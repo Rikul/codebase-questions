@@ -112,6 +112,8 @@ export function runTool(bin: string, args: string[], opts: { cwd: string; env: R
 /** A scratch directory for one tool run (HOME, report files), removed by `dispose`. */
 export function scratchDir(): { dir: string; dispose: () => void } {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cq-static-'));
+  // toolEnv points XDG_CONFIG_HOME/XDG_CACHE_HOME here; opengrep exits at startup if they are missing.
+  for (const sub of ['.config', '.cache']) fs.mkdirSync(path.join(dir, sub));
   return { dir, dispose: () => fs.rmSync(dir, { recursive: true, force: true }) };
 }
 

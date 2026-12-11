@@ -62,7 +62,7 @@ export async function runStaticAnalysis(
   const patterns = patternFindings(files, facts, cfg.maxFindings);
   const findings: StaticFinding[] = [...patterns];
   const runs: StaticRun[] = [{ tool: 'patterns', status: 'ran', version: null, findings: patterns.length, note: 'built-in regex scan', durationMs: 0 }];
-  // semgrep and opengrep take the same rules: in auto mode only the first one installed runs.
+  // opengrep and semgrep take the same rules: in auto mode only the first one installed runs (opengrep, then semgrep).
   let grepChosen: string | null = null;
   const selected = selectTools(cfg.tools).filter(({ tool, requested }) => {
     if ((tool.name !== 'semgrep' && tool.name !== 'opengrep') || requested) return true;

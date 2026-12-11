@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import type { AgentStep, AgentStreamEvent, Explanation, ExplanationProse, ExplainEvent, ExplainRequest, ExplainTarget } from '@cq/shared';
+import type { AgentStep, AgentStreamEvent, Explanation, ExplanationProse, ExplainEvent, ExplainFacts, ExplainRequest, ExplainTarget } from '@cq/shared';
 import { ExplanationProseSchema, ExplanationSchema } from '@cq/shared';
 import type { DB } from '../db/index.js';
 import type { AgentEvent, ToolCaller } from '../llm/agent.js';
@@ -254,7 +254,7 @@ async function scriptedBase(call: ToolCaller, target: ExplainTarget, symbol: Sym
       what: `\`${target.path}\` is ${role} (${info.lang ?? 'text'}, ${info.lines} lines). ${String(info.summary ?? '').replace(/^[\w-]+ file \(\d+ lines\)\.\s*/i, '').replace(/^(Entry point|Test file) \(\d+ lines\)\.\s*/, '')}`.trim(),
       howItFits: `${comp} ${files(links.callers)} file(s) use it and it imports ${info.imports.filter((i: any) => i.path).length} internal module(s) and ${info.imports.filter((i: any) => i.package).length} package(s).`.trim(),
       whenUsed: whenParts.join(' '),
-      contains: outline.slice(0, 40).map((s) => ({ name: s.parent ? `${s.parent}.${s.name}` : s.name, kind: s.kind, line: s.line, description: s.signature ?? '' })),
+      contains: staticContains(outline, target, symbol),
       gotchas: (info.securitySignals ?? []).slice(0, 5).map((s: any) => `Security-relevant pattern (${s.kind}) at line ${s.line}; review it.`),
     };
   }
@@ -270,12 +270,35 @@ async function scriptedBase(call: ToolCaller, target: ExplainTarget, symbol: Sym
       : `\`${name}\` is a ${target.symbolKind ?? 'symbol'} in \`${target.path}\`${sym ? ` [${target.path}:${sym.line}-${sym.endLine}]` : ''}${sym?.exported ? ', exported for use by other modules' : ''}.`,
     howItFits: `${comp} ${links.callers.length ? `It is used by ${links.callers.length} caller(s) in ${files(links.callers)} file(s)` : 'No static references were found outside its definition'}${links.callees.length ? ` and calls or uses ${links.callees.length} other definition(s) or package(s)` : ''}.`.trim(),
     whenUsed: [routeOf, callerSyms.length ? `It runs when ${callerSyms.map((s) => `\`${s}\``).join(', ')} run${callerSyms.length === 1 ? 's' : ''}.` : '', ...whenParts].filter(Boolean).join(' '),
-    contains: outline
-      .filter((s) => sym && s !== undefined && s.line > sym.line && s.endLine <= sym.endLine)
-      .slice(0, 20)
-      .map((s) => ({ name: s.name, kind: s.kind, line: s.line, description: s.signature ?? '' })),
+    contains: staticContains(outline, target, symbol),
     signature: sym?.signature ?? undefined,
     examples: links.callers.slice(0, 3).map((c) => ({ path: c.path, line: c.line, note: c.why })),
+  };
+}
+
+/** Definitions inside the target, from the parsers: a file's outline, a symbol's members, a selection's definitions. */
+function staticContains(outline: SymbolRow[], target: ExplainTarget, symbol: SymbolRow | undefined): Explanation['contains'] {
+  const row = (s: SymbolRow, qualify: boolean) => ({ name: qualify && s.parent ? `${s.parent}.${s.name}` : s.name, kind: s.kind, line: s.line, description: s.signature ?? '' });
+  if (target.kind === 'file') return outline.slice(0, 40).map((s) => row(s, true));
+  if (target.kind === 'snippet' && target.line) {
+    const [a, b] = [target.line, target.endLine ?? target.line];
+    return outline.filter((s) => s.line >= a && s.line <= b).slice(0, 20).map((s) => row(s, true));
+  }
+  if (!symbol) return [];
+  return outline.filter((s) => s.line > symbol.line && s.endLine <= symbol.endLine).slice(0, 20).map((s) => row(s, false));
+}
+
+/** Everything the panel can show before the model answers. */
+export function explainFacts(ix: RepoIndex, target: ExplainTarget, symbol: SymbolRow | undefined, links: Links): ExplainFacts {
+  const summary = target.kind === 'file' ? (ix.fileRow(target.path)?.summary as string | null) ?? undefined : undefined;
+  return {
+    contains: staticContains(ix.symbols(target.path), target, symbol),
+    callers: links.callers,
+    callees: links.callees,
+    paths: links.paths,
+    pathsNote: links.pathsNote,
+    signature: target.kind === 'symbol' ? symbol?.signature ?? undefined : undefined,
+    summary: summary || undefined,
   };
 }
 
@@ -290,6 +313,9 @@ export async function explain(
   const ix = new RepoIndex(db, repoId, embeddings);
   const { target, symbol } = resolveTarget(ix, req);
   emit({ type: 'target', target });
+  // Callers and callees come from the static call graph, so they are shown before the model (or the cache) answers.
+  const links = staticLinks(ix, target, symbol);
+  emit({ type: 'facts', facts: explainFacts(ix, target, symbol, links) });
   const file = ix.fileRow(target.path);
   const key = cacheKey(target, req.snippet?.text);
   // Cache version: file content plus the newest indexed commit, so re-analysis with new history invalidates it.
@@ -301,14 +327,12 @@ export async function explain(
       const parsed = ExplanationSchema.safeParse(JSON.parse(hit.content));
       if (parsed.success) {
         // Callers and callees are static facts: always the current call graph, even for a cached explanation.
-        const links = staticLinks(ix, target, symbol);
         const explanation = cleanExplanation(ix, { ...parsed.data, callers: links.callers, callees: links.callees });
         return void emit({ type: 'result', explanation, cached: true, createdAt: hit.created_at });
       }
     }
   }
-  // Callers and callees come from the static call graph; the model writes the prose around them.
-  const links = staticLinks(ix, target, symbol);
+  // The model writes the prose around the static links.
   const run = await agentWithFallback(
     llm,
     {

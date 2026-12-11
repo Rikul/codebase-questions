@@ -331,9 +331,26 @@ export interface ExplainTarget {
   endLine?: number;
 }
 
+/**
+ * What the explainer knows without the model: sent before the model starts (and before a cached
+ * explanation), so the panel can show structure, callers and callees at once.
+ */
+export interface ExplainFacts {
+  contains: Explanation['contains'];
+  callers: Explanation['callers'];
+  callees: Explanation['callees'];
+  /** Call chains from routes and entry points down to the target. */
+  paths: string[];
+  pathsNote?: string;
+  signature?: string;
+  /** The file's stored one-line summary, for files. */
+  summary?: string;
+}
+
 export type ExplainEvent =
   | AgentStreamEvent
   | { type: 'target'; target: ExplainTarget }
+  | { type: 'facts'; facts: ExplainFacts }
   | { type: 'result'; explanation: Explanation; cached: boolean; createdAt: string };
 
 // ---------- "Ask the diagram" ----------

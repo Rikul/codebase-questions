@@ -175,6 +175,17 @@ describe('call graph tools', () => {
     expect(queries).toBeLessThanOrEqual(400);
   });
 
+  it('reads at most a fixed number of caller rows, most certain first', () => {
+    const mem = openDb(':memory:');
+    mem.prepare(`INSERT INTO repos (id, name, url, status) VALUES ('c', 'c', 'https://x/c', 'ready')`).run();
+    const ins = mem.prepare(`INSERT INTO refs (repo_id, path, line, name, kind, from_symbol, from_line, target_path, target_line, target_symbol, confidence) VALUES ('c', ?, ?, 'log', 'call', ?, ?, 'util.ts', 1, 'log', ?)`);
+    for (let i = 0; i < 1200; i++) ins.run(`a${String(i).padStart(4, '0')}.ts`, 2, `f${i}`, 1, 'name-only');
+    ins.run('zz.ts', 5, 'main', 3, 'typed');
+    const r = new CallGraph(new RepoIndex(mem, 'c')).callers({ path: 'util.ts', name: 'log', kind: 'function', line: 1, endLine: 3 }, 10);
+    expect(r.truncated).toBe(true);
+    expect(r.callers[0]).toMatchObject({ caller: { path: 'zz.ts' }, confidence: 'typed' });
+  });
+
   it('asks for a name or path when trace_flow gets neither', () => {
     expect(tools().get('trace_flow')!.schema.safeParse({}).success).toBe(false);
     expect(tools().get('trace_flow')!.schema.safeParse({ path: 'src/index.ts' }).success).toBe(true);

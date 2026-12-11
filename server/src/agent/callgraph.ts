@@ -49,6 +49,8 @@ const CONTAINER = new Set(['class', 'type', 'module', 'enum']);
 const CTOR_NAMES = new Set(['__init__', '__new__', '__post_init__', 'initialize', '__construct', 'constructor', 'init']);
 /** Functions a program starts at. */
 const MAIN_NAMES = new Set(['main', 'Main']);
+/** Most reference rows read for one target's callers (most certain first). */
+const MAX_CALLER_ROWS = 1000;
 const RANK: Record<string, number> = { typed: 0, local: 1, member: 2, import: 3, unique: 4, external: 5, 'name-only': 6 };
 const label = (n: SymbolNode) => (n.topLevel ? `(top level of ${n.path})` : n.name);
 const at = (n: SymbolNode) => (n.topLevel ? n.path : `${n.path}:${n.line}${n.endLine > n.line ? `-${n.endLine}` : ''}`);
@@ -148,11 +150,14 @@ export class CallGraph {
   }
 
   /** Who calls or uses a symbol, grouped by the calling symbol. */
-  callers(target: SymbolNode, limit = 40): { callers: Caller[]; total: number } {
+  callers(target: SymbolNode, limit = 40): { callers: Caller[]; total: number; truncated?: boolean } {
     if (target.topLevel) return { callers: this.ix.importers(target.path).map((i) => ({ caller: this.topLevel(i.path), sites: [{ path: i.path, line: i.line, kind: 'import', code: this.lineAt(i.path, i.line) }], confidence: 'import' })), total: 0 };
     const rows = this.db
-      .prepare(`SELECT path, line, kind, from_symbol, from_line, confidence FROM refs WHERE repo_id=? AND target_path=? AND target_line=? AND kind != 'import' ORDER BY path, line`)
-      .all(this.repoId, target.path, target.line) as any[];
+      .prepare(
+        `SELECT path, line, kind, from_symbol, from_line, confidence FROM refs WHERE repo_id=? AND target_path=? AND target_line=? AND kind != 'import'
+         ORDER BY CASE confidence WHEN 'typed' THEN 0 WHEN 'local' THEN 1 WHEN 'member' THEN 2 WHEN 'import' THEN 3 WHEN 'unique' THEN 4 WHEN 'external' THEN 5 ELSE 6 END, path, line LIMIT ?`,
+      )
+      .all(this.repoId, target.path, target.line, MAX_CALLER_ROWS) as any[];
     const groups = new Map<string, Caller>();
     for (const r of rows) {
       // A symbol's own definition line and its body's self-references are not callers.
@@ -164,7 +169,8 @@ export class CallGraph {
       if ((RANK[r.confidence] ?? 9) < (RANK[g.confidence] ?? 9)) g.confidence = r.confidence;
     }
     const all = [...groups.values()].sort((a, b) => (RANK[a.confidence] ?? 9) - (RANK[b.confidence] ?? 9) || a.caller.path.localeCompare(b.caller.path));
-    return { callers: all.slice(0, limit), total: all.length };
+    // At the row cap the total is a lower bound: a widely used helper is not read in full on every query.
+    return { callers: all.slice(0, limit), total: all.length, truncated: rows.length >= MAX_CALLER_ROWS };
   }
 
   /**
@@ -241,7 +247,7 @@ export class CallGraph {
       if (level > depth) return;
       const pad = '  '.repeat(level);
       if (direction === 'callers') {
-        const { callers, total } = this.callers(n, 25);
+        const { callers, total, truncated: more } = this.callers(n, 25);
         for (const c of callers) {
           if (count >= maxNodes) return void (truncated = true);
           count++;
@@ -254,7 +260,7 @@ export class CallGraph {
             walk(c.caller, level + 1);
           }
         }
-        if (total > callers.length) lines.push(`${pad}… ${total - callers.length} more caller(s)`);
+        if (total > callers.length || more) lines.push(`${pad}… ${total - callers.length}${more ? '+' : ''} more caller(s)`);
       } else {
         // Reaching a class means constructing it: follow its constructor, not every method.
         for (const c of this.callees(n, 60, n !== root && CONTAINER.has(n.kind)).filter((x) => this.isCallEdge(x) || (x.package && x.kind === 'call'))) {

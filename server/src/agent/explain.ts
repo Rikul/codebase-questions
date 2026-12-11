@@ -113,15 +113,15 @@ export function staticLinks(ix: RepoIndex, target: ExplainTarget, symbol: Symbol
   // A file (or a selection outside any symbol): uses of its definitions from other files, and what it uses elsewhere.
   const file = g.resolve(undefined, target.path);
   const callers: Explanation['callers'] = [];
-  const byCaller = new Map<string, { path: string; line: number; symbol: string | null; names: Set<string>; code: string }>();
+  const byCaller = new Map<string, { path: string; line: number; symbol: string | null; names: Set<string> }>();
   for (const r of ix.db
-    .prepare(`SELECT path, line, name, from_symbol, kind FROM refs WHERE repo_id=? AND target_path=? AND path != ? AND kind != 'import' ORDER BY path, line`)
+    .prepare(`SELECT path, line, name, from_symbol, kind FROM refs WHERE repo_id=? AND target_path=? AND path != ? AND kind != 'import' ORDER BY path, line LIMIT 1000`)
     .all(ix.repoId, target.path, target.path) as any[]) {
     const k = `${r.path}|${r.from_symbol ?? ''}`;
-    const e = byCaller.get(k) ?? byCaller.set(k, { path: r.path, line: r.line, symbol: r.from_symbol, names: new Set(), code: ix.lineAt(r.path, r.line) }).get(k)!;
+    const e = byCaller.get(k) ?? byCaller.set(k, { path: r.path, line: r.line, symbol: r.from_symbol, names: new Set() }).get(k)!;
     e.names.add(r.name);
   }
-  for (const e of [...byCaller.values()].slice(0, MAX_LINKS)) callers.push({ path: e.path, line: e.line, symbol: e.symbol ?? undefined, why: `uses ${[...e.names].slice(0, 4).map((n) => `\`${n}\``).join(', ')}: \`${e.code}\`` });
+  for (const e of [...byCaller.values()].slice(0, MAX_LINKS)) callers.push({ path: e.path, line: e.line, symbol: e.symbol ?? undefined, why: `uses ${[...e.names].slice(0, 4).map((n) => `\`${n}\``).join(', ')}: \`${ix.lineAt(e.path, e.line)}\`` });
   for (const i of ix.importers(target.path)) if (callers.length < MAX_LINKS && !callers.some((c) => c.path === i.path)) callers.push({ path: i.path, line: i.line, why: 'imports this file' });
   const range: [number, number] | undefined = target.kind === 'snippet' && target.line ? [target.line, target.endLine ?? target.line] : undefined;
   const callees: Explanation['callees'] = [];

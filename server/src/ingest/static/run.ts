@@ -7,7 +7,16 @@ import path from 'node:path';
 /** Find an executable on PATH (no shell, no `which`). */
 export function findBinary(name: string, envPath = process.env.PATH ?? ''): string | null {
   // On Windows the binaries carry an extension (gitleaks.exe), listed in PATHEXT.
-  const exts = process.platform === 'win32' ? ['', ...(process.env.PATHEXT ?? '.EXE;.CMD;.BAT').split(';').filter(Boolean).map((e) => e.toLowerCase())] : [''];
+  const exts =
+    process.platform === 'win32'
+      ? [
+          '',
+          ...(process.env.PATHEXT ?? '.EXE;.CMD;.BAT')
+            .split(';')
+            .filter(Boolean)
+            .map((e) => e.toLowerCase()),
+        ]
+      : [''];
   for (const dir of envPath.split(path.delimiter)) {
     if (!dir || !path.isAbsolute(dir)) continue;
     for (const ext of exts) {
@@ -49,7 +58,11 @@ export interface ToolResult {
  * Run a tool with a fixed argument list (no shell). A non-zero exit is returned, not thrown:
  * these tools exit non-zero to say they found something. Timeouts and spawn failures throw.
  */
-export function runTool(bin: string, args: string[], opts: { cwd: string; env: Record<string, string>; timeoutMs: number; maxBuffer?: number }): Promise<ToolResult> {
+export function runTool(
+  bin: string,
+  args: string[],
+  opts: { cwd: string; env: Record<string, string>; timeoutMs: number; maxBuffer?: number },
+): Promise<ToolResult> {
   const maxBuffer = opts.maxBuffer ?? 16 * 1024 * 1024;
   return new Promise((resolve, reject) => {
     // Its own process group, so a timeout can stop everything the tool started (semgrep workers, git).

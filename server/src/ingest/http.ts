@@ -42,7 +42,8 @@ export function linkHttpCalls(facts: Map<string, FileFacts>): HttpLink[] {
   const routes: { path: string; line: number; method: string; route: string; segs: string[] }[] = [];
   for (const [path, fx] of facts) {
     if (fx.isTest) continue;
-    for (const r of fx.routes) if (r.method !== 'USE' && r.path.startsWith('/')) routes.push({ path, line: r.line, method: r.method, route: r.path, segs: pathSegments(r.path) });
+    for (const r of fx.routes)
+      if (r.method !== 'USE' && r.path.startsWith('/')) routes.push({ path, line: r.line, method: r.method, route: r.path, segs: pathSegments(r.path) });
   }
   if (!routes.length) return [];
   const links: HttpLink[] = [];

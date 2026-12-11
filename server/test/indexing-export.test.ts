@@ -21,7 +21,18 @@ it('exports the source of files left out of search, so an import can still open 
   fs.writeFileSync(path.join(dir, 'src/locales/en.json'), '{"greeting": "Hello"}\n');
   fs.writeFileSync(path.join(dir, 'src/locales/fr.json'), '{"greeting": "Bonjour"}\n');
   let review: Promise<void> = Promise.resolve();
-  await analyzeDirectory(db, new MockProvider(), null, 'exp', dir, () => undefined, () => undefined, null, () => undefined, (r) => (review = r));
+  await analyzeDirectory(
+    db,
+    new MockProvider(),
+    null,
+    'exp',
+    dir,
+    () => undefined,
+    () => undefined,
+    null,
+    () => undefined,
+    (r) => (review = r),
+  );
   await review;
   expect(db.prepare(`SELECT searchable FROM chunks WHERE repo_id='exp' AND path='src/locales/fr.json'`).get()).toEqual({ searchable: 0 });
 
@@ -44,7 +55,18 @@ it('keeps summaries of left-out files out of search when importing an export wit
   fs.writeFileSync(path.join(dir, 'src/locales/en.json'), '{"greeting": "Hello"}\n');
   fs.writeFileSync(path.join(dir, 'src/locales/fr.json'), '{"greeting": "Bonjour"}\n');
   let review: Promise<void> = Promise.resolve();
-  await analyzeDirectory(db, new MockProvider(), null, 'nos', dir, () => undefined, () => undefined, null, () => undefined, (r) => (review = r));
+  await analyzeDirectory(
+    db,
+    new MockProvider(),
+    null,
+    'nos',
+    dir,
+    () => undefined,
+    () => undefined,
+    null,
+    () => undefined,
+    (r) => (review = r),
+  );
   await review;
   db.prepare(`UPDATE files SET summary='French strings zzfrench' WHERE repo_id='nos' AND path='src/locales/fr.json'`).run();
   db.prepare(`UPDATE files SET summary='English strings zzenglish' WHERE repo_id='nos' AND path='src/locales/en.json'`).run();

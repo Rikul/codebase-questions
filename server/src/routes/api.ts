@@ -55,9 +55,12 @@ async function streamTask(res: Response, task: (emit: (e: unknown) => void, isCl
   let closed = false;
   res.on('close', () => (closed = true));
   try {
-    await task((e) => {
-      if (!closed) send(e);
-    }, () => closed);
+    await task(
+      (e) => {
+        if (!closed) send(e);
+      },
+      () => closed,
+    );
   } catch (err) {
     if (!closed) send({ type: 'error', message: (err as Error).message });
   }
@@ -142,11 +145,16 @@ export function apiRouter(db: DB, llm: LLMProvider, embeddings: EmbeddingProvide
     (req, res, next) => {
       const len = Number(req.headers['content-length']);
       if (!len) return void res.status(411).json({ error: 'Upload size is missing (Content-Length).' });
-      if (len > maxUploadBytes) return void res.status(413).json({ error: `The upload is ${(len / 1024 / 1024).toFixed(0)} MB, over the limit of ${config.ingest.maxUploadMb} MB (MAX_UPLOAD_MB).` });
+      if (len > maxUploadBytes)
+        return void res
+          .status(413)
+          .json({ error: `The upload is ${(len / 1024 / 1024).toFixed(0)} MB, over the limit of ${config.ingest.maxUploadMb} MB (MAX_UPLOAD_MB).` });
       sourceUpload(req, res, (err?: unknown) => {
         if (!err) return next();
         const code = (err as { code?: string }).code;
-        res.status(code === 'LIMIT_FILE_SIZE' ? 413 : 400).json({ error: code === 'LIMIT_FILE_COUNT' ? 'The folder has too many files.' : (err as Error).message });
+        res
+          .status(code === 'LIMIT_FILE_SIZE' ? 413 : 400)
+          .json({ error: code === 'LIMIT_FILE_COUNT' ? 'The folder has too many files.' : (err as Error).message });
       });
     },
     async (req, res) => {
@@ -165,7 +173,9 @@ export function apiRouter(db: DB, llm: LLMProvider, embeddings: EmbeddingProvide
         let created;
         if (zip) {
           if (!/\.zip$/i.test(zip.originalname) && (zip.buffer.length < 4 || zip.buffer.readUInt32LE(0) !== 0x04034b50)) throw new Error('Upload a .zip file.');
-          created = await createUploadRepo(db, named || zip.originalname.replace(/\.zip$/i, ''), zip.originalname, (dir) => extractZip(zip.buffer, dir, limits));
+          created = await createUploadRepo(db, named || zip.originalname.replace(/\.zip$/i, ''), zip.originalname, (dir) =>
+            extractZip(zip.buffer, dir, limits),
+          );
         } else if (folder.length) {
           let paths: unknown;
           try {
@@ -173,7 +183,8 @@ export function apiRouter(db: DB, llm: LLMProvider, embeddings: EmbeddingProvide
           } catch {
             paths = null;
           }
-          if (!Array.isArray(paths) || paths.length !== folder.length || !paths.every((p) => typeof p === 'string')) throw new Error('Each uploaded file needs its relative path (send `paths` as a JSON array).');
+          if (!Array.isArray(paths) || paths.length !== folder.length || !paths.every((p) => typeof p === 'string'))
+            throw new Error('Each uploaded file needs its relative path (send `paths` as a JSON array).');
           const top = String(paths[0]).replace(/\\/g, '/').split('/').filter(Boolean)[0] ?? 'upload';
           const entries = folder.map((f, i) => ({ path: paths[i] as string, size: f.size, read: async () => f.buffer }));
           created = await createUploadRepo(db, named || top, `${top}/`, (dir) => writeEntries(entries, dir, limits));
@@ -206,7 +217,8 @@ export function apiRouter(db: DB, llm: LLMProvider, embeddings: EmbeddingProvide
     // Reclaim the space after responding, in small steps so other requests are not held up.
     const started = Date.now();
     compactDb(db).then(
-      ({ beforeMb, afterMb }) => log('info', 'db.compacted', { durationMs: Date.now() - started, beforeMb: Math.round(beforeMb), afterMb: Math.round(afterMb) }),
+      ({ beforeMb, afterMb }) =>
+        log('info', 'db.compacted', { durationMs: Date.now() - started, beforeMb: Math.round(beforeMb), afterMb: Math.round(afterMb) }),
       (err) => log('warn', 'db.compact.failed', errorDetails(err)),
     );
   });
@@ -214,10 +226,12 @@ export function apiRouter(db: DB, llm: LLMProvider, embeddings: EmbeddingProvide
   r.post('/repos/:id/reanalyze', (req, res) => {
     const row = getRepo(req, res);
     if (!row) return;
-    if (row.status === 'running' || row.status === 'queued' || row.status === 'enriching') return void res.status(409).json({ error: 'Analysis already in progress' });
+    if (row.status === 'running' || row.status === 'queued' || row.status === 'enriching')
+      return void res.status(409).json({ error: 'Analysis already in progress' });
     // A review in flight reads the index that re-analysis rebuilds. Starting a review checks the
     // status and registers the run in the same synchronous step, so this check and that one cannot interleave.
-    if (reviewRunning(row.id, null) || runningFileReviews(row.id).length) return void res.status(409).json({ error: 'A code review is running; re-analyze when it finishes.' });
+    if (reviewRunning(row.id, null) || runningFileReviews(row.id).length)
+      return void res.status(409).json({ error: 'A code review is running; re-analyze when it finishes.' });
     invalidateVectors(row.id);
     res.json({ jobId: enqueue(db, row.id) });
   });
@@ -226,7 +240,14 @@ export function apiRouter(db: DB, llm: LLMProvider, embeddings: EmbeddingProvide
     const job = db.prepare('SELECT * FROM jobs WHERE id=?').get(req.params.id) as any;
     if (!job) return void res.status(404).json({ error: 'Job not found' });
     const send = sse(res);
-    send({ jobId: job.id, stage: job.stage, message: job.message, progress: job.progress, done: job.status === 'done' || job.status === 'failed', error: job.error ?? undefined } satisfies JobEvent);
+    send({
+      jobId: job.id,
+      stage: job.stage,
+      message: job.message,
+      progress: job.progress,
+      done: job.status === 'done' || job.status === 'failed',
+      error: job.error ?? undefined,
+    } satisfies JobEvent);
     if (job.status === 'done' || job.status === 'failed') return void res.end();
     const on = (ev: JobEvent) => {
       send(ev);
@@ -253,7 +274,13 @@ export function apiRouter(db: DB, llm: LLMProvider, embeddings: EmbeddingProvide
     if (!c) return void res.status(404).json({ error: 'Component not found' });
     // A component's files include those of the components inside it.
     const ids = [...descendants(arch, c.id)];
-    const files = (db.prepare(`SELECT path, lang, lines, summary, json_extract(meta, '$.history') AS history FROM files WHERE repo_id=? AND json_extract(meta, '$.component') IN (${ids.map(() => '?').join(',')}) ORDER BY path`).all(req.params.id, ...ids) as any[]).slice(0, 300);
+    const files = (
+      db
+        .prepare(
+          `SELECT path, lang, lines, summary, json_extract(meta, '$.history') AS history FROM files WHERE repo_id=? AND json_extract(meta, '$.component') IN (${ids.map(() => '?').join(',')}) ORDER BY path`,
+        )
+        .all(req.params.id, ...ids) as any[]
+    ).slice(0, 300);
     for (const f of files) f.history = f.history ? JSON.parse(f.history) : null;
     const inside = new Set(ids);
     const incoming = arch.connections.filter((e) => inside.has(e.to) && !inside.has(e.from));
@@ -269,14 +296,14 @@ export function apiRouter(db: DB, llm: LLMProvider, embeddings: EmbeddingProvide
     // sends its expanded set (and the component it is drilled into) so the edge resolves exactly as
     // drawn; without them, use the default view.
     const ids = new Set(arch.components.map((c) => c.id));
-    const expanded =
-      typeof req.query.expanded === 'string'
-        ? new Set(req.query.expanded.split(',').filter((id) => ids.has(id)))
-        : defaultExpanded(arch);
+    const expanded = typeof req.query.expanded === 'string' ? new Set(req.query.expanded.split(',').filter((id) => ids.has(id))) : defaultExpanded(arch);
     const focus = typeof req.query.focus === 'string' && ids.has(req.query.focus) ? req.query.focus : null;
     const e = focusView(arch, focus, expanded).connections.find((x) => x.id === req.params.eid) ?? findConnection(arch, req.params.eid);
     if (!e) return void res.status(404).json({ error: 'Connection not found' });
-    const snippets = e.evidence.slice(0, 6).map((ev) => ({ ...snippet(db, req.params.id, ev.path, ev.startLine, ev.endLine), note: ev.note ?? null })).filter((s) => s.code != null);
+    const snippets = e.evidence
+      .slice(0, 6)
+      .map((ev) => ({ ...snippet(db, req.params.id, ev.path, ev.startLine, ev.endLine), note: ev.note ?? null }))
+      .filter((s) => s.code != null);
     res.json({ connection: e, from: arch.components.find((c) => c.id === e.from), to: arch.components.find((c) => c.id === e.to), snippets });
   });
 
@@ -284,11 +311,15 @@ export function apiRouter(db: DB, llm: LLMProvider, embeddings: EmbeddingProvide
   r.get('/repos/:id/graph', (req, res) => {
     if (!getRepo(req, res)) return;
     const scope = typeof req.query.scope === 'string' ? req.query.scope : null;
-    const files = db.prepare(`SELECT path, lang, lines, summary, json_extract(meta, '$.component') AS component FROM files WHERE repo_id=?`).all(req.params.id) as any[];
+    const files = db
+      .prepare(`SELECT path, lang, lines, summary, json_extract(meta, '$.component') AS component FROM files WHERE repo_id=?`)
+      .all(req.params.id) as any[];
     // A component's scope includes the components nested inside it.
     const scopeIds = scope ? descendants(getArchitecture(db, req.params.id), scope) : null;
     const inScope = new Set(files.filter((f) => !scopeIds || scopeIds.has(f.component)).map((f) => f.path));
-    const edges = (db.prepare(`SELECT src, dst, kind, line FROM file_edges WHERE repo_id=? AND kind='import'`).all(req.params.id) as any[]).filter((e) => inScope.has(e.src) || inScope.has(e.dst));
+    const edges = (db.prepare(`SELECT src, dst, kind, line FROM file_edges WHERE repo_id=? AND kind='import'`).all(req.params.id) as any[]).filter(
+      (e) => inScope.has(e.src) || inScope.has(e.dst),
+    );
     const touched = new Set([...inScope, ...edges.flatMap((e) => [e.src, e.dst])]);
     const nodes = files.filter((f) => touched.has(f.path)).slice(0, 400);
     const ids = new Set(nodes.map((n) => n.path));
@@ -301,14 +332,26 @@ export function apiRouter(db: DB, llm: LLMProvider, embeddings: EmbeddingProvide
   r.get('/repos/:id/insights', (req, res) => {
     if (!getRepo(req, res)) return;
     const cat = CategorySchema.safeParse(req.query.category);
-    const rows = (cat.success
-      ? db.prepare('SELECT * FROM insights WHERE repo_id=? AND category=? ORDER BY position').all(req.params.id, cat.data)
-      : db.prepare('SELECT * FROM insights WHERE repo_id=? ORDER BY position').all(req.params.id)) as any[];
-    const questions = (cat.success
-      ? db.prepare('SELECT category, question FROM suggested_questions WHERE repo_id=? AND category=?').all(req.params.id, cat.data)
-      : db.prepare('SELECT category, question FROM suggested_questions WHERE repo_id=?').all(req.params.id)) as any[];
+    const rows = (
+      cat.success
+        ? db.prepare('SELECT * FROM insights WHERE repo_id=? AND category=? ORDER BY position').all(req.params.id, cat.data)
+        : db.prepare('SELECT * FROM insights WHERE repo_id=? ORDER BY position').all(req.params.id)
+    ) as any[];
+    const questions = (
+      cat.success
+        ? db.prepare('SELECT category, question FROM suggested_questions WHERE repo_id=? AND category=?').all(req.params.id, cat.data)
+        : db.prepare('SELECT category, question FROM suggested_questions WHERE repo_id=?').all(req.params.id)
+    ) as any[];
     res.json({
-      insights: rows.map((i) => ({ id: i.id, category: i.category, kind: i.kind, title: i.title, bodyMd: i.body_md, severity: i.severity ?? undefined, refs: json(i.refs, []) })),
+      insights: rows.map((i) => ({
+        id: i.id,
+        category: i.category,
+        kind: i.kind,
+        title: i.title,
+        bodyMd: i.body_md,
+        severity: i.severity ?? undefined,
+        refs: json(i.refs, []),
+      })),
       questions,
     });
   });
@@ -326,7 +369,9 @@ export function apiRouter(db: DB, llm: LLMProvider, embeddings: EmbeddingProvide
     const content = fileContent(db, req.params.id, p);
     if (content == null) return void res.status(404).json({ error: 'File not found' });
     const meta = db.prepare('SELECT lang, summary, meta FROM files WHERE repo_id=? AND path=?').get(req.params.id, p) as any;
-    const symbols = db.prepare('SELECT name, kind, line, end_line AS endLine, exported, parent, signature FROM symbols WHERE repo_id=? AND path=? ORDER BY line').all(req.params.id, p);
+    const symbols = db
+      .prepare('SELECT name, kind, line, end_line AS endLine, exported, parent, signature FROM symbols WHERE repo_id=? AND path=? ORDER BY line')
+      .all(req.params.id, p);
     const importsOut = db.prepare(`SELECT dst AS path, line FROM file_edges WHERE repo_id=? AND src=?`).all(req.params.id, p);
     const importedBy = db.prepare(`SELECT src AS path, line FROM file_edges WHERE repo_id=? AND dst=?`).all(req.params.id, p);
     res.json({ path: p, lang: meta.lang, summary: meta.summary, meta: json(meta.meta, {}), content, symbols, imports: importsOut, importedBy });
@@ -392,7 +437,9 @@ export function apiRouter(db: DB, llm: LLMProvider, embeddings: EmbeddingProvide
   r.get('/repos/:id/explanations', (req, res) => {
     if (!getRepo(req, res)) return;
     const p = typeof req.query.path === 'string' ? req.query.path : '';
-    const rows = db.prepare(`SELECT key, created_at FROM explanations WHERE repo_id=? AND (key = ? OR key LIKE ?)`).all(req.params.id, `file:${p}`, `sym:${p}#%`) as any[];
+    const rows = db
+      .prepare(`SELECT key, created_at FROM explanations WHERE repo_id=? AND (key = ? OR key LIKE ?)`)
+      .all(req.params.id, `file:${p}`, `sym:${p}#%`) as any[];
     res.json(rows.map((r) => ({ key: r.key, createdAt: r.created_at })));
   });
 
@@ -435,7 +482,8 @@ export function apiRouter(db: DB, llm: LLMProvider, embeddings: EmbeddingProvide
     if (!parsed.success) return void res.status(400).json({ error: parsed.error.issues[0].message });
     // While analysis runs the index is being rebuilt, so a review would see partial data (and a full
     // review started now would later be adopted by the pipeline as the review of the new analysis).
-    if (row.status === 'running' || row.status === 'queued') return void res.status(409).json({ error: 'Analysis is in progress; review the code once it finishes.' });
+    if (row.status === 'running' || row.status === 'queued')
+      return void res.status(409).json({ error: 'Analysis is in progress; review the code once it finishes.' });
     await streamTask(res, (emit) => streamReview(db, llm, embeddings, row.id, parsed.data, emit));
   });
 
@@ -458,28 +506,65 @@ export function apiRouter(db: DB, llm: LLMProvider, embeddings: EmbeddingProvide
       res.status(400).json({ error: (err as Error).message });
     }
   };
-  r.get('/repos/:id/history/file', guard((req) => fileHistory(db, req.params.id as string, new RepoIndex(db, req.params.id as string).requireFile(String(req.query.path ?? '')))));
-  r.get('/repos/:id/history/symbol', guard((req) => symbolHistory(db, req.params.id as string, { path: String(req.query.path ?? ''), name: qs(req.query.name), line: qn(req.query.line), start: qn(req.query.start), end: qn(req.query.end) })));
-  r.get('/repos/:id/history/summary', guard((req) => repoHistorySummary(db, req.params.id as string) ?? { available: false, reason: 'No git history' }));
-  r.get('/repos/:id/blame', guard((req) => blame(db, req.params.id as string, String(req.query.path ?? ''), qn(req.query.start), qn(req.query.end))));
+  r.get(
+    '/repos/:id/history/file',
+    guard((req) => fileHistory(db, req.params.id as string, new RepoIndex(db, req.params.id as string).requireFile(String(req.query.path ?? '')))),
+  );
+  r.get(
+    '/repos/:id/history/symbol',
+    guard((req) =>
+      symbolHistory(db, req.params.id as string, {
+        path: String(req.query.path ?? ''),
+        name: qs(req.query.name),
+        line: qn(req.query.line),
+        start: qn(req.query.start),
+        end: qn(req.query.end),
+      }),
+    ),
+  );
+  r.get(
+    '/repos/:id/history/summary',
+    guard((req) => repoHistorySummary(db, req.params.id as string) ?? { available: false, reason: 'No git history' }),
+  );
+  r.get(
+    '/repos/:id/blame',
+    guard((req) => blame(db, req.params.id as string, String(req.query.path ?? ''), qn(req.query.start), qn(req.query.end))),
+  );
   // Repository tab: size/language/history statistics and the filterable commit list.
-  r.get('/repos/:id/repository/stats', guard((req) => repoStats(db, req.params.id as string)));
-  const list = (v: unknown) => (typeof v === 'string' && v ? v.split(',').map((s) => s.trim()).filter(Boolean) : undefined);
-  r.get('/repos/:id/commits', guard((req) => listCommits(db, req.params.id as string, {
-    types: list(req.query.type) as CommitType[] | undefined,
-    sizes: list(req.query.size) as SizeBucket[] | undefined,
-    minLines: qn(req.query.min),
-    maxLines: qn(req.query.max),
-    q: qs(req.query.q)?.slice(0, 200),
-    author: qs(req.query.author),
-    path: qs(req.query.path),
-    since: qs(req.query.since),
-    until: qs(req.query.until),
-    sort: req.query.sort === 'largest' || req.query.sort === 'oldest' ? req.query.sort : 'newest',
-    limit: qn(req.query.limit),
-    offset: qn(req.query.offset),
-  })));
-  r.get('/repos/:id/commits/:sha', guard((req) => commitDetails(db, req.params.id as string, req.params.sha as string, qs(req.query.path))));
+  r.get(
+    '/repos/:id/repository/stats',
+    guard((req) => repoStats(db, req.params.id as string)),
+  );
+  const list = (v: unknown) =>
+    typeof v === 'string' && v
+      ? v
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean)
+      : undefined;
+  r.get(
+    '/repos/:id/commits',
+    guard((req) =>
+      listCommits(db, req.params.id as string, {
+        types: list(req.query.type) as CommitType[] | undefined,
+        sizes: list(req.query.size) as SizeBucket[] | undefined,
+        minLines: qn(req.query.min),
+        maxLines: qn(req.query.max),
+        q: qs(req.query.q)?.slice(0, 200),
+        author: qs(req.query.author),
+        path: qs(req.query.path),
+        since: qs(req.query.since),
+        until: qs(req.query.until),
+        sort: req.query.sort === 'largest' || req.query.sort === 'oldest' ? req.query.sort : 'newest',
+        limit: qn(req.query.limit),
+        offset: qn(req.query.offset),
+      }),
+    ),
+  );
+  r.get(
+    '/repos/:id/commits/:sha',
+    guard((req) => commitDetails(db, req.params.id as string, req.params.sha as string, qs(req.query.path))),
+  );
 
   r.get('/repos/:id/export', (req, res) => {
     const row = getRepo(req, res);

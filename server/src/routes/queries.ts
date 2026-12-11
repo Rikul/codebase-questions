@@ -107,7 +107,15 @@ export interface StaticFindingFilter {
 
 function staticRow(r: any): StaticFinding & { id: number } {
   return {
-    id: r.id, tool: r.tool, ruleId: r.rule_id, severity: r.severity, kind: r.kind, path: r.path, startLine: r.start_line, endLine: r.end_line, message: r.message,
+    id: r.id,
+    tool: r.tool,
+    ruleId: r.rule_id,
+    severity: r.severity,
+    kind: r.kind,
+    path: r.path,
+    startLine: r.start_line,
+    endLine: r.end_line,
+    message: r.message,
     ...(r.extra ? { extra: json<Record<string, unknown>>(r.extra, {}) } : {}),
   };
 }
@@ -116,26 +124,33 @@ function staticRow(r: any): StaticFinding & { id: number } {
 export function staticFindings(db: DB, repoId: string, filter: StaticFindingFilter = {}): StaticFindingList {
   const where = ['repo_id = ?'];
   const args: unknown[] = [repoId];
-  if (filter.path) where.push('path = ?'), args.push(filter.path);
+  if (filter.path) (where.push('path = ?'), args.push(filter.path));
   // SQLite measures the prefix itself: JS lengths count UTF-16 units, SQLite counts characters.
-  if (filter.prefix) where.push(`substr(path, 1, length(?)) = ?`), args.push(filter.prefix, filter.prefix);
+  if (filter.prefix) (where.push(`substr(path, 1, length(?)) = ?`), args.push(filter.prefix, filter.prefix));
   if (filter.scope) {
     const s = filter.scope.replace(/\/+$/, '');
-    where.push(`(path = ? OR substr(path, 1, length(?)) = ?)`), args.push(s, `${s}/`, `${s}/`);
+    (where.push(`(path = ? OR substr(path, 1, length(?)) = ?)`), args.push(s, `${s}/`, `${s}/`));
   }
-  if (filter.tool) where.push('tool = ?'), args.push(filter.tool);
-  if (filter.kind) where.push('kind = ?'), args.push(filter.kind);
+  if (filter.tool) (where.push('tool = ?'), args.push(filter.tool));
+  if (filter.kind) (where.push('kind = ?'), args.push(filter.kind));
   if (filter.toolsOnly) where.push(`tool <> 'patterns'`);
-  if (filter.minSeverity) where.push(`${SEV_ORDER} <= ?`), args.push(REVIEW_SEVERITIES.indexOf(filter.minSeverity));
+  if (filter.minSeverity) (where.push(`${SEV_ORDER} <= ?`), args.push(REVIEW_SEVERITIES.indexOf(filter.minSeverity)));
   const sql = `FROM static_findings WHERE ${where.join(' AND ')}`;
   const total = (db.prepare(`SELECT count(*) AS n ${sql}`).get(...args) as { n: number }).n;
-  const rows = db.prepare(`SELECT * ${sql} ORDER BY ${SEV_ORDER}, path, start_line, id LIMIT ? OFFSET ?`).all(...args, Math.max(1, Math.min(filter.limit ?? 2000, 5000)), Math.max(0, filter.offset ?? 0)) as any[];
+  const rows = db
+    .prepare(`SELECT * ${sql} ORDER BY ${SEV_ORDER}, path, start_line, id LIMIT ? OFFSET ?`)
+    .all(...args, Math.max(1, Math.min(filter.limit ?? 2000, 5000)), Math.max(0, filter.offset ?? 0)) as any[];
   return { findings: rows.map(staticRow), runs: staticRuns(db, repoId), total };
 }
 
 export function staticRuns(db: DB, repoId: string): StaticRun[] {
   return (db.prepare('SELECT * FROM static_runs WHERE repo_id=? ORDER BY tool').all(repoId) as any[]).map((r) => ({
-    tool: r.tool, status: r.status, version: r.version, findings: r.findings, note: r.note, durationMs: r.duration_ms,
+    tool: r.tool,
+    status: r.status,
+    version: r.version,
+    findings: r.findings,
+    note: r.note,
+    durationMs: r.duration_ms,
   }));
 }
 
@@ -157,8 +172,11 @@ export function saveStaticFindings(db: DB, repoId: string, findings: StaticFindi
   db.transaction(() => {
     db.prepare('DELETE FROM static_findings WHERE repo_id=?').run(repoId);
     db.prepare('DELETE FROM static_runs WHERE repo_id=?').run(repoId);
-    const insF = db.prepare('INSERT INTO static_findings (repo_id, tool, rule_id, severity, kind, path, start_line, end_line, message, extra) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
-    for (const f of findings) insF.run(repoId, f.tool, f.ruleId, f.severity, f.kind, f.path, f.startLine ?? null, f.endLine ?? null, f.message, cleanExtra(f.extra));
+    const insF = db.prepare(
+      'INSERT INTO static_findings (repo_id, tool, rule_id, severity, kind, path, start_line, end_line, message, extra) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    );
+    for (const f of findings)
+      insF.run(repoId, f.tool, f.ruleId, f.severity, f.kind, f.path, f.startLine ?? null, f.endLine ?? null, f.message, cleanExtra(f.extra));
     const insR = db.prepare('INSERT OR REPLACE INTO static_runs (repo_id, tool, status, version, findings, note, duration_ms) VALUES (?, ?, ?, ?, ?, ?, ?)');
     for (const r of runs) insR.run(repoId, r.tool, r.status, r.version ?? null, r.findings, r.note ?? null, r.durationMs ?? null);
   })();

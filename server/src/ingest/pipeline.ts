@@ -77,7 +77,11 @@ export async function createUploadRepo(
   source: string,
   fill: (dir: string) => Promise<UploadResult>,
 ): Promise<{ repoId: string; jobId: string; files: number; warnings: string[] }> {
-  const clean = name.replace(/[^\w.-]+/g, '-').replace(/^[-.]+|[-.]+$/g, '').slice(0, 80) || 'upload';
+  const clean =
+    name
+      .replace(/[^\w.-]+/g, '-')
+      .replace(/^[-.]+|[-.]+$/g, '')
+      .slice(0, 80) || 'upload';
   const repoId = newRepoId(clean);
   const dir = repoDir(repoId);
   let result: UploadResult;
@@ -138,7 +142,8 @@ function emitter(db: DB, jobId: string) {
     if (stage !== lastStage) {
       // A stage only ends in failure when the next event is the job's 'failed' event, so the outcome of
       // `lastStage` is decided by the incoming `stage`.
-      if (lastStage) log('info', 'analysis.stage.finished', { stage: lastStage, durationMs: now - stageStarted, outcome: stage === 'failed' ? 'failed' : 'completed' });
+      if (lastStage)
+        log('info', 'analysis.stage.finished', { stage: lastStage, durationMs: now - stageStarted, outcome: stage === 'failed' ? 'failed' : 'completed' });
       log('info', 'analysis.stage.started', { stage, progress: ev.progress });
       stageStarted = now;
     }
@@ -188,18 +193,38 @@ async function executeJob(db: DB, llm: LLMProvider, embeddings: EmbeddingProvide
       if (synced.warnings.length) log('warn', 'analysis.clone.warnings', { count: synced.warnings.length });
     }
     db.prepare('UPDATE repos SET commit_sha=?, has_source=1 WHERE id=?').run(commit, repoId);
-    await analyzeDirectory(db, llm, embeddings, repoId, dir, (stage, msg, p) => emit(stage, msg, p), (w) => {
-      warnings.push(w);
-      // Detailed LLM failures are logged at their source; avoid logging raw response data here.
-      log('warn', 'analysis.warning', { stage: 'analysis', warningType: /^(insights_(?:architecture|onboarding|security|api)|agent run failed|Embeddings failed|History indexing failed|Code review|Static analysis: [\w-]+ (?:failed|partly failed|did not run))/.exec(w)?.[0] ?? 'analysis warning' });
-    }, history, () => {
-      db.prepare("UPDATE repos SET status='enriching', updated_at=datetime('now') WHERE id=?").run(repoId);
-      emit('review', 'Results available; reviewing the code in the background', analysisProgress('review'));
-    }, (r) => {
-      review = r;
-    });
+    await analyzeDirectory(
+      db,
+      llm,
+      embeddings,
+      repoId,
+      dir,
+      (stage, msg, p) => emit(stage, msg, p),
+      (w) => {
+        warnings.push(w);
+        // Detailed LLM failures are logged at their source; avoid logging raw response data here.
+        log('warn', 'analysis.warning', {
+          stage: 'analysis',
+          warningType:
+            /^(insights_(?:architecture|onboarding|security|api)|agent run failed|Embeddings failed|History indexing failed|Code review|Static analysis: [\w-]+ (?:failed|partly failed|did not run))/.exec(
+              w,
+            )?.[0] ?? 'analysis warning',
+        });
+      },
+      history,
+      () => {
+        db.prepare("UPDATE repos SET status='enriching', updated_at=datetime('now') WHERE id=?").run(repoId);
+        emit('review', 'Results available; reviewing the code in the background', analysisProgress('review'));
+      },
+      (r) => {
+        review = r;
+      },
+    );
     const finish = () => {
-      db.prepare(`UPDATE repos SET status='ready', error=?, updated_at=datetime('now') WHERE id=?`).run(warnings.length ? warnings.slice(0, 5).join('\n') : null, repoId);
+      db.prepare(`UPDATE repos SET status='ready', error=?, updated_at=datetime('now') WHERE id=?`).run(
+        warnings.length ? warnings.slice(0, 5).join('\n') : null,
+        repoId,
+      );
       db.prepare(`UPDATE jobs SET status='done', progress=1 WHERE id=?`).run(jobId);
       log('info', 'analysis.job.completed', { durationMs: Date.now() - started, warningCount: warnings.length });
       emit('done', warnings.length ? `Ready (with ${warnings.length} warning(s))` : 'Ready', 1, { done: true });
@@ -276,10 +301,12 @@ export async function analyzeDirectory(
   progress('parse', 'Parsing definitions and imports', 0.3);
   const code = await extractCode(files, facts, config.code);
   const manifestFiles = new Map<string, string>();
-  const allDeps = files.filter((f) => MANIFEST_NAMES.test(f.path)).flatMap((f) => {
-    manifestFiles.set(f.path, f.content);
-    return parseManifest(f.path, f.content);
-  });
+  const allDeps = files
+    .filter((f) => MANIFEST_NAMES.test(f.path))
+    .flatMap((f) => {
+      manifestFiles.set(f.path, f.content);
+      return parseManifest(f.path, f.content);
+    });
   const tsconfigs = new Map(files.filter((f) => /(^|\/)[tj]sconfig[\w.-]*\.json$/.test(f.path)).map((f) => [f.path, f.content]));
   const graph = buildImportGraph(files, facts, manifestFiles, tsconfigs);
   progress('parse', 'Resolving references and calls', 0.6);
@@ -317,7 +344,11 @@ export async function analyzeDirectory(
   ctx.staticFindings = staticResult.findings;
   const ranTools = staticResult.runs.filter((r) => r.status === 'ran' && r.tool !== 'patterns').map((r) => r.tool);
   log('info', 'analysis.static', { findings: staticResult.findings.length, runs: staticResult.runs.map((r) => `${r.tool}:${r.status}`) });
-  progress('static', `${staticResult.findings.length} static finding(s)${ranTools.length ? ` from patterns, ${ranTools.join(', ')}` : ' from built-in patterns'}`, 1);
+  progress(
+    'static',
+    `${staticResult.findings.length} static finding(s)${ranTools.length ? ` from patterns, ${ranTools.join(', ')}` : ' from built-in patterns'}`,
+    1,
+  );
 
   // Previous summaries are reused when the file content hash is unchanged.
   const cached = new Map<string, { hash: string; summary: string }>();
@@ -336,7 +367,9 @@ export async function analyzeDirectory(
   const chunkKey = (p: string, content: string) => crypto.createHash('sha1').update(`${p}\n${content}`).digest('hex');
   const previousVectors = new Map<string, Buffer>();
   if (embeddingModel) {
-    for (const r of db.prepare('SELECT path, content, embedding FROM chunks WHERE repo_id=? AND embedding IS NOT NULL AND embedding_model=?').iterate(repoId, embeddingModel) as Iterable<{ path: string; content: string; embedding: Buffer }>) {
+    for (const r of db
+      .prepare('SELECT path, content, embedding FROM chunks WHERE repo_id=? AND embedding IS NOT NULL AND embedding_model=?')
+      .iterate(repoId, embeddingModel) as Iterable<{ path: string; content: string; embedding: Buffer }>) {
       previousVectors.set(chunkKey(r.path, r.content), r.embedding);
     }
   }
@@ -347,8 +380,12 @@ export async function analyzeDirectory(
   );
   const insEdge = db.prepare('INSERT OR IGNORE INTO file_edges (repo_id, src, dst, kind, line) VALUES (?, ?, ?, ?, ?)');
   const insSym = db.prepare('INSERT INTO symbols (repo_id, path, name, kind, line, exported, end_line, parent, signature) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
-  const insRef = db.prepare('INSERT INTO refs (repo_id, name, path, line, kind, from_symbol, target_path, target_line, confidence, from_line, target_symbol) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
-  const insChunk = db.prepare('INSERT INTO chunks (repo_id, path, start_line, end_line, content, embedding, embedding_model, searchable) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
+  const insRef = db.prepare(
+    'INSERT INTO refs (repo_id, name, path, line, kind, from_symbol, target_path, target_line, confidence, from_line, target_symbol) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+  );
+  const insChunk = db.prepare(
+    'INSERT INTO chunks (repo_id, path, start_line, end_line, content, embedding, embedding_model, searchable) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+  );
   /** Chunks to embed: new or changed text in fully indexed files. */
   const chunkIds: { id: number; text: string }[] = [];
   let reusedVectors = 0;
@@ -362,9 +399,18 @@ export async function analyzeDirectory(
     }
     for (const f of files) {
       const fx = facts.get(f.path)!;
-      const meta = { routes: fx.routes, security: fx.security, infra: fx.infra, env: fx.envVars, isEntry: fx.isEntry, isTest: fx.isTest, module: fileToModule.get(f.path) };
+      const meta = {
+        routes: fx.routes,
+        security: fx.security,
+        infra: fx.infra,
+        env: fx.envVars,
+        isEntry: fx.isEntry,
+        isTest: fx.isTest,
+        module: fileToModule.get(f.path),
+      };
       insFile.run(repoId, f.path, f.lang, f.size, f.hash, f.lines, JSON.stringify(meta));
-      for (const s of fx.symbols) insSym.run(repoId, f.path, s.name, s.kind, s.line, s.exported ? 1 : 0, s.endLine ?? s.line, s.parent ?? null, s.signature ?? null);
+      for (const s of fx.symbols)
+        insSym.run(repoId, f.path, s.name, s.kind, s.line, s.exported ? 1 : 0, s.endLine ?? s.line, s.parent ?? null, s.signature ?? null);
       // Snapshots, other-language translations and generated or data files stay out of search;
       // tests are searchable by keyword but not embedded.
       // Left-out files are still stored (not searchable) so they can be read, grepped and exported.
@@ -379,13 +425,20 @@ export async function analyzeDirectory(
       }
     }
     for (const e of graph.edges) insEdge.run(repoId, e.from, e.to, e.kind, e.line);
-    for (const r of refs) insRef.run(repoId, r.name, r.path, r.line, r.kind, r.fromSymbol, r.targetPath, r.targetLine, r.confidence, r.fromLine, r.targetSymbol);
+    for (const r of refs)
+      insRef.run(repoId, r.name, r.path, r.line, r.kind, r.fromSymbol, r.targetPath, r.targetLine, r.confidence, r.fromLine, r.targetSymbol);
     for (const [f, pkgs] of graph.external) for (const p of pkgs) insEdge.run(repoId, f, `pkg:${p}`, 'package', null);
   })();
   saveStaticFindings(db, repoId, staticResult.findings, staticResult.runs);
 
   const skippedTotal = [...skipped.values()].reduce((a, b) => a + b, 0);
-  log('info', 'analysis.index', { files: files.length, keywordOnly, skipped: Object.fromEntries(skipped), reusedVectors, toEmbed: embeddings ? chunkIds.length : 0 });
+  log('info', 'analysis.index', {
+    files: files.length,
+    keywordOnly,
+    skipped: Object.fromEntries(skipped),
+    reusedVectors,
+    toEmbed: embeddings ? chunkIds.length : 0,
+  });
   progress(
     'index',
     `Indexed ${files.length - skippedTotal} files${skippedTotal ? `; left out ${skippedTotal} (${[...skipped].map(([r, n]) => `${n} ${SKIP_LABEL[r]}`).join(', ')})` : ''}`,
@@ -399,7 +452,11 @@ export async function analyzeDirectory(
         const slice = chunkIds.slice(i, i + 256);
         const vecs = await embeddings.embed(slice.map((c) => c.text));
         db.transaction(() => slice.forEach((c, j) => upd.run(Buffer.from(vecs[j].buffer), embeddingModel, c.id)))();
-        progress('embed', `Embedded ${Math.min(i + 256, chunkIds.length)}/${chunkIds.length} chunks`, 0.5 + 0.5 * (Math.min(i + 256, chunkIds.length) / chunkIds.length));
+        progress(
+          'embed',
+          `Embedded ${Math.min(i + 256, chunkIds.length)}/${chunkIds.length} chunks`,
+          0.5 + 0.5 * (Math.min(i + 256, chunkIds.length) / chunkIds.length),
+        );
       }
     } catch (err) {
       log('warn', 'analysis.embeddings.failed', errorDetails(err));

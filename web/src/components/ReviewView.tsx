@@ -27,7 +27,13 @@ export function ReviewView({ path }: { path: string | null }) {
   const liveFull = list?.running.full ?? false;
   const liveFiles = list?.running.files ?? [];
 
-  const loadList = useCallback(() => api<ReviewList>(`/repos/${repo.id}/reviews`).then(setList).catch(() => undefined), [repo.id]);
+  const loadList = useCallback(
+    () =>
+      api<ReviewList>(`/repos/${repo.id}/reviews`)
+        .then(setList)
+        .catch(() => undefined),
+    [repo.id],
+  );
   useEffect(() => {
     loadList();
   }, [loadList, repo.status]);
@@ -138,55 +144,95 @@ export function ReviewView({ path }: { path: string | null }) {
             </button>
           ))}
         {files.map((e) => (
-          <button key={e.path} className={e.path === path ? 'active' : ''} onClick={() => openReview(e.path!)} title={`${e.path} · ${e.findings} finding${e.findings === 1 ? '' : 's'}${e.stale ? ' · file changed since review' : ''}`}>
+          <button
+            key={e.path}
+            className={e.path === path ? 'active' : ''}
+            onClick={() => openReview(e.path!)}
+            title={`${e.path} · ${e.findings} finding${e.findings === 1 ? '' : 's'}${e.stale ? ' · file changed since review' : ''}`}
+          >
             {liveFiles.includes(e.path!) ? <span className="spinner" /> : <SevDot sev={e.worst} />} {baseName(e.path!)}
             <span className="muted small"> {dirName(e.path!)}</span>
           </button>
         ))}
-        {!files.length && !path && <div className="muted small" style={{ padding: 8 }}>Click <b>Review</b> on a file in the Files tab to review it here.</div>}
+        {!files.length && !path && (
+          <div className="muted small" style={{ padding: 8 }}>
+            Click <b>Review</b> on a file in the Files tab to review it here.
+          </div>
+        )}
       </nav>
       <div className="insights-main">
         <div className="insights-inner">
           <div className="row" style={{ alignItems: 'flex-end' }}>
             <div className="grow" style={{ minWidth: 0 }}>
-              <div className="muted small" style={{ fontWeight: 600 }}>✓ Code review</div>
+              <div className="muted small" style={{ fontWeight: 600 }}>
+                ✓ Code review
+              </div>
               {path ? (
                 <h2 style={{ fontSize: 20, fontFamily: 'var(--mono)', wordBreak: 'break-all' }}>
-                  <button className="plain-btn link" onClick={() => openCode(path)}>{path}</button>
+                  <button className="plain-btn link" onClick={() => openCode(path)}>
+                    {path}
+                  </button>
                 </h2>
               ) : (
                 <h2 style={{ fontSize: 22, letterSpacing: '-0.01em' }}>Full Codebase Review</h2>
               )}
-              {result && <div className="muted small">Reviewed {new Date(result.createdAt).toLocaleString()}{entries.find((e) => e.path === path)?.stale ? (path ? ' · the file has changed since' : ' · the code has been re-analyzed since; refresh to review the current code') : ''}</div>}
+              {result && (
+                <div className="muted small">
+                  Reviewed {new Date(result.createdAt).toLocaleString()}
+                  {entries.find((e) => e.path === path)?.stale
+                    ? path
+                      ? ' · the file has changed since'
+                      : ' · the code has been re-analyzed since; refresh to review the current code'
+                    : ''}
+                </div>
+              )}
             </div>
-            {(result || (path && !running)) && <button className="btn" disabled={running || (!path && liveFull)} onClick={() => run(true)}>Re-run review</button>}
+            {(result || (path && !running)) && (
+              <button className="btn" disabled={running || (!path && liveFull)} onClick={() => run(true)}>
+                Re-run review
+              </button>
+            )}
           </div>
 
           {!path && background && !liveFull && !running && (
-            <div className="card insight small"><span className="spinner" /> The codebase review starts in the background once architecture synthesis finishes. It will appear here when ready.</div>
+            <div className="card insight small">
+              <span className="spinner" /> The codebase review starts in the background once architecture synthesis finishes. It will appear here when ready.
+            </div>
           )}
           {error && <div className="error-box">{error}</div>}
           {statics && statics.total > 0 && (
             <div className="card insight small row" style={{ flexWrap: 'wrap' }}>
               <span className="grow">
-                ⚑ Static analysis tools{staticTools.length ? ` (${staticTools.join(', ')})` : ''} found <b>{statics.total}</b> item{statics.total === 1 ? '' : 's'}{path ? ' in this file' : ''}. Those rated {path ? 'medium' : 'high'} or above that the review did not already cover are included below, marked with the tool's name.
+                ⚑ Static analysis tools{staticTools.length ? ` (${staticTools.join(', ')})` : ''} found <b>{statics.total}</b> item
+                {statics.total === 1 ? '' : 's'}
+                {path ? ' in this file' : ''}. Those rated {path ? 'medium' : 'high'} or above that the review did not already cover are included below, marked
+                with the tool's name.
               </span>
-              <button className="btn sm" onClick={() => openStatic(path ?? undefined)}>Open Static Analysis</button>
+              <button className="btn sm" onClick={() => openStatic(path ?? undefined)}>
+                Open Static Analysis
+              </button>
             </div>
           )}
           {running && (
             <div className="card insight">
               <div className="small muted" style={{ marginBottom: 6 }}>
-                {review ? 'A new review is running; the one below is the previous review. ' : ''}The review runs on the server, so you can leave this page and come back.
+                {review ? 'A new review is running; the one below is the previous review. ' : ''}The review runs on the server, so you can leave this page and
+                come back.
               </div>
               <AgentTrace steps={steps} running defaultOpen />
             </div>
           )}
-          {loading && <div className="empty"><span className="spinner" /></div>}
+          {loading && (
+            <div className="empty">
+              <span className="spinner" />
+            </div>
+          )}
           {!path && !loading && !result && !background && !running && !liveFull && (
             <div className="card insight">
               <p>No codebase review yet. It normally runs after analysis; you can also start one now. It reads the riskiest code and takes a few minutes.</p>
-              <button className="btn primary" style={{ marginTop: 10 }} onClick={() => run(true)}>Run full review</button>
+              <button className="btn primary" style={{ marginTop: 10 }} onClick={() => run(true)}>
+                Run full review
+              </button>
             </div>
           )}
 
@@ -194,12 +240,19 @@ export function ReviewView({ path }: { path: string | null }) {
             <>
               <div className="card insight">
                 <div className="row" style={{ flexWrap: 'wrap', marginBottom: 8 }}>
-                  <b className="grow">{review.findings.length ? `${review.findings.length} finding${review.findings.length === 1 ? '' : 's'}` : 'No findings'}</b>
+                  <b className="grow">
+                    {review.findings.length ? `${review.findings.length} finding${review.findings.length === 1 ? '' : 's'}` : 'No findings'}
+                  </b>
                   <div className="sev-summary">
                     {REVIEW_SEVERITIES.map((s) => {
                       const n = review.findings.filter((f) => f.severity === s).length;
                       return n ? (
-                        <button key={s} className={`sev ${s} sev-btn ${filter && filter !== s ? 'dim' : ''}`} onClick={() => setFilter((f) => (f === s ? null : s))} title={`Show only ${s}`}>
+                        <button
+                          key={s}
+                          className={`sev ${s} sev-btn ${filter && filter !== s ? 'dim' : ''}`}
+                          onClick={() => setFilter((f) => (f === s ? null : s))}
+                          title={`Show only ${s}`}
+                        >
                           {n} {s}
                         </button>
                       ) : null;
@@ -209,8 +262,14 @@ export function ReviewView({ path }: { path: string | null }) {
                 <Markdown>{review.summaryMd}</Markdown>
                 {(review.strengths?.length ?? 0) > 0 && (
                   <div style={{ marginTop: 10 }}>
-                    <div className="small" style={{ fontWeight: 600 }}>Strengths</div>
-                    <ul className="small">{review.strengths!.map((s, i) => <li key={i}>{s}</li>)}</ul>
+                    <div className="small" style={{ fontWeight: 600 }}>
+                      Strengths
+                    </div>
+                    <ul className="small">
+                      {review.strengths!.map((s, i) => (
+                        <li key={i}>{s}</li>
+                      ))}
+                    </ul>
                   </div>
                 )}
                 {!running && steps.length > 0 && <AgentTrace steps={steps} running={false} />}
@@ -221,12 +280,23 @@ export function ReviewView({ path }: { path: string | null }) {
                     <span className={`sev ${f.severity}`}>{f.severity}</span>
                     <span className="chip">{f.kind}</span>
                     {f.source === 'static' && f.tool && (
-                      <span className="chip tool-chip" title={f.tool === 'patterns' ? 'Built-in pattern match; confirm it in the code' : `Reported by ${f.tool}`}>⚑ {f.tool}</span>
+                      <span
+                        className="chip tool-chip"
+                        title={f.tool === 'patterns' ? 'Built-in pattern match; confirm it in the code' : `Reported by ${f.tool}`}
+                      >
+                        ⚑ {f.tool}
+                      </span>
                     )}
                     <h3 className="grow">{f.title}</h3>
                     <button
                       className="btn sm ghost"
-                      onClick={() => askAbout({ question: `Tell me more about this code review finding: "${f.title}". How should I fix it?`, autoSend: true, focus: f.path ? { path: f.path, label: f.path } : undefined })}
+                      onClick={() =>
+                        askAbout({
+                          question: `Tell me more about this code review finding: "${f.title}". How should I fix it?`,
+                          autoSend: true,
+                          focus: f.path ? { path: f.path, label: f.path } : undefined,
+                        })
+                      }
                     >
                       Ask more
                     </button>
@@ -234,14 +304,17 @@ export function ReviewView({ path }: { path: string | null }) {
                   {f.path && (
                     <div style={{ marginBottom: 6 }}>
                       <button className="cite" onClick={() => openCode(f.path!, f.startLine, f.endLine)}>
-                        {f.path}{f.startLine ? `:${f.startLine}${f.endLine && f.endLine !== f.startLine ? `-${f.endLine}` : ''}` : ''}
+                        {f.path}
+                        {f.startLine ? `:${f.startLine}${f.endLine && f.endLine !== f.startLine ? `-${f.endLine}` : ''}` : ''}
                       </button>
                     </div>
                   )}
                   <Markdown>{f.detail}</Markdown>
                   {f.suggestion && (
                     <div className="rev-fix">
-                      <div className="small" style={{ fontWeight: 600 }}>Suggested fix</div>
+                      <div className="small" style={{ fontWeight: 600 }}>
+                        Suggested fix
+                      </div>
                       <Markdown>{f.suggestion}</Markdown>
                     </div>
                   )}

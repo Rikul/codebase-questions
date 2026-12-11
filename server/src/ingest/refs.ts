@@ -33,7 +33,9 @@ interface Binding {
 const JS = new Set(['typescript', 'tsx', 'javascript', 'jsx', 'vue', 'svelte', 'astro']);
 const CODE_LANGS = new Set([...JS, 'python', 'go', 'rust', 'java', 'kotlin', 'ruby', 'php', 'csharp', 'c', 'cpp', 'scala', 'swift']);
 const COMMON = new Set(
-  'get set id data value key name type args self this props state error err res req next ctx app main init run handle item items result results options config index list map then call apply bind log push length string number boolean object default module exports require import from return new'.split(' '),
+  'get set id data value key name type args self this props state error err res req next ctx app main init run handle item items result results options config index list map then call apply bind log push length string number boolean object default module exports require import from return new'.split(
+    ' ',
+  ),
 );
 /** Receivers that mean "this object". */
 const SELF = new Set(['this', 'self', 'Self', 'cls', '$this', 'static', 'super', 'parent']);
@@ -54,13 +56,13 @@ export function stripNonCode(src: string, lang: string | null): string {
     const c = src[i];
     const d = src[i + 1];
     if (!hashComments && c === '/' && d === '/') {
-      while (i < n && src[i] !== '\n') out.push(' '), i++;
+      while (i < n && src[i] !== '\n') (out.push(' '), i++);
     } else if (!hashComments && c === '/' && d === '*') {
-      while (i < n && !(src[i] === '*' && src[i + 1] === '/')) out.push(src[i] === '\n' ? '\n' : ' '), i++;
+      while (i < n && !(src[i] === '*' && src[i + 1] === '/')) (out.push(src[i] === '\n' ? '\n' : ' '), i++);
       out.push('  ');
       i += 2;
     } else if (hashComments && c === '#') {
-      while (i < n && src[i] !== '\n') out.push(' '), i++;
+      while (i < n && src[i] !== '\n') (out.push(' '), i++);
     } else if (c === '"' || c === "'" || c === '`') {
       const triple = lang === 'python' && src.startsWith(c.repeat(3), i);
       const close = triple ? c.repeat(3) : c;
@@ -100,7 +102,10 @@ function regexBindings(src: string, lang: string): Binding[] {
       const named = clause.match(/\{([^}]*)\}/);
       if (named)
         for (const part of named[1].split(',')) {
-          const [imp, loc] = part.replace(/\btype\s+/, '').trim().split(/\s+as\s+/);
+          const [imp, loc] = part
+            .replace(/\btype\s+/, '')
+            .trim()
+            .split(/\s+as\s+/);
           if (imp) out.push({ local: (loc ?? imp).trim(), imported: imp.trim(), spec: m[2], line });
         }
     }
@@ -149,7 +154,11 @@ function regexOccurrences(content: string, lang: string, fx: FileFacts, bindings
       const viaDot = /(?:\.|::|->)\s*$/.test(before) && !/\.\.\.\s*$/.test(before);
       const receiver = viaDot ? (recv?.[1] ?? '?') : null;
       if (!known(name, receiver)) continue;
-      const kind: Occurrence['kind'] = importLines.has(line) ? 'import' : /^\s*\(/.test(after) || /\bnew\s+$/.test(before) || /^\s*`/.test(after) ? 'call' : 'ref';
+      const kind: Occurrence['kind'] = importLines.has(line)
+        ? 'import'
+        : /^\s*\(/.test(after) || /\bnew\s+$/.test(before) || /^\s*`/.test(after)
+          ? 'call'
+          : 'ref';
       out.push({ name, line, kind, receiver });
     }
   }
@@ -264,7 +273,7 @@ export async function buildRefs(
             const hit = want ? findIn(files, want) : null;
             if (hit) return at(hit.path, hit.sym, 'import');
             // A default import is most likely the module's main export; a namespace import is the module itself.
-            const first = b.imported === 'default' ? (fileSyms.get(files[0]) ?? []).find((x) => x.exported) ?? null : null;
+            const first = b.imported === 'default' ? ((fileSyms.get(files[0]) ?? []).find((x) => x.exported) ?? null) : null;
             return { path: files[0], line: first?.line ?? 1, symbol: first ? qualified(first) : null, confidence: 'import' };
           }
           const ext = external(b, b.imported === 'default' || b.imported === '*' ? b.local : b.imported);

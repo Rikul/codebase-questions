@@ -15,6 +15,8 @@ npm install
 npm run dev          # server (tsx watch) on :3000 + vite on :5173, /api proxied to :3000
 npm test             # vitest run in server/ (only server has tests)
 npm run typecheck    # tsc for server and web
+npm run lint         # ESLint (flat config in eslint.config.js); lint:fix to apply fixes
+npm run format       # Prettier (.prettierrc.json); format:check is what CI runs
 npm run build && npm start   # esbuild-bundled server serves web/dist
 npm run new-code     # mint a new login access code
 ```

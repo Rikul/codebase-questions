@@ -103,7 +103,8 @@ export const config = {
      * osv-scanner: 'online' (default; sends package names and versions to osv.dev), 'offline'
      * (downloads the vulnerability databases, sends nothing), or 'off'.
      */
-    osvMode: (['off', 'offline', 'online'].includes((process.env.OSV_MODE ?? '').toLowerCase()) ? process.env.OSV_MODE!.toLowerCase() : 'online') as 'off' | 'offline' | 'online',
+    osvMode: (['off', 'offline', 'online'].includes((process.env.OSV_MODE ?? '').toLowerCase()) ? process.env.OSV_MODE!.toLowerCase() : 'online') as
+      'off' | 'offline' | 'online',
     /** Max findings kept per tool. */
     maxFindings: num('STATIC_MAX_FINDINGS', 500),
     /** Caches kept between runs (osv-scanner's offline vulnerability databases). */

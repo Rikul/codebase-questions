@@ -48,20 +48,32 @@ Rules: read the target code first, then make independent lookups (history, deepe
 function cacheKey(t: ExplainTarget, snippet?: string) {
   if (t.kind === 'file') return `file:${t.path}`;
   if (t.kind === 'symbol') return `sym:${t.path}#${t.name}@${t.line}`;
-  return `snip:${t.path}:${t.line}-${t.endLine}:${crypto.createHash('sha1').update(snippet ?? '').digest('hex').slice(0, 12)}`;
+  return `snip:${t.path}:${t.line}-${t.endLine}:${crypto
+    .createHash('sha1')
+    .update(snippet ?? '')
+    .digest('hex')
+    .slice(0, 12)}`;
 }
 
 export function resolveTarget(ix: RepoIndex, req: ExplainRequest): { target: ExplainTarget; symbol?: SymbolRow } {
   const path = ix.requireFile(req.path);
   if (req.snippet?.text) {
-    return { target: { kind: 'snippet', path, line: req.snippet.startLine, endLine: req.snippet.endLine ?? req.snippet.startLine }, symbol: req.snippet.startLine ? ix.findSymbol(path, undefined, req.snippet.startLine) : undefined };
+    return {
+      target: { kind: 'snippet', path, line: req.snippet.startLine, endLine: req.snippet.endLine ?? req.snippet.startLine },
+      symbol: req.snippet.startLine ? ix.findSymbol(path, undefined, req.snippet.startLine) : undefined,
+    };
   }
   if (req.symbol?.name || req.symbol?.line) {
     const s = ix.findSymbol(path, req.symbol.name, req.symbol.line);
-    if (s) return { target: { kind: 'symbol', path, name: s.parent ? `${s.parent}.${s.name}` : s.name, symbolKind: s.kind, line: s.line, endLine: s.endLine }, symbol: s };
+    if (s)
+      return {
+        target: { kind: 'symbol', path, name: s.parent ? `${s.parent}.${s.name}` : s.name, symbolKind: s.kind, line: s.line, endLine: s.endLine },
+        symbol: s,
+      };
     if (req.symbol.name) {
       // Not defined in this file: maybe an imported or local name. Explain where it is defined, if indexed.
-      const def = ix.db.prepare('SELECT path FROM symbols WHERE repo_id=? AND name=? LIMIT 1').get(ix.repoId, req.symbol.name.split('.').pop()) as { path: string } | undefined;
+      const def = ix.db.prepare('SELECT path FROM symbols WHERE repo_id=? AND name=? LIMIT 1').get(ix.repoId, req.symbol.name.split('.').pop()) as
+        { path: string } | undefined;
       if (def && def.path !== path) return resolveTarget(ix, { ...req, path: def.path });
       return { target: { kind: 'symbol', path, name: req.symbol.name, symbolKind: 'identifier', line: req.symbol.line } };
     }
@@ -101,8 +113,17 @@ export function staticLinks(ix: RepoIndex, target: ExplainTarget, symbol: Symbol
       .slice(0, MAX_LINKS)
       .map((c) =>
         c.target
-          ? { path: c.target.path, line: c.target.topLevel ? undefined : c.target.line, symbol: c.target.name, why: `${c.kind === 'call' ? 'calls' : 'uses'} \`${c.name}\` at line ${c.lines.join(', ')}${c.confidence === 'name-only' ? ' (matched by name only)' : ''}` }
-          : { path: c.package!, symbol: c.qualified ?? c.name, why: `${c.kind === 'call' ? 'calls' : 'uses'} \`${c.qualified ?? c.name}\` from package ${c.package} at line ${c.lines.join(', ')}` },
+          ? {
+              path: c.target.path,
+              line: c.target.topLevel ? undefined : c.target.line,
+              symbol: c.target.name,
+              why: `${c.kind === 'call' ? 'calls' : 'uses'} \`${c.name}\` at line ${c.lines.join(', ')}${c.confidence === 'name-only' ? ' (matched by name only)' : ''}`,
+            }
+          : {
+              path: c.package!,
+              symbol: c.qualified ?? c.name,
+              why: `${c.kind === 'call' ? 'calls' : 'uses'} \`${c.qualified ?? c.name}\` from package ${c.package} at line ${c.lines.join(', ')}`,
+            },
       );
 
   if (node) {
@@ -115,35 +136,78 @@ export function staticLinks(ix: RepoIndex, target: ExplainTarget, symbol: Symbol
   const callers: Explanation['callers'] = [];
   const byCaller = new Map<string, { path: string; line: number; symbol: string | null; names: Set<string> }>();
   for (const r of ix.db
-    .prepare(`SELECT path, line, name, from_symbol, kind FROM refs WHERE repo_id=? AND target_path=? AND path != ? AND kind != 'import' ORDER BY path, line LIMIT 1000`)
+    .prepare(
+      `SELECT path, line, name, from_symbol, kind FROM refs WHERE repo_id=? AND target_path=? AND path != ? AND kind != 'import' ORDER BY path, line LIMIT 1000`,
+    )
     .all(ix.repoId, target.path, target.path) as any[]) {
     const k = `${r.path}|${r.from_symbol ?? ''}`;
     const e = byCaller.get(k) ?? byCaller.set(k, { path: r.path, line: r.line, symbol: r.from_symbol, names: new Set() }).get(k)!;
     e.names.add(r.name);
   }
-  for (const e of [...byCaller.values()].slice(0, MAX_LINKS)) callers.push({ path: e.path, line: e.line, symbol: e.symbol ?? undefined, why: `uses ${[...e.names].slice(0, 4).map((n) => `\`${n}\``).join(', ')}: \`${ix.lineAt(e.path, e.line)}\`` });
-  for (const i of ix.importers(target.path)) if (callers.length < MAX_LINKS && !callers.some((c) => c.path === i.path)) callers.push({ path: i.path, line: i.line, why: 'imports this file' });
+  for (const e of [...byCaller.values()].slice(0, MAX_LINKS))
+    callers.push({
+      path: e.path,
+      line: e.line,
+      symbol: e.symbol ?? undefined,
+      why: `uses ${[...e.names]
+        .slice(0, 4)
+        .map((n) => `\`${n}\``)
+        .join(', ')}: \`${ix.lineAt(e.path, e.line)}\``,
+    });
+  for (const i of ix.importers(target.path))
+    if (callers.length < MAX_LINKS && !callers.some((c) => c.path === i.path)) callers.push({ path: i.path, line: i.line, why: 'imports this file' });
   const range: [number, number] | undefined = target.kind === 'snippet' && target.line ? [target.line, target.endLine ?? target.line] : undefined;
   const callees: Explanation['callees'] = [];
   const outward = new Map<string, { path: string; line?: number; symbol?: string; names: Set<string>; lines: number[]; pkg: boolean }>();
   for (const r of ix.db
-    .prepare(`SELECT name, line, target_path, target_line, target_symbol FROM refs WHERE repo_id=? AND path=? AND target_path IS NOT NULL AND target_path != ? AND kind != 'import' AND (? IS NULL OR line BETWEEN ? AND ?) ORDER BY line LIMIT 2000`)
+    .prepare(
+      `SELECT name, line, target_path, target_line, target_symbol FROM refs WHERE repo_id=? AND path=? AND target_path IS NOT NULL AND target_path != ? AND kind != 'import' AND (? IS NULL OR line BETWEEN ? AND ?) ORDER BY line LIMIT 2000`,
+    )
     .all(ix.repoId, target.path, target.path, range?.[0] ?? null, range?.[0] ?? null, range?.[1] ?? null) as any[]) {
     const pkg = String(r.target_path).startsWith('pkg:');
     const k = pkg ? r.target_path : `${r.target_path}:${r.target_line}`;
-    const e = outward.get(k) ?? outward.set(k, { path: pkg ? r.target_path.slice(4) : r.target_path, line: pkg ? undefined : r.target_line, symbol: pkg ? undefined : r.target_symbol ?? r.name, names: new Set(), lines: [], pkg }).get(k)!;
-    e.names.add(pkg ? r.target_symbol ?? r.name : r.name);
+    const e =
+      outward.get(k) ??
+      outward
+        .set(k, {
+          path: pkg ? r.target_path.slice(4) : r.target_path,
+          line: pkg ? undefined : r.target_line,
+          symbol: pkg ? undefined : (r.target_symbol ?? r.name),
+          names: new Set(),
+          lines: [],
+          pkg,
+        })
+        .get(k)!;
+    e.names.add(pkg ? (r.target_symbol ?? r.name) : r.name);
     if (e.lines.length < 4) e.lines.push(r.line);
   }
   for (const e of [...outward.values()].sort((a, b) => Number(a.pkg) - Number(b.pkg)).slice(0, MAX_LINKS))
-    callees.push({ path: e.path, line: e.line, symbol: e.symbol, why: `${e.pkg ? `package: uses ${[...e.names].slice(0, 4).map((n) => `\`${n}\``).join(', ')}` : `uses \`${[...e.names][0]}\``} at line ${e.lines.join(', ')}` });
-  if (!range) for (const i of ix.imports(target.path)) if (callees.length < MAX_LINKS && 'path' in i && i.path && !callees.some((c) => c.path === i.path)) callees.push({ path: i.path, why: 'imported module' });
+    callees.push({
+      path: e.path,
+      line: e.line,
+      symbol: e.symbol,
+      why: `${
+        e.pkg
+          ? `package: uses ${[...e.names]
+              .slice(0, 4)
+              .map((n) => `\`${n}\``)
+              .join(', ')}`
+          : `uses \`${[...e.names][0]}\``
+      } at line ${e.lines.join(', ')}`,
+    });
+  if (!range)
+    for (const i of ix.imports(target.path))
+      if (callees.length < MAX_LINKS && 'path' in i && i.path && !callees.some((c) => c.path === i.path))
+        callees.push({ path: i.path, why: 'imported module' });
   // How the file's code is reached: paths to a few exported definitions, then to its top-level code. This
   // runs on every request (cached ones too), so all searches share one budget of caller queries.
   const paths: string[] = [];
   let pathsNote: string | undefined;
   const budget = { left: MAX_EXPANDED };
-  const used = ix.symbols(target.path).filter((s) => s.exported || s.kind === 'route').slice(0, 3);
+  const used = ix
+    .symbols(target.path)
+    .filter((s) => s.exported || s.kind === 'route')
+    .slice(0, 3);
   for (const s of used) {
     if (paths.length >= 3 || budget.left <= 0) break;
     for (const p of g.paths(g.node(s), { max: 2, budget }).paths) if (paths.length < 3 && !paths.includes(p)) paths.push(p);
@@ -190,7 +254,9 @@ function startingContext(ix: RepoIndex, target: ExplainTarget, symbol: SymbolRow
   } else {
     parts.push(`# Selected code (${target.path}:${target.line ?? '?'}-${target.endLine ?? '?'})\n\`\`\`\n${(snippet ?? '').slice(0, 6000)}\n\`\`\``);
     if (symbol) parts.push(`The selection is inside \`${symbol.parent ? symbol.parent + '.' : ''}${symbol.name}\` (lines ${symbol.line}-${symbol.endLine}).`);
-    parts.push('Explain the SELECTED CODE, answering all six questions for it: what it does, how it fits, when it runs, what it contains, who reaches it and what it calls, and its history (use symbol_history with start_line/end_line).');
+    parts.push(
+      'Explain the SELECTED CODE, answering all six questions for it: what it does, how it fits, when it runs, what it contains, who reaches it and what it calls, and its history (use symbol_history with start_line/end_line).',
+    );
   }
   // The last part is the instruction; everything before it is repository content.
   const instruction = parts.pop()!;
@@ -214,18 +280,28 @@ async function scriptedHistory(call: ToolCaller, target: ExplainTarget, symbol: 
       const c = h.created;
       return {
         created: `${c.uncertain ? 'Created on or before' : 'Created'} ${day(c.date)} by **${c.author}** in \`${short(c.sha)}\` — “${c.subject}”.${h.renames.length ? ` Renamed ${h.renames.length} time(s), originally \`${h.renames[h.renames.length - 1].from}\`.` : ''}`,
-        evolution: `Changed in ${h.commitCount} commit(s) by ${h.authors.slice(0, 3).map((a: any) => a.name).join(', ')}. Last change ${day(h.lastChanged.date)} by ${h.lastChanged.author}: “${h.lastChanged.subject}”.`,
+        evolution: `Changed in ${h.commitCount} commit(s) by ${h.authors
+          .slice(0, 3)
+          .map((a: any) => a.name)
+          .join(', ')}. Last change ${day(h.lastChanged.date)} by ${h.lastChanged.author}: “${h.lastChanged.subject}”.`,
         keyCommits: h.commits.slice(0, 5).map((x: any) => ({ sha: x.sha, date: x.date, why: x.subject })),
       };
     }
-    const args = target.kind === 'snippet' ? { path: target.path, start_line: target.line, end_line: target.endLine } : { path: target.path, name: target.name ?? symbol?.name };
+    const args =
+      target.kind === 'snippet'
+        ? { path: target.path, start_line: target.line, end_line: target.endLine }
+        : { path: target.path, name: target.name ?? symbol?.name };
     const h = await call('symbol_history', args);
     if (typeof h === 'string' || !h.introduced) return undefined;
     const i = h.introduced;
-    const what = target.kind === 'snippet' ? 'These lines were introduced' : `\`${h.name ?? target.name}\` was ${i.how === 'pickaxe' ? 'first mentioned' : 'introduced'}`;
+    const what =
+      target.kind === 'snippet' ? 'These lines were introduced' : `\`${h.name ?? target.name}\` was ${i.how === 'pickaxe' ? 'first mentioned' : 'introduced'}`;
     return {
       created: `${what} ${i.uncertain ? 'on or before' : 'on'} ${day(i.date)} by **${i.author}** in \`${short(i.sha)}\` — “${i.subject}”.`,
-      evolution: h.commits.length > 1 ? `Modified in ${h.commits.length - 1} later commit(s); most recently ${day(h.lastChanged.date)} by ${h.lastChanged.author}: “${h.lastChanged.subject}”.` : 'Unchanged since it was introduced.',
+      evolution:
+        h.commits.length > 1
+          ? `Modified in ${h.commits.length - 1} later commit(s); most recently ${day(h.lastChanged.date)} by ${h.lastChanged.author}: “${h.lastChanged.subject}”.`
+          : 'Unchanged since it was introduced.',
       keyCommits: h.commits.slice(0, 5).map((x: any) => ({ sha: x.sha, date: x.date, why: `${x.subject} (+${x.added}/−${x.deleted})` })),
     };
   } catch {
@@ -246,15 +322,50 @@ async function scriptedBase(call: ToolCaller, target: ExplainTarget, symbol: Sym
   const whenParts: string[] = [];
   if (info.isEntryPoint) whenParts.push('It is an entry point, so it runs when the program starts.');
   if (info.isTest) whenParts.push('It runs only under the test runner.');
-  if (target.kind === 'file' && routes.length) whenParts.push(`It handles HTTP requests: ${routes.slice(0, 8).map((r) => `\`${r.method} ${r.path}\` [${target.path}:${r.line}]`).join(', ')}.`);
-  if (links.paths.length) whenParts.push(`It is reached through: ${links.paths.slice(0, 3).map((p) => `\`${p}\``).join('; ')}.`);
-  if (chains.length) whenParts.push(`It is loaded through ${chains.slice(0, 3).map((c) => c.split(' → ').map((x) => `\`${x}\``).join(' → ')).join('; ')}.`);
-  if (!whenParts.length) whenParts.push(links.pathsNote ?? (info.importedBy.length ? `It is loaded when ${info.importedBy.slice(0, 5).map((i: any) => `\`${i.path}\``).join(', ')} import it.` : 'No importer or entry point reaches it statically; it may be loaded dynamically, by configuration, or be unused.'));
+  if (target.kind === 'file' && routes.length)
+    whenParts.push(
+      `It handles HTTP requests: ${routes
+        .slice(0, 8)
+        .map((r) => `\`${r.method} ${r.path}\` [${target.path}:${r.line}]`)
+        .join(', ')}.`,
+    );
+  if (links.paths.length)
+    whenParts.push(
+      `It is reached through: ${links.paths
+        .slice(0, 3)
+        .map((p) => `\`${p}\``)
+        .join('; ')}.`,
+    );
+  if (chains.length)
+    whenParts.push(
+      `It is loaded through ${chains
+        .slice(0, 3)
+        .map((c) =>
+          c
+            .split(' → ')
+            .map((x) => `\`${x}\``)
+            .join(' → '),
+        )
+        .join('; ')}.`,
+    );
+  if (!whenParts.length)
+    whenParts.push(
+      links.pathsNote ??
+        (info.importedBy.length
+          ? `It is loaded when ${info.importedBy
+              .slice(0, 5)
+              .map((i: any) => `\`${i.path}\``)
+              .join(', ')} import it.`
+          : 'No importer or entry point reaches it statically; it may be loaded dynamically, by configuration, or be unused.'),
+    );
 
   if (target.kind === 'file') {
     return {
-      what: `\`${target.path}\` is ${role} (${info.lang ?? 'text'}, ${info.lines} lines). ${String(info.summary ?? '').replace(/^[\w-]+ file \(\d+ lines\)\.\s*/i, '').replace(/^(Entry point|Test file) \(\d+ lines\)\.\s*/, '')}`.trim(),
-      howItFits: `${comp} ${files(links.callers)} file(s) use it and it imports ${info.imports.filter((i: any) => i.path).length} internal module(s) and ${info.imports.filter((i: any) => i.package).length} package(s).`.trim(),
+      what: `\`${target.path}\` is ${role} (${info.lang ?? 'text'}, ${info.lines} lines). ${String(info.summary ?? '')
+        .replace(/^[\w-]+ file \(\d+ lines\)\.\s*/i, '')
+        .replace(/^(Entry point|Test file) \(\d+ lines\)\.\s*/, '')}`.trim(),
+      howItFits:
+        `${comp} ${files(links.callers)} file(s) use it and it imports ${info.imports.filter((i: any) => i.path).length} internal module(s) and ${info.imports.filter((i: any) => i.package).length} package(s).`.trim(),
       whenUsed: whenParts.join(' '),
       contains: staticContains(outline, target, symbol),
       gotchas: (info.securitySignals ?? []).slice(0, 5).map((s: any) => `Security-relevant pattern (${s.kind}) at line ${s.line}; review it.`),
@@ -267,11 +378,19 @@ async function scriptedBase(call: ToolCaller, target: ExplainTarget, symbol: Sym
   const routeOf = sym?.kind === 'route' ? `This is the handler for \`${sym.name}\`, so it runs on every matching HTTP request.` : '';
   const callerSyms = [...new Set(links.callers.map((c) => c.symbol).filter(Boolean))].slice(0, 5);
   return {
-    what: target.kind === 'snippet'
-      ? `Selected code in \`${target.path}\` (lines ${target.line}-${target.endLine})${sym ? `, inside \`${sym.name}\`` : ''}.`
-      : `\`${name}\` is a ${target.symbolKind ?? 'symbol'} in \`${target.path}\`${sym ? ` [${target.path}:${sym.line}-${sym.endLine}]` : ''}${sym?.exported ? ', exported for use by other modules' : ''}.`,
-    howItFits: `${comp} ${links.callers.length ? `It is used by ${links.callers.length} caller(s) in ${files(links.callers)} file(s)` : 'No static references were found outside its definition'}${links.callees.length ? ` and calls or uses ${links.callees.length} other definition(s) or package(s)` : ''}.`.trim(),
-    whenUsed: [routeOf, callerSyms.length ? `It runs when ${callerSyms.map((s) => `\`${s}\``).join(', ')} run${callerSyms.length === 1 ? 's' : ''}.` : '', ...whenParts].filter(Boolean).join(' '),
+    what:
+      target.kind === 'snippet'
+        ? `Selected code in \`${target.path}\` (lines ${target.line}-${target.endLine})${sym ? `, inside \`${sym.name}\`` : ''}.`
+        : `\`${name}\` is a ${target.symbolKind ?? 'symbol'} in \`${target.path}\`${sym ? ` [${target.path}:${sym.line}-${sym.endLine}]` : ''}${sym?.exported ? ', exported for use by other modules' : ''}.`,
+    howItFits:
+      `${comp} ${links.callers.length ? `It is used by ${links.callers.length} caller(s) in ${files(links.callers)} file(s)` : 'No static references were found outside its definition'}${links.callees.length ? ` and calls or uses ${links.callees.length} other definition(s) or package(s)` : ''}.`.trim(),
+    whenUsed: [
+      routeOf,
+      callerSyms.length ? `It runs when ${callerSyms.map((s) => `\`${s}\``).join(', ')} run${callerSyms.length === 1 ? 's' : ''}.` : '',
+      ...whenParts,
+    ]
+      .filter(Boolean)
+      .join(' '),
     contains: staticContains(outline, target, symbol),
     signature: sym?.signature ?? undefined,
     examples: links.callers.slice(0, 3).map((c) => ({ path: c.path, line: c.line, note: c.why })),
@@ -280,26 +399,37 @@ async function scriptedBase(call: ToolCaller, target: ExplainTarget, symbol: Sym
 
 /** Definitions inside the target, from the parsers: a file's outline, a symbol's members, a selection's definitions. */
 function staticContains(outline: SymbolRow[], target: ExplainTarget, symbol: SymbolRow | undefined): Explanation['contains'] {
-  const row = (s: SymbolRow, qualify: boolean) => ({ name: qualify && s.parent ? `${s.parent}.${s.name}` : s.name, kind: s.kind, line: s.line, description: s.signature ?? '' });
+  const row = (s: SymbolRow, qualify: boolean) => ({
+    name: qualify && s.parent ? `${s.parent}.${s.name}` : s.name,
+    kind: s.kind,
+    line: s.line,
+    description: s.signature ?? '',
+  });
   if (target.kind === 'file') return outline.slice(0, 40).map((s) => row(s, true));
   if (target.kind === 'snippet' && target.line) {
     const [a, b] = [target.line, target.endLine ?? target.line];
-    return outline.filter((s) => s.line >= a && s.line <= b).slice(0, 20).map((s) => row(s, true));
+    return outline
+      .filter((s) => s.line >= a && s.line <= b)
+      .slice(0, 20)
+      .map((s) => row(s, true));
   }
   if (!symbol) return [];
-  return outline.filter((s) => s.line > symbol.line && s.endLine <= symbol.endLine).slice(0, 20).map((s) => row(s, false));
+  return outline
+    .filter((s) => s.line > symbol.line && s.endLine <= symbol.endLine)
+    .slice(0, 20)
+    .map((s) => row(s, false));
 }
 
 /** Everything the panel can show before the model answers. */
 export function explainFacts(ix: RepoIndex, target: ExplainTarget, symbol: SymbolRow | undefined, links: Links): ExplainFacts {
-  const summary = target.kind === 'file' ? (ix.fileRow(target.path)?.summary as string | null) ?? undefined : undefined;
+  const summary = target.kind === 'file' ? ((ix.fileRow(target.path)?.summary as string | null) ?? undefined) : undefined;
   return {
     contains: staticContains(ix.symbols(target.path), target, symbol),
     callers: links.callers,
     callees: links.callees,
     paths: links.paths,
     pathsNote: links.pathsNote,
-    signature: target.kind === 'symbol' ? symbol?.signature ?? undefined : undefined,
+    signature: target.kind === 'symbol' ? (symbol?.signature ?? undefined) : undefined,
     summary: summary || undefined,
   };
 }
@@ -343,7 +473,12 @@ export async function explain(
       tools: repoTools(ix),
       maxSteps: MAX_STEPS,
       maxTokens: 6000,
-      final: { name: 'explanation', schema: ExplanationProseSchema, description: 'Submit the finished explanation (what, howItFits, whenUsed, contains, plus signature/examples/gotchas when they apply; history only if git history is available). Callers and callees are added from static analysis.' },
+      final: {
+        name: 'explanation',
+        schema: ExplanationProseSchema,
+        description:
+          'Submit the finished explanation (what, howItFits, whenUsed, contains, plus signature/examples/gotchas when they apply; history only if git history is available). Callers and callees are added from static analysis.',
+      },
       onEvent: agentEventMapper(emit),
       scripted: async (call) => ({ final: await scripted(call, target, symbol, links) }),
     },
@@ -351,8 +486,10 @@ export async function explain(
   );
   const prose = run.final as ExplanationProse;
   const explanation = cleanExplanation(ix, { ...prose, callers: links.callers, callees: links.callees });
-  db.prepare(`INSERT INTO explanations (repo_id, key, file_hash, content, created_at) VALUES (?, ?, ?, ?, datetime('now'))
-              ON CONFLICT(repo_id, key) DO UPDATE SET file_hash=excluded.file_hash, content=excluded.content, created_at=excluded.created_at`).run(repoId, key, version, JSON.stringify(explanation));
+  db.prepare(
+    `INSERT INTO explanations (repo_id, key, file_hash, content, created_at) VALUES (?, ?, ?, ?, datetime('now'))
+              ON CONFLICT(repo_id, key) DO UPDATE SET file_hash=excluded.file_hash, content=excluded.content, created_at=excluded.created_at`,
+  ).run(repoId, key, version, JSON.stringify(explanation));
   emit({ type: 'result', explanation, cached: false, createdAt: new Date().toISOString() });
 }
 

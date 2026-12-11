@@ -13,7 +13,14 @@ const g = (cwd: string, args: string[], env: Record<string, string> = {}) =>
   execFileSync('git', args, { cwd, env: { ...process.env, ...env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' }, encoding: 'utf8' });
 
 function commit(cwd: string, who: 'Alice' | 'Bob', date: string, msg: string) {
-  const env = { GIT_AUTHOR_NAME: who, GIT_AUTHOR_EMAIL: `${who.toLowerCase()}@example.com`, GIT_AUTHOR_DATE: date, GIT_COMMITTER_NAME: who, GIT_COMMITTER_EMAIL: `${who.toLowerCase()}@example.com`, GIT_COMMITTER_DATE: date };
+  const env = {
+    GIT_AUTHOR_NAME: who,
+    GIT_AUTHOR_EMAIL: `${who.toLowerCase()}@example.com`,
+    GIT_AUTHOR_DATE: date,
+    GIT_COMMITTER_NAME: who,
+    GIT_COMMITTER_EMAIL: `${who.toLowerCase()}@example.com`,
+    GIT_COMMITTER_DATE: date,
+  };
   g(cwd, ['add', '-A'], env);
   g(cwd, ['commit', '-q', '-m', msg], env);
 }
@@ -27,7 +34,10 @@ function makeOrigin() {
   commit(src, 'Alice', '2024-01-01T10:00:00Z', 'Add util with helper');
   fs.appendFileSync(path.join(src, 'src/util.js'), '\nexport function foo(a) {\n  return a + 1;\n}\n');
   commit(src, 'Bob', '2024-02-01T10:00:00Z', 'Add foo');
-  fs.writeFileSync(path.join(src, 'src/util.js'), 'export function helper() {\n  return 1;\n}\n\nexport function foo(a) {\n  // handle negatives\n  return Math.abs(a) + 1;\n}\n');
+  fs.writeFileSync(
+    path.join(src, 'src/util.js'),
+    'export function helper() {\n  return 1;\n}\n\nexport function foo(a) {\n  // handle negatives\n  return Math.abs(a) + 1;\n}\n',
+  );
   commit(src, 'Alice', '2024-03-01T10:00:00Z', 'Make foo handle negatives');
   g(src, ['mv', 'src/util.js', 'src/lib.js']);
   commit(src, 'Bob', '2024-04-01T10:00:00Z', 'Rename util to lib');
@@ -58,7 +68,16 @@ describe('git history', async () => {
     g(dir, ['remote', 'set-url', 'origin', 'https://x-access-token:SECRET123@github.com/acme/demo']);
     const info = await finalizeHistory(dir, 'https://github.com/acme/demo', depth);
     db.prepare(`INSERT INTO repos (id, name, url, status) VALUES (?, 'acme/demo', 'https://github.com/acme/demo', 'running')`).run(id);
-    await analyzeDirectory(db, new MockProvider(), null, id, dir, () => undefined, () => undefined, info);
+    await analyzeDirectory(
+      db,
+      new MockProvider(),
+      null,
+      id,
+      dir,
+      () => undefined,
+      () => undefined,
+      info,
+    );
     return dir;
   }
 
@@ -159,11 +178,29 @@ describe('git history', async () => {
     try {
       const sha = g(repoDir('full'), ['rev-parse', 'HEAD~2']).trim();
       fake.anthropic.push(
-        [{ tool: 'symbol_history', input: { path: 'src/lib.js', name: 'foo' } }, { tool: 'commit_details', input: { sha, path: 'src/util.js' } }],
-        [{ tool: 'submit_explanation', input: { what: 'w', howItFits: 'h', whenUsed: 'u', contains: [], callers: [], callees: [], history: { created: 'Added by Bob', evolution: 'e', keyCommits: [{ sha: sha.slice(0, 7), why: 'negatives' }] } } }],
+        [
+          { tool: 'symbol_history', input: { path: 'src/lib.js', name: 'foo' } },
+          { tool: 'commit_details', input: { sha, path: 'src/util.js' } },
+        ],
+        [
+          {
+            tool: 'submit_explanation',
+            input: {
+              what: 'w',
+              howItFits: 'h',
+              whenUsed: 'u',
+              contains: [],
+              callers: [],
+              callees: [],
+              history: { created: 'Added by Bob', evolution: 'e', keyCommits: [{ sha: sha.slice(0, 7), why: 'negatives' }] },
+            },
+          },
+        ],
       );
       const events: ExplainEvent[] = [];
-      await explain(db, new AnthropicProvider('k', 'c', 'c', fake.base), null, 'full', { path: 'src/lib.js', symbol: { name: 'foo' }, refresh: true }, (e) => events.push(e));
+      await explain(db, new AnthropicProvider('k', 'c', 'c', fake.base), null, 'full', { path: 'src/lib.js', symbol: { name: 'foo' }, refresh: true }, (e) =>
+        events.push(e),
+      );
       const results = fake.requests[1].body.messages.at(-1).content;
       expect(results[0].content).toContain('Add foo');
       expect(results[1].content).toContain('Math.abs');
@@ -188,7 +225,16 @@ describe('history questions in Ask (offline)', async () => {
     const db = openDb(':memory:');
     db.prepare(`INSERT INTO repos (id, name, url, status) VALUES ('full', 'acme/demo', 'https://github.com/acme/demo', 'ready')`).run();
     const info = await finalizeHistory(repoDir('full'), 'https://github.com/acme/demo', 0);
-    await analyzeDirectory(db, new MockProvider(), null, 'full', repoDir('full'), () => undefined, () => undefined, info);
+    await analyzeDirectory(
+      db,
+      new MockProvider(),
+      null,
+      'full',
+      repoDir('full'),
+      () => undefined,
+      () => undefined,
+      info,
+    );
     let text = '';
     for await (const ev of answerQuestion(db, new MockProvider(), null, 'full', { question: 'When was foo added?' })) if (ev.type === 'token') text += ev.text;
     expect(text).toMatch(/introduced on \*\*2024-02-01\*\* by \*\*Bob\*\*/);

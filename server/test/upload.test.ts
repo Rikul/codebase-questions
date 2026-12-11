@@ -69,7 +69,11 @@ function zip(entries: { name: string; data?: string | Buffer; store?: boolean; s
 const limits = { maxBytes: 10 * 1024 * 1024, maxFiles: 1000, maxFileBytes: 100_000 };
 const tmp = () => path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'cq-up-')), 'out');
 const list = (dir: string): string[] =>
-  fs.readdirSync(dir, { withFileTypes: true, recursive: true }).filter((e) => !e.isDirectory()).map((e) => path.relative(dir, path.join(e.parentPath, e.name)).split(path.sep).join('/')).sort();
+  fs
+    .readdirSync(dir, { withFileTypes: true, recursive: true })
+    .filter((e) => !e.isDirectory())
+    .map((e) => path.relative(dir, path.join(e.parentPath, e.name)).split(path.sep).join('/'))
+    .sort();
 
 describe('entry paths', () => {
   it.each([
@@ -116,13 +120,29 @@ describe('ZIP extraction', () => {
 
   it('refuses archives over the size limit before writing anything', async () => {
     const dest = tmp();
-    await expect(extractZip(zip([{ name: 'a.ts', data: 'x', declaredSize: 50_000 }, { name: 'b.ts', data: 'y', declaredSize: 50_000 }]), dest, { ...limits, maxBytes: 60_000 })).rejects.toThrow(/MAX_REPO_MB/);
+    await expect(
+      extractZip(
+        zip([
+          { name: 'a.ts', data: 'x', declaredSize: 50_000 },
+          { name: 'b.ts', data: 'y', declaredSize: 50_000 },
+        ]),
+        dest,
+        { ...limits, maxBytes: 60_000 },
+      ),
+    ).rejects.toThrow(/MAX_REPO_MB/);
     expect(fs.existsSync(dest)).toBe(false);
   });
 
   it('keeps the first MAX_REPO_FILES files of a larger upload, like a clone', async () => {
     const dest = tmp();
-    const capped = await extractZip(zip([{ name: 'b.ts', data: 'y' }, { name: 'a.ts', data: 'x' }]), dest, { ...limits, maxFiles: 1 });
+    const capped = await extractZip(
+      zip([
+        { name: 'b.ts', data: 'y' },
+        { name: 'a.ts', data: 'x' },
+      ]),
+      dest,
+      { ...limits, maxFiles: 1 },
+    );
     expect(capped.files).toBe(1);
     expect(capped.warnings.join(' ')).toMatch(/only the first 1 \(MAX_REPO_FILES\)/);
     expect(fs.readdirSync(dest)).toEqual(['a.ts']);
@@ -160,7 +180,10 @@ describe('upload route', () => {
     const { db, app } = setup();
     const archive = zip([
       { name: 'shop-main/package.json', data: JSON.stringify({ name: 'shop', dependencies: { express: '^4' } }) },
-      { name: 'shop-main/src/server.js', data: "const express = require('express');\nconst app = express();\napp.get('/items', (req, res) => res.json([]));\n" },
+      {
+        name: 'shop-main/src/server.js',
+        data: "const express = require('express');\nconst app = express();\napp.get('/items', (req, res) => res.json([]));\n",
+      },
     ]);
     const res = await request(app).post('/api/repos/upload').attach('file', archive, 'shop-main.zip');
     expect(res.status, JSON.stringify(res.body)).toBe(201);
@@ -171,8 +194,13 @@ describe('upload route', () => {
 
     await runJob(db, new MockProvider(), null, jobId, repoId);
     // The code review runs after the job hands back the queue; the repo is ready once it finishes.
-    await vi.waitFor(() => expect(db.prepare('SELECT status, commit_sha FROM repos WHERE id=?').get(repoId)).toMatchObject({ status: 'ready', commit_sha: null }));
-    expect((db.prepare('SELECT path FROM files WHERE repo_id=? ORDER BY path').all(repoId) as any[]).map((f) => f.path)).toEqual(['package.json', 'src/server.js']);
+    await vi.waitFor(() =>
+      expect(db.prepare('SELECT status, commit_sha FROM repos WHERE id=?').get(repoId)).toMatchObject({ status: 'ready', commit_sha: null }),
+    );
+    expect((db.prepare('SELECT path FROM files WHERE repo_id=? ORDER BY path').all(repoId) as any[]).map((f) => f.path)).toEqual([
+      'package.json',
+      'src/server.js',
+    ]);
     // Re-analysis reuses the uploaded files.
     await runJob(db, new MockProvider(), null, crypto.randomUUID(), repoId);
     await vi.waitFor(() => expect(db.prepare('SELECT status FROM repos WHERE id=?').get(repoId)).toMatchObject({ status: 'ready' }));
@@ -194,14 +222,30 @@ describe('upload route', () => {
   it('rejects bad uploads without creating a repository', async () => {
     const { db, app } = setup();
     expect((await request(app).post('/api/repos/upload').attach('file', Buffer.from('hello'), 'x.zip')).body.error).toMatch(/Not a ZIP/);
-    expect((await request(app).post('/api/repos/upload').field('paths', '["a.py"]').attach('files', Buffer.from('1'), 'a.py').attach('files', Buffer.from('2'), 'b.py')).status).toBe(400);
+    expect(
+      (
+        await request(app)
+          .post('/api/repos/upload')
+          .field('paths', '["a.py"]')
+          .attach('files', Buffer.from('1'), 'a.py')
+          .attach('files', Buffer.from('2'), 'b.py')
+      ).status,
+    ).toBe(400);
     expect((await request(app).post('/api/repos/upload').field('name', 'x')).body.error).toMatch(/Choose a .zip/);
     expect((db.prepare('SELECT count(*) AS n FROM repos').get() as any).n).toBe(0);
   });
 });
 
 describe('uploaded git history', () => {
-  const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 'Dev', GIT_AUTHOR_EMAIL: 'd@x', GIT_COMMITTER_NAME: 'Dev', GIT_COMMITTER_EMAIL: 'd@x' };
+  const env = {
+    ...process.env,
+    GIT_CONFIG_GLOBAL: '/dev/null',
+    GIT_CONFIG_NOSYSTEM: '1',
+    GIT_AUTHOR_NAME: 'Dev',
+    GIT_AUTHOR_EMAIL: 'd@x',
+    GIT_COMMITTER_NAME: 'Dev',
+    GIT_COMMITTER_EMAIL: 'd@x',
+  };
   const git = (cwd: string, args: string[]) => execFileSync('git', args, { cwd, env, encoding: 'utf8' });
   const marker = path.join(os.tmpdir(), `cq-pwned-${process.pid}`);
 
@@ -222,13 +266,22 @@ describe('uploaded git history', () => {
     return dir;
   }
   const zipDir = (dir: string, drop: (rel: string) => boolean = () => false) =>
-    zip(list(dir).filter((rel) => !drop(rel)).map((rel) => ({ name: `proj/${rel}`, data: fs.readFileSync(path.join(dir, rel)) })));
+    zip(
+      list(dir)
+        .filter((rel) => !drop(rel))
+        .map((rel) => ({ name: `proj/${rel}`, data: fs.readFileSync(path.join(dir, rel)) })),
+    );
   const historyLimits = { ...limits, maxHistoryBytes: 50 * 1024 * 1024 };
 
-  it.each([['loose objects', false], ['packed objects', true]])('keeps the history of a ZIP with its .git folder (%s), without its config or hooks', async (_, packed) => {
+  it.each([
+    ['loose objects', false],
+    ['packed objects', true],
+  ])('keeps the history of a ZIP with its .git folder (%s), without its config or hooks', async (_, packed) => {
     const db = openDb(':memory:');
     const app = createApp(db, new MockProvider(), null, new Auth(db, crypto.randomBytes(32)));
-    const res = await request(app).post('/api/repos/upload').attach('file', zipDir(project(packed as boolean)), 'proj.zip');
+    const res = await request(app)
+      .post('/api/repos/upload')
+      .attach('file', zipDir(project(packed as boolean)), 'proj.zip');
     expect(res.status, JSON.stringify(res.body)).toBe(201);
     const { repoId, jobId } = res.body;
     const dir = repoDir(repoId);
@@ -239,7 +292,10 @@ describe('uploaded git history', () => {
     await runJob(db, new MockProvider(), null, jobId, repoId);
     await vi.waitFor(() => expect(db.prepare('SELECT status FROM repos WHERE id=?').get(repoId)).toMatchObject({ status: 'ready' }));
     const commits = db.prepare('SELECT subject, type FROM commits WHERE repo_id=? ORDER BY seq').all(repoId);
-    expect(commits).toEqual([{ subject: 'fix: tweak app', type: 'fix' }, { subject: 'feat: add app', type: 'feat' }]);
+    expect(commits).toEqual([
+      { subject: 'fix: tweak app', type: 'fix' },
+      { subject: 'feat: add app', type: 'feat' },
+    ]);
     expect((db.prepare(`SELECT count(*) AS n FROM file_commits WHERE repo_id=? AND path='src/app.js'`).get(repoId) as any).n).toBe(2);
     expect(fs.existsSync(marker)).toBe(false);
     // The scanner never indexes .git.
@@ -250,7 +306,11 @@ describe('uploaded git history', () => {
     const src = project(false);
     const blob = git(src, ['rev-parse', 'HEAD:src/app.js']).trim();
     const dest = tmp();
-    const r = await extractZip(zipDir(src, (rel) => rel === `.git/objects/${blob.slice(0, 2)}/${blob.slice(2)}`), dest, historyLimits);
+    const r = await extractZip(
+      zipDir(src, (rel) => rel === `.git/objects/${blob.slice(0, 2)}/${blob.slice(2)}`),
+      dest,
+      historyLimits,
+    );
     expect(r.history).toBe(true);
     const v = await verifyUploadedHistory(dest, { depth: 0, maxMb: 500 });
     expect(v).toMatchObject({ history: null, warning: expect.stringMatching(/incomplete or unreadable/) });
@@ -319,7 +379,14 @@ describe('uploaded git history', () => {
 
   it('drops nested .git folders (submodules, vendored checkouts)', async () => {
     const dest = tmp();
-    const r = await extractZip(zip([{ name: 'p/src/a.ts', data: 'x' }, { name: 'p/lib/sub/.git/HEAD', data: 'ref: refs/heads/main\n' }]), dest, historyLimits);
+    const r = await extractZip(
+      zip([
+        { name: 'p/src/a.ts', data: 'x' },
+        { name: 'p/lib/sub/.git/HEAD', data: 'ref: refs/heads/main\n' },
+      ]),
+      dest,
+      historyLimits,
+    );
     expect(r.history).toBe(false);
     expect(list(dest)).toEqual(['src/a.ts']);
   });

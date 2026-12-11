@@ -24,8 +24,18 @@ const INFRA_NAMES: Record<string, { name: string; type: ComponentType; kind: Con
 };
 
 const LAYER_OF: Record<ComponentType, Layer> = {
-  frontend: 'interface', api: 'entry', cli: 'entry', worker: 'entry', service: 'core', library: 'core',
-  database: 'data', queue: 'data', config: 'infra', test: 'infra', external: 'external', other: 'core',
+  frontend: 'interface',
+  api: 'entry',
+  cli: 'entry',
+  worker: 'entry',
+  service: 'core',
+  library: 'core',
+  database: 'data',
+  queue: 'data',
+  config: 'infra',
+  test: 'infra',
+  external: 'external',
+  other: 'core',
 };
 
 const CONFIG_LANGS = new Set(['dockerfile', 'shell', 'bash', 'makefile', 'yaml', 'toml', 'hcl', 'terraform', 'nginx', 'powershell', 'batch']);
@@ -95,7 +105,9 @@ export function staticArchitecture(ctx: RepoContext): { architecture: Architectu
     const where =
       node.kind === 'group'
         ? `in ${node.paths?.length ?? node.children.length} related directories${node.path ? ` under \`${node.path}/\`` : ''} (grouped because they import each other or sit side by side)`
-        : node.path ? `under \`${node.path}/\`` : 'at the repository root';
+        : node.path
+          ? `under \`${node.path}/\``
+          : 'at the repository root';
     const what = node.kind === 'package' ? `Package${node.name !== node.path ? ` \`${node.name}\`` : ''} with ${codeFiles.length}` : `${codeFiles.length}`;
     return {
       id: node.id,
@@ -132,7 +144,10 @@ export function staticArchitecture(ctx: RepoContext): { architecture: Architectu
       to: e.to,
       kind: 'calls',
       label: `${e.n} import${e.n > 1 ? 's' : ''}`,
-      description: `Code in ${label(e.from)} imports code in ${label(e.to)} ${e.n} time${e.n > 1 ? 's' : ''}, e.g. ${e.samples.slice(0, 3).map((s) => `\`${s.path}\` → \`${s.target}\``).join(', ')}.`,
+      description: `Code in ${label(e.from)} imports code in ${label(e.to)} ${e.n} time${e.n > 1 ? 's' : ''}, e.g. ${e.samples
+        .slice(0, 3)
+        .map((s) => `\`${s.path}\` → \`${s.target}\``)
+        .join(', ')}.`,
       evidence: e.samples.map((s) => ({ path: s.path, startLine: s.line, endLine: s.line, note: `imports ${s.target}` })),
       sync: 'sync',
       protocol: 'in-process call',
@@ -143,7 +158,16 @@ export function staticArchitecture(ctx: RepoContext): { architecture: Architectu
   }
 
   // API calls from client code matched to the server routes that handle them.
-  const http = new Map<string, { from: string; to: string; calls: Set<string>; routes: Map<string, { path: string; line: number }>; evidence: { path: string; line: number; note: string }[] }>();
+  const http = new Map<
+    string,
+    {
+      from: string;
+      to: string;
+      calls: Set<string>;
+      routes: Map<string, { path: string; line: number }>;
+      evidence: { path: string; line: number; note: string }[];
+    }
+  >();
   for (const l of linkHttpCalls(ctx.facts)) {
     const a = owner.get(l.client);
     const b = owner.get(l.server);
@@ -163,7 +187,10 @@ export function staticArchitecture(ctx: RepoContext): { architecture: Architectu
       to: e.to,
       kind: 'http',
       label: `${e.calls.size} API call${e.calls.size > 1 ? 's' : ''}`,
-      description: `Code in ${label(e.from)} calls ${routes.length} HTTP endpoint${routes.length > 1 ? 's' : ''} served by ${label(e.to)}: ${routes.slice(0, 5).map(([r]) => `\`${r}\``).join(', ')}${routes.length > 5 ? ', …' : ''}.`,
+      description: `Code in ${label(e.from)} calls ${routes.length} HTTP endpoint${routes.length > 1 ? 's' : ''} served by ${label(e.to)}: ${routes
+        .slice(0, 5)
+        .map(([r]) => `\`${r}\``)
+        .join(', ')}${routes.length > 5 ? ', …' : ''}.`,
       evidence: [
         ...e.evidence.map((v) => ({ path: v.path, startLine: v.line, endLine: v.line, note: v.note })),
         ...routes.slice(0, 2).map(([r, v]) => ({ path: v.path, startLine: v.line, endLine: v.line, note: `handles ${r}` })),
@@ -195,10 +222,21 @@ export function staticArchitecture(ctx: RepoContext): { architecture: Architectu
   for (const [kind, owners] of infraUse) {
     const info = INFRA_NAMES[kind];
     if (kind === 'http-client' && new Set([...owners.keys()].map((o) => topOf.get(o))).size > 6) continue;
-    let id = info.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+    let id = info.name
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '');
     for (let i = 2; usedIds.has(id); i++) id = `${id.replace(/-\d+$/, '')}-${i}`;
     usedIds.add(id);
-    components.push({ id, layer: info.type === 'external' ? 'external' : 'data', name: info.name, type: info.type, description: `${info.name}, detected from how the code uses it (${owners.size} component${owners.size > 1 ? 's' : ''}).`, responsibilities: [], paths: [] });
+    components.push({
+      id,
+      layer: info.type === 'external' ? 'external' : 'data',
+      name: info.name,
+      type: info.type,
+      description: `${info.name}, detected from how the code uses it (${owners.size} component${owners.size > 1 ? 's' : ''}).`,
+      responsibilities: [],
+      paths: [],
+    });
     for (const [from, uses] of owners) {
       connections.push({
         id: connectionId(from, id, info.kind),
@@ -222,8 +260,15 @@ export function staticArchitecture(ctx: RepoContext): { architecture: Architectu
   const eps = entryPoints(ctx);
   const overview = [
     `**${ctx.repoName}** contains ${ctx.files.length} files${packages ? ` in ${packages} package${packages > 1 ? 's' : ''}` : ''}, shown as ${top} top-level component${top > 1 ? 's' : ''}. Double-click a component to open it and see the modules and directories inside; related directories are gathered into groups so each level stays small.`,
-    http.size ? `Client code calls the server over HTTP in ${http.size} place${http.size > 1 ? 's' : ''} (matched from API paths in the code to the routes that handle them).` : '',
-    eps.length ? `Entry points: ${eps.slice(0, 6).map((e) => `\`${e}\``).join(', ')}.` : '',
+    http.size
+      ? `Client code calls the server over HTTP in ${http.size} place${http.size > 1 ? 's' : ''} (matched from API paths in the code to the routes that handle them).`
+      : '',
+    eps.length
+      ? `Entry points: ${eps
+          .slice(0, 6)
+          .map((e) => `\`${e}\``)
+          .join(', ')}.`
+      : '',
     ctx.readme ? `From the README:\n\n> ${readmeIntro(ctx.readme)}` : '',
   ]
     .filter(Boolean)

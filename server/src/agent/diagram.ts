@@ -56,12 +56,19 @@ Investigate as needed, then submit_diagram_answer with: a concise markdown answe
     scripted: async (call) => {
       // Offline: match the question to components by keyword.
       await call('search_code', { query: q, limit: 4 });
-      const words = q.toLowerCase().split(/\W+/).filter((w) => w.length > 2);
+      const words = q
+        .toLowerCase()
+        .split(/\W+/)
+        .filter((w) => w.length > 2);
       const score = (t: string) => words.filter((w) => t.toLowerCase().includes(w)).length;
-      const comps = arch.components.filter((c) => score(`${c.name} ${c.label ?? ''} ${c.summary ?? ''} ${c.description} ${c.paths.join(' ')}`) > 0).map((c) => c.id);
+      const comps = arch.components
+        .filter((c) => score(`${c.name} ${c.label ?? ''} ${c.summary ?? ''} ${c.description} ${c.paths.join(' ')}`) > 0)
+        .map((c) => c.id);
       return {
         final: {
-          answerMd: comps.length ? `Components related to the question: ${comps.map((c) => `**${arch.components.find((x) => x.id === c)!.name}**`).join(', ')}.` : 'No matching part of the diagram was found by keyword. Configure an LLM for investigated answers.',
+          answerMd: comps.length
+            ? `Components related to the question: ${comps.map((c) => `**${arch.components.find((x) => x.id === c)!.name}**`).join(', ')}.`
+            : 'No matching part of the diagram was found by keyword. Configure an LLM for investigated answers.',
           highlight: { componentIds: comps, connectionIds: arch.connections.filter((e) => comps.includes(e.from) && comps.includes(e.to)).map((e) => e.id) },
           tour: comps.map((c) => ({ componentId: c, caption: arch.components.find((x) => x.id === c)!.description.slice(0, 160) })),
         },
@@ -78,7 +85,10 @@ Investigate as needed, then submit_diagram_answer with: a concise markdown answe
   const connIds = new Set([...current.connections, ...full.connections].map((c) => c.id));
   const answer: DiagramAnswer = {
     answerMd: raw.answerMd,
-    highlight: { componentIds: raw.highlight.componentIds.filter((id) => compIds.has(id)), connectionIds: raw.highlight.connectionIds.filter((id) => connIds.has(id)) },
+    highlight: {
+      componentIds: raw.highlight.componentIds.filter((id) => compIds.has(id)),
+      connectionIds: raw.highlight.connectionIds.filter((id) => connIds.has(id)),
+    },
     tour: raw.tour.filter((t) => (t.componentId && compIds.has(t.componentId)) || (t.connectionId && connIds.has(t.connectionId))),
   };
   // Connections on the tour imply their endpoints are highlighted too.
@@ -90,7 +100,10 @@ Investigate as needed, then submit_diagram_answer with: a concise markdown answe
     }
     if (t.componentId && !answer.highlight.componentIds.includes(t.componentId)) answer.highlight.componentIds.push(t.componentId);
   }
-  if (!stale) db.prepare(`INSERT INTO diagram_answers (repo_id, question, content) VALUES (?, ?, ?) ON CONFLICT(repo_id, question) DO UPDATE SET content=excluded.content, created_at=datetime('now')`).run(repoId, q.toLowerCase(), JSON.stringify(answer));
+  if (!stale)
+    db.prepare(
+      `INSERT INTO diagram_answers (repo_id, question, content) VALUES (?, ?, ?) ON CONFLICT(repo_id, question) DO UPDATE SET content=excluded.content, created_at=datetime('now')`,
+    ).run(repoId, q.toLowerCase(), JSON.stringify(answer));
   emit({ type: 'result', answer, cached: false });
 }
 

@@ -19,13 +19,22 @@ describe('component hierarchy', () => {
     const files = [
       { path: 'package.json', lang: 'json', content: JSON.stringify({ name: 'root', workspaces: ['server', 'web'] }) },
       { path: 'server/package.json', lang: 'json', content: JSON.stringify({ name: '@x/server' }) },
-      ts('server/src/index.ts'), ts('server/src/routes/a.ts'), ts('server/src/routes/b.ts'), ts('server/src/db/index.ts'),
+      ts('server/src/index.ts'),
+      ts('server/src/routes/a.ts'),
+      ts('server/src/routes/b.ts'),
+      ts('server/src/db/index.ts'),
       { path: 'web/package.json', lang: 'json', content: JSON.stringify({ name: '@x/web' }) },
-      ts('web/src/main.tsx'), ts('web/src/components/A.tsx'), ts('web/src/components/B.tsx'),
+      ts('web/src/main.tsx'),
+      ts('web/src/components/A.tsx'),
+      ts('web/src/components/B.tsx'),
       ts('shared/src/index.ts'),
     ];
     const tree = buildHierarchy(files);
-    expect(tree.map((n) => [n.name, n.kind])).toEqual([['@x/server', 'package'], ['@x/web', 'package'], ['Shared', 'module']]);
+    expect(tree.map((n) => [n.name, n.kind])).toEqual([
+      ['@x/server', 'package'],
+      ['@x/web', 'package'],
+      ['Shared', 'module'],
+    ]);
     const server = tree[0];
     expect(flatten(server.children).map(({ node }) => node.path)).toEqual(expect.arrayContaining(['server/src/routes', 'server/src/db']));
     // Every code file has exactly one owner.
@@ -37,7 +46,13 @@ describe('component hierarchy', () => {
   it('uses modules as the top level for a single package, nesting subdirectories', () => {
     const tree = buildHierarchy([
       { path: 'package.json', lang: 'json', content: '{"name":"app"}' },
-      ts('src/index.ts'), ts('src/routes/users.ts'), ts('src/routes/posts.ts'), ts('src/routes/admin/x.ts'), ts('src/routes/admin/y.ts'), ts('src/db/client.ts'), ts('lib/util.ts'),
+      ts('src/index.ts'),
+      ts('src/routes/users.ts'),
+      ts('src/routes/posts.ts'),
+      ts('src/routes/admin/x.ts'),
+      ts('src/routes/admin/y.ts'),
+      ts('src/db/client.ts'),
+      ts('lib/util.ts'),
     ]);
     expect(tree.every((n) => n.kind !== 'package')).toBe(true);
     const routes = flatten(tree).find(({ node }) => node.path === 'src/routes')!.node;
@@ -52,8 +67,16 @@ describe('component hierarchy', () => {
 
   it('keeps nested directories under their parents instead of making them peers', () => {
     const tree = buildHierarchy([
-      ts('server/src/index.ts'), ts('server/src/routes/a.ts'), ts('server/src/routes/b.ts'), ts('server/src/db/a.ts'), ts('server/src/db/b.ts'),
-      ts('web/src/main.tsx'), ts('web/src/components/A.tsx'), ts('web/src/components/B.tsx'), ts('web/src/pages/Home.tsx'), ts('web/src/pages/Repo.tsx'),
+      ts('server/src/index.ts'),
+      ts('server/src/routes/a.ts'),
+      ts('server/src/routes/b.ts'),
+      ts('server/src/db/a.ts'),
+      ts('server/src/db/b.ts'),
+      ts('web/src/main.tsx'),
+      ts('web/src/components/A.tsx'),
+      ts('web/src/components/B.tsx'),
+      ts('web/src/pages/Home.tsx'),
+      ts('web/src/pages/Repo.tsx'),
     ]);
     expect(tree.map((n) => n.name)).toEqual(['Server', 'Web']);
     expect(flatten(tree[0].children).map(({ node }) => node.path)).toEqual(expect.arrayContaining(['server/src/routes', 'server/src/db']));
@@ -64,7 +87,11 @@ describe('component hierarchy', () => {
     // src/ has nine subfolders including config/ and assets/, which import the code next to them.
     const dirs = ['config', 'assets', 'a', 'b', 'c', 'd', 'e', 'f', 'g'];
     const files = dirs.flatMap((d) => [0, 1, 2, 3].map((j) => ts(`src/${d}/m${j}.ts`)));
-    const edges = [{ from: 'src/config/m0.ts', to: 'src/a/m0.ts' }, { from: 'src/a/m1.ts', to: 'src/config/m1.ts' }, { from: 'src/assets/m0.ts', to: 'src/b/m0.ts' }];
+    const edges = [
+      { from: 'src/config/m0.ts', to: 'src/a/m0.ts' },
+      { from: 'src/a/m1.ts', to: 'src/config/m1.ts' },
+      { from: 'src/assets/m0.ts', to: 'src/b/m0.ts' },
+    ];
     const all = flatten(buildHierarchy(files, false, edges));
     const groupOf = (p: string) => all.find(({ node }) => node.kind === 'group' && node.paths!.includes(p))?.node.id;
     expect(groupOf('src/config')).toBeDefined();
@@ -85,7 +112,10 @@ describe('component hierarchy', () => {
     // Five packages, plus loose code folders and tooling folders outside them: the loose folders are
     // grouped first, then the top level is capped again with those groups in it.
     // Big packages and tiny tooling folders, so the tooling group is the smallest box when the top level is capped.
-    const pkg = (d: string) => [{ path: `${d}/package.json`, lang: 'json', content: JSON.stringify({ name: d }) }, ...Array.from({ length: 12 }, (_, j) => ts(`${d}/src/m${j}.ts`))];
+    const pkg = (d: string) => [
+      { path: `${d}/package.json`, lang: 'json', content: JSON.stringify({ name: d }) },
+      ...Array.from({ length: 12 }, (_, j) => ts(`${d}/src/m${j}.ts`)),
+    ];
     const files = [
       { path: 'package.json', lang: 'json', content: JSON.stringify({ name: 'root', workspaces: ['packages/*'] }) },
       ...['p1', 'p2', 'p3', 'p4', 'p5'].flatMap((d) => pkg(`packages/${d}`)),
@@ -113,7 +143,8 @@ describe('component hierarchy', () => {
     const all = flatten(buildHierarchy(files));
     const root = all.find(({ node }) => node.ownFiles.includes('index.ts'))!;
     const dirsOf = (n: (typeof all)[number]['node']): string[] => (n.kind === 'group' ? n.children.flatMap(dirsOf) : [n.path]);
-    for (const { node } of all) if (node.kind === 'group' && dirsOf(node).includes('')) expect(dirsOf(node).some((d) => ['docs', 'scripts', 'examples'].includes(d))).toBe(false);
+    for (const { node } of all)
+      if (node.kind === 'group' && dirsOf(node).includes('')) expect(dirsOf(node).some((d) => ['docs', 'scripts', 'examples'].includes(d))).toBe(false);
     expect(root.node.path).toBe('');
   });
 
@@ -149,7 +180,11 @@ describe('HTTP call matching', () => {
   });
 
   it('extracts API calls but not route declarations or navigation', () => {
-    const fx = parseFile('web/a.ts', 'typescript', "fetch('/api/users');\napi<X>(`/repos/${id}/files?path=${p}`);\nnavigate('/home');\nimport x from '/abs.js';\n");
+    const fx = parseFile(
+      'web/a.ts',
+      'typescript',
+      "fetch('/api/users');\napi<X>(`/repos/${id}/files?path=${p}`);\nnavigate('/home');\nimport x from '/abs.js';\n",
+    );
     expect(fx.httpCalls.map((c) => c.path)).toEqual(['/api/users', '/repos/${id}/files?path=${p}']);
     const server = parseFile('server/r.ts', 'typescript', "router.get('/users', h);\n");
     expect(server.httpCalls).toEqual([]);
@@ -166,12 +201,53 @@ describe('HTTP call matching', () => {
 });
 
 describe('architecture views', () => {
-  const comp = (id: string, parentId?: string, extra: object = {}) => ({ id, name: id, type: 'service' as const, description: '', responsibilities: [], paths: [id], ...(parentId ? { parentId } : {}), ...extra });
-  const link = (from: string, to: string, weight = 1) => ({ id: `${from}--${to}`, from, to, kind: 'calls' as const, label: '', description: '', evidence: [{ path: `${from}.ts`, startLine: 1 }], weight });
+  const comp = (id: string, parentId?: string, extra: object = {}) => ({
+    id,
+    name: id,
+    type: 'service' as const,
+    description: '',
+    responsibilities: [],
+    paths: [id],
+    ...(parentId ? { parentId } : {}),
+    ...extra,
+  });
+  const link = (from: string, to: string, weight = 1) => ({
+    id: `${from}--${to}`,
+    from,
+    to,
+    kind: 'calls' as const,
+    label: '',
+    description: '',
+    evidence: [{ path: `${from}.ts`, startLine: 1 }],
+    weight,
+  });
   const arch: Architecture = {
     overview: '',
-    components: [comp('pkg', undefined, { expandByDefault: true }), comp('a', 'pkg'), comp('b', 'pkg'), comp('a1', 'a'), comp('a2', 'a'), comp('c'), comp('d'), comp('util'), comp('e'), comp('f'), comp('g')],
-    connections: [link('a1', 'b', 2), link('a2', 'b', 3), link('a1', 'a2'), link('c', 'd'), link('d', 'b'), link('c', 'b'), link('a1', 'util'), link('b', 'util'), link('c', 'util'), link('d', 'util')],
+    components: [
+      comp('pkg', undefined, { expandByDefault: true }),
+      comp('a', 'pkg'),
+      comp('b', 'pkg'),
+      comp('a1', 'a'),
+      comp('a2', 'a'),
+      comp('c'),
+      comp('d'),
+      comp('util'),
+      comp('e'),
+      comp('f'),
+      comp('g'),
+    ],
+    connections: [
+      link('a1', 'b', 2),
+      link('a2', 'b', 3),
+      link('a1', 'a2'),
+      link('c', 'd'),
+      link('d', 'b'),
+      link('c', 'b'),
+      link('a1', 'util'),
+      link('b', 'util'),
+      link('c', 'util'),
+      link('d', 'util'),
+    ],
   };
 
   it('lifts connections to visible components and merges them', () => {
@@ -228,7 +304,7 @@ describe('architecture views', () => {
     expect(focusView(arch, 'a1', new Set()).components.map((c) => c.id)).toEqual(viewArchitecture(arch, new Set()).components.map((c) => c.id));
   });
 
-  it('keeps arrows from the opened component\'s own files to outside components', () => {
+  it("keeps arrows from the opened component's own files to outside components", () => {
     const withOwn: Architecture = { ...arch, connections: [...arch.connections, link('a', 'c'), link('a', 'a1')] };
     const v = focusView(withOwn, 'a', new Set());
     expect(v.connections.some((e) => e.from === 'a' && e.to === 'c')).toBe(true);
@@ -263,7 +339,9 @@ describe('static architecture from the sample app', () => {
   it('assigns every code file to a component in the tree', () => {
     const arch = getArchitecture(db, 's');
     const ids = new Set(arch.components.map((c) => c.id));
-    const rows = db.prepare(`SELECT path, json_extract(meta, '$.component') AS c FROM files WHERE repo_id='s' AND lang IN ('typescript','tsx','python')`).all() as any[];
+    const rows = db
+      .prepare(`SELECT path, json_extract(meta, '$.component') AS c FROM files WHERE repo_id='s' AND lang IN ('typescript','tsx','python')`)
+      .all() as any[];
     for (const r of rows) expect(ids.has(r.c)).toBe(true);
   });
 
@@ -284,7 +362,7 @@ describe('LLM component labels', () => {
     const llm = Object.create(mock) as import('../src/llm/provider.js').LLMProvider;
     Object.defineProperty(llm, 'name', { value: 'test' });
     let asked: string[] = [];
-    llm.completeJSON = async <T,>(opts: import('../src/llm/provider.js').JSONOptions<T>): Promise<T> => {
+    llm.completeJSON = async <T>(opts: import('../src/llm/provider.js').JSONOptions<T>): Promise<T> => {
       if (opts.name !== 'component_labels') return mock.completeJSON(opts);
       const text = String(opts.messages[0].content);
       asked = [...text.matchAll(/^- id: (\S+)/gm)].map((m) => m[1]);

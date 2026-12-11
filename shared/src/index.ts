@@ -30,7 +30,9 @@ export function unwrapMarkdown(v: unknown): unknown {
     } catch {
       // Cut off mid-escape: decode the complete JSON escapes in one pass and drop a dangling one.
       const esc: Record<string, string> = { '"': '"', '\\': '\\', '/': '/', b: '\b', f: '\f', n: '\n', r: '\r', t: '\t' };
-      return m[1].replace(/\\(?:u([0-9a-fA-F]{4})|(["\\/bfnrt]))|\\u?[0-9a-fA-F]{0,3}$|\\$/g, (_x, u?: string, c?: string) => (u ? String.fromCharCode(parseInt(u, 16)) : c ? esc[c] : ''));
+      return m[1].replace(/\\(?:u([0-9a-fA-F]{4})|(["\\/bfnrt]))|\\u?[0-9a-fA-F]{0,3}$|\\$/g, (_x, u?: string, c?: string) =>
+        u ? String.fromCharCode(parseInt(u, 16)) : c ? esc[c] : '',
+      );
     }
   }
 }
@@ -45,13 +47,84 @@ export * from './archView';
 
 /** Paths never analyzed (gitignore syntax). Shared so the browser can skip them when uploading a folder. */
 export const DEFAULT_IGNORES = [
-  '.git', 'node_modules', 'vendor', 'third_party', 'bower_components', 'dist', 'build', 'out', 'target', 'obj',
-  '.next', '.nuxt', '.svelte-kit', '.turbo', '.cache', 'coverage', '__pycache__', '.venv', 'venv', '.tox', '.mypy_cache',
-  '.pytest_cache', '.gradle', '.idea', '.vscode', 'Pods', 'DerivedData', '*.min.js', '*.min.css', '*.map', '*.lock',
-  'package-lock.json', 'pnpm-lock.yaml', 'yarn.lock', 'Cargo.lock', 'poetry.lock', 'go.sum', 'composer.lock', 'Gemfile.lock',
-  '*.png', '*.jpg', '*.jpeg', '*.gif', '*.webp', '*.ico', '*.icns', '*.pdf', '*.zip', '*.gz', '*.tgz', '*.jar', '*.war',
-  '*.so', '*.dylib', '*.dll', '*.exe', '*.wasm', '*.woff', '*.woff2', '*.ttf', '*.eot', '*.otf', '*.mp3', '*.mp4', '*.mov',
-  '*.svg', '*.pyc', '*.class', '*.o', '*.a', '*.bin', '*.dat', '*.db', '*.sqlite', '*.pkl', '*.parquet', '*.onnx', '*.pt',
+  '.git',
+  'node_modules',
+  'vendor',
+  'third_party',
+  'bower_components',
+  'dist',
+  'build',
+  'out',
+  'target',
+  'obj',
+  '.next',
+  '.nuxt',
+  '.svelte-kit',
+  '.turbo',
+  '.cache',
+  'coverage',
+  '__pycache__',
+  '.venv',
+  'venv',
+  '.tox',
+  '.mypy_cache',
+  '.pytest_cache',
+  '.gradle',
+  '.idea',
+  '.vscode',
+  'Pods',
+  'DerivedData',
+  '*.min.js',
+  '*.min.css',
+  '*.map',
+  '*.lock',
+  'package-lock.json',
+  'pnpm-lock.yaml',
+  'yarn.lock',
+  'Cargo.lock',
+  'poetry.lock',
+  'go.sum',
+  'composer.lock',
+  'Gemfile.lock',
+  '*.png',
+  '*.jpg',
+  '*.jpeg',
+  '*.gif',
+  '*.webp',
+  '*.ico',
+  '*.icns',
+  '*.pdf',
+  '*.zip',
+  '*.gz',
+  '*.tgz',
+  '*.jar',
+  '*.war',
+  '*.so',
+  '*.dylib',
+  '*.dll',
+  '*.exe',
+  '*.wasm',
+  '*.woff',
+  '*.woff2',
+  '*.ttf',
+  '*.eot',
+  '*.otf',
+  '*.mp3',
+  '*.mp4',
+  '*.mov',
+  '*.svg',
+  '*.pyc',
+  '*.class',
+  '*.o',
+  '*.a',
+  '*.bin',
+  '*.dat',
+  '*.db',
+  '*.sqlite',
+  '*.pkl',
+  '*.parquet',
+  '*.onnx',
+  '*.pt',
 ];
 
 /**
@@ -91,20 +164,7 @@ export const CATEGORY_LABELS: Record<Category, string> = {
   repository: 'Repository & history',
 };
 
-export const COMPONENT_TYPES = [
-  'frontend',
-  'service',
-  'api',
-  'library',
-  'database',
-  'queue',
-  'worker',
-  'cli',
-  'config',
-  'external',
-  'test',
-  'other',
-] as const;
+export const COMPONENT_TYPES = ['frontend', 'service', 'api', 'library', 'database', 'queue', 'worker', 'cli', 'config', 'external', 'test', 'other'] as const;
 export const ComponentTypeSchema = z.enum(COMPONENT_TYPES);
 export type ComponentType = z.infer<typeof ComponentTypeSchema>;
 
@@ -223,7 +283,6 @@ export interface FileNode {
   children?: FileNode[];
 }
 
-
 export interface Citation {
   path: string;
   startLine: number;
@@ -265,10 +324,7 @@ export interface AgentStep {
 
 /** Events shared by every agent-backed SSE stream. */
 export type AgentStreamEvent =
-  | { type: 'step'; step: AgentStep }
-  | { type: 'token'; text: string }
-  | { type: 'reset'; text: string }
-  | { type: 'error'; message: string };
+  { type: 'step'; step: AgentStep } | { type: 'token'; text: string } | { type: 'reset'; text: string } | { type: 'error'; message: string };
 
 /** Streaming events sent by POST /api/repos/:id/ask (SSE). */
 export type AskEvent =
@@ -292,14 +348,21 @@ const LinkSchema = z.object({
 export const ExplanationSchema = z.object({
   what: markdownField('What it is and its single main responsibility (markdown, 2-4 sentences, cite [path:start-end])'),
   howItFits: markdownField('How it fits with the rest of the project: component, layer, who depends on it and what it depends on (markdown)'),
-  whenUsed: markdownField('When it is used at runtime: startup, per HTTP request (which routes), from a job, in tests, build time... Trace the chain (markdown)'),
+  whenUsed: markdownField(
+    'When it is used at runtime: startup, per HTTP request (which routes), from a job, in tests, build time... Trace the chain (markdown)',
+  ),
   contains: z
     .array(z.object({ name: z.string(), kind: z.string(), line: z.number().int().optional(), description: z.string() }))
     .describe('Important functions/classes/variables it contains (for a symbol: its key parameters, fields, or inner steps)'),
   callers: z.array(LinkSchema).describe('Who calls/uses it: computed from the static call graph, not by the model'),
-  callees: z.array(LinkSchema.extend({ path: z.string().describe('file path, or package name for external libraries') })).describe('What it calls/depends on: computed from the static call graph, not by the model'),
+  callees: z
+    .array(LinkSchema.extend({ path: z.string().describe('file path, or package name for external libraries') }))
+    .describe('What it calls/depends on: computed from the static call graph, not by the model'),
   signature: z.string().optional().describe('For symbols: the signature'),
-  examples: z.array(z.object({ path: z.string(), line: z.number().int().optional(), note: z.string() })).optional().describe('Representative usage examples'),
+  examples: z
+    .array(z.object({ path: z.string(), line: z.number().int().optional(), note: z.string() }))
+    .optional()
+    .describe('Representative usage examples'),
   gotchas: z.array(z.string()).optional().describe('Pitfalls, side effects, error handling or security notes worth knowing'),
   history: z
     .object({
@@ -566,11 +629,29 @@ export const ExportSchema = z.object({
     .object({
       commits: z.array(
         z.object({
-          sha: z.string(), seq: z.number(), author: z.string(), date: z.string(), subject: z.string(), body: z.string().nullable(),
-          type: z.string().nullable().optional(), typeSource: z.string().nullable().optional(), added: z.number().nullable().optional(), deleted: z.number().nullable().optional(), files: z.number().nullable().optional(),
+          sha: z.string(),
+          seq: z.number(),
+          author: z.string(),
+          date: z.string(),
+          subject: z.string(),
+          body: z.string().nullable(),
+          type: z.string().nullable().optional(),
+          typeSource: z.string().nullable().optional(),
+          added: z.number().nullable().optional(),
+          deleted: z.number().nullable().optional(),
+          files: z.number().nullable().optional(),
         }),
       ),
-      fileCommits: z.array(z.object({ path: z.string(), sha: z.string(), status: z.string(), oldPath: z.string().nullable(), added: z.number().nullable(), deleted: z.number().nullable() })),
+      fileCommits: z.array(
+        z.object({
+          path: z.string(),
+          sha: z.string(),
+          status: z.string(),
+          oldPath: z.string().nullable(),
+          added: z.number().nullable(),
+          deleted: z.number().nullable(),
+        }),
+      ),
       shallow: z.boolean(),
       root: z.string().nullable(),
       boundaries: z.array(z.string()).optional(),
@@ -578,10 +659,34 @@ export const ExportSchema = z.object({
     })
     .optional(),
   refs: z
-    .array(z.object({ name: z.string(), path: z.string(), line: z.number(), kind: z.string(), fromSymbol: z.string().nullable(), targetPath: z.string().nullable(), targetLine: z.number().nullable(), confidence: z.string(), fromLine: z.number().nullable().optional(), targetSymbol: z.string().nullable().optional() }))
+    .array(
+      z.object({
+        name: z.string(),
+        path: z.string(),
+        line: z.number(),
+        kind: z.string(),
+        fromSymbol: z.string().nullable(),
+        targetPath: z.string().nullable(),
+        targetLine: z.number().nullable(),
+        confidence: z.string(),
+        fromLine: z.number().nullable().optional(),
+        targetSymbol: z.string().nullable().optional(),
+      }),
+    )
     .optional(),
   symbols: z
-    .array(z.object({ path: z.string(), name: z.string(), kind: z.string(), line: z.number(), endLine: z.number(), exported: z.boolean(), parent: z.string().nullable(), signature: z.string().nullable() }))
+    .array(
+      z.object({
+        path: z.string(),
+        name: z.string(),
+        kind: z.string(),
+        line: z.number(),
+        endLine: z.number(),
+        exported: z.boolean(),
+        parent: z.string().nullable(),
+        signature: z.string().nullable(),
+      }),
+    )
     .optional(),
 });
 export type ProjectExport = z.infer<typeof ExportSchema>;

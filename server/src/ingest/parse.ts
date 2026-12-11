@@ -3,7 +3,10 @@
  * infrastructure patterns, HTTP calls and manifests. Definitions and imports found here are the
  * fallback for languages without a parser; `ingest/code/` replaces them where a real parser exists.
  */
-export interface ImportRef { spec: string; line: number }
+export interface ImportRef {
+  spec: string;
+  line: number;
+}
 export interface SymbolRef {
   name: string;
   kind: string;
@@ -16,8 +19,16 @@ export interface SymbolRef {
   /** Trimmed definition line. */
   signature?: string;
 }
-export interface RouteRef { method: string; path: string; line: number }
-export interface SignalRef { kind: string; detail: string; line: number }
+export interface RouteRef {
+  method: string;
+  path: string;
+  line: number;
+}
+export interface SignalRef {
+  kind: string;
+  detail: string;
+  line: number;
+}
 
 export interface FileFacts {
   imports: ImportRef[];
@@ -34,7 +45,13 @@ export interface FileFacts {
   isTest: boolean;
 }
 
-export interface Dependency { name: string; version: string; ecosystem: string; manifest: string; dev: boolean }
+export interface Dependency {
+  name: string;
+  version: string;
+  ecosystem: string;
+  manifest: string;
+  dev: boolean;
+}
 
 const JS_LANGS = new Set(['typescript', 'tsx', 'javascript', 'jsx', 'vue', 'svelte', 'astro']);
 
@@ -150,7 +167,10 @@ const SYMBOL_PATTERNS: Record<string, { re: RegExp; kind: string }[]> = {
     { re: /^[ \t]*(export\s+)?(?:const|let)\s+([A-Za-z_$][\w$]*)\s*(?::[^=]+)?=\s*(?:async\s*)?(?:\([^)]*\)|[\w$]+)\s*=>/m, kind: 'function' },
     { re: /^[ \t]*(export\s+)?enum\s+([A-Za-z_$][\w$]*)/m, kind: 'enum' },
     { re: /^(export\s+(?:default\s+)?)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::[^=\n]+)?=/m, kind: 'variable' },
-    { re: /^[ \t]+()(?:(?:public|private|protected|static|async|override|readonly|get|set)\s+)*([A-Za-z_$][\w$]*)\s*(?:<[^>\n]*>)?\([^)\n]*\)\s*(?::\s*[^{\n]+)?\{\s*$/m, kind: 'method' },
+    {
+      re: /^[ \t]+()(?:(?:public|private|protected|static|async|override|readonly|get|set)\s+)*([A-Za-z_$][\w$]*)\s*(?:<[^>\n]*>)?\([^)\n]*\)\s*(?::\s*[^{\n]+)?\{\s*$/m,
+      kind: 'method',
+    },
   ],
   python: [
     { re: /^()(?:async\s+)?def\s+([A-Za-z_]\w*)/m, kind: 'function' },
@@ -190,7 +210,8 @@ const SYMBOL_PATTERNS: Record<string, { re: RegExp; kind: string }[]> = {
 /** A call whose first argument is a URL path literal: fetch('/api/x'), api(`/repos/${id}`), requests.get(f"{BASE}/x"). */
 const HTTP_CALL = /([\w$.]+)\s*(?:<[^<>()]*>)?\(\s*f?(['"`])((?:\$?\{[^}]*\})?\/[^'"`\s]*)\2/g;
 /** Callees that take paths but are not API calls (navigation, files, string helpers, imports). */
-const NOT_HTTP_CALLEE = /(?:^|\.)(?:require|import|navigate|push|replace|redirect|Link|href|route|join|resolve|relative|startsWith|endsWith|includes|test|match|split|readFile\w*|sendFile|static|existsSync|open|glob|use)$/i;
+const NOT_HTTP_CALLEE =
+  /(?:^|\.)(?:require|import|navigate|push|replace|redirect|Link|href|route|join|resolve|relative|startsWith|endsWith|includes|test|match|split|readFile\w*|sendFile|static|existsSync|open|glob|use)$/i;
 const ASSET_PATH = /\.(?:png|jpe?g|gif|svg|ico|webp|css|scss|js|mjs|map|html?|woff2?|ttf|txt|md|json)(?:$|\?)/i;
 
 const ROUTE_PATTERNS: RegExp[] = [
@@ -224,16 +245,28 @@ const ENV_PATTERNS: RegExp[] = [
 
 const SECURITY_PATTERNS: { kind: string; re: RegExp }[] = [
   { kind: 'code-exec', re: /\beval\s*\(|\bnew\s+Function\s*\(|\bvm\.runIn\w+Context\b|\bexec\s*\(\s*compile\b/ },
-  { kind: 'command-exec', re: /\bchild_process\b|\b(?:execSync|spawnSync|execFile)\s*\(|\bsubprocess\.(?:run|call|Popen|check_output)\b|\bos\.system\s*\(|\bexec\.Command\s*\(|Runtime\.getRuntime\(\)\.exec|\bshell_exec\s*\(|`[^`]*\$\{[^}]+\}[^`]*`\s*\)\s*;?\s*\/\/\s*shell/ },
+  {
+    kind: 'command-exec',
+    re: /\bchild_process\b|\b(?:execSync|spawnSync|execFile)\s*\(|\bsubprocess\.(?:run|call|Popen|check_output)\b|\bos\.system\s*\(|\bexec\.Command\s*\(|Runtime\.getRuntime\(\)\.exec|\bshell_exec\s*\(|`[^`]*\$\{[^}]+\}[^`]*`\s*\)\s*;?\s*\/\/\s*shell/,
+  },
   { kind: 'shell-true', re: /shell\s*=\s*True|shell:\s*true/ },
-  { kind: 'sql-concat', re: /"[^"]*\b(?:SELECT\b[^"]*\bFROM|INSERT\s+INTO|UPDATE\b[^"]*\bSET|DELETE\s+FROM)\b[^"]*"\s*\+|'[^']*\b(?:SELECT\b[^']*\bFROM|INSERT\s+INTO|UPDATE\b[^']*\bSET|DELETE\s+FROM)\b[^']*'\s*\+|f["'](?:SELECT|INSERT|UPDATE|DELETE)\b[^"']*\{|\.(?:query|execute|raw|exec)\(\s*`[^`]*\$\{|(?:SELECT|INSERT|UPDATE|DELETE)\b[^"'%]*["']\s*%\s*\(?\w/i },
+  {
+    kind: 'sql-concat',
+    re: /"[^"]*\b(?:SELECT\b[^"]*\bFROM|INSERT\s+INTO|UPDATE\b[^"]*\bSET|DELETE\s+FROM)\b[^"]*"\s*\+|'[^']*\b(?:SELECT\b[^']*\bFROM|INSERT\s+INTO|UPDATE\b[^']*\bSET|DELETE\s+FROM)\b[^']*'\s*\+|f["'](?:SELECT|INSERT|UPDATE|DELETE)\b[^"']*\{|\.(?:query|execute|raw|exec)\(\s*`[^`]*\$\{|(?:SELECT|INSERT|UPDATE|DELETE)\b[^"'%]*["']\s*%\s*\(?\w/i,
+  },
   { kind: 'xss-sink', re: /dangerouslySetInnerHTML|\.innerHTML\s*=|\bv-html\b|\|\s*safe\b|mark_safe\(|\bhtml_safe\b|document\.write\(/ },
   { kind: 'deserialization', re: /\bpickle\.loads?\(|\byaml\.load\((?![^)]*SafeLoader)|\bunserialize\(|ObjectInputStream|\bMarshal\.load\b|node-serialize/ },
   { kind: 'weak-crypto', re: /\b(?:md5|sha1)\b\s*\(|createHash\(\s*['"](?:md5|sha1)['"]|\bDES\b|\bRC4\b|Math\.random\(\)/i },
-  { kind: 'hardcoded-secret', re: /(?:api[_-]?key|secret|password|passwd|token|private[_-]?key)\s*[:=]\s*['"][A-Za-z0-9_\-+/=]{12,}['"]|-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{36}|sk-[A-Za-z0-9]{32,}/i },
+  {
+    kind: 'hardcoded-secret',
+    re: /(?:api[_-]?key|secret|password|passwd|token|private[_-]?key)\s*[:=]\s*['"][A-Za-z0-9_\-+/=]{12,}['"]|-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{36}|sk-[A-Za-z0-9]{32,}/i,
+  },
   { kind: 'tls-disabled', re: /rejectUnauthorized\s*:\s*false|verify\s*=\s*False|InsecureSkipVerify\s*:\s*true|NODE_TLS_REJECT_UNAUTHORIZED/ },
   { kind: 'cors-wildcard', re: /Access-Control-Allow-Origin['"]?\s*[,:]\s*['"]\*|origin\s*:\s*['"]\*['"]|allow_origins\s*=\s*\[\s*['"]\*['"]|cors\(\s*\)/ },
-  { kind: 'auth', re: /\b(?:jwt|jsonwebtoken|passport|bcrypt|argon2|oauth|session|csrf|authenticate|authorize|login|isAuthenticated|requireAuth|@login_required|@PreAuthorize|\[Authorize\])/i },
+  {
+    kind: 'auth',
+    re: /\b(?:jwt|jsonwebtoken|passport|bcrypt|argon2|oauth|session|csrf|authenticate|authorize|login|isAuthenticated|requireAuth|@login_required|@PreAuthorize|\[Authorize\])/i,
+  },
   { kind: 'path-traversal', re: /(?:readFile|createReadStream|sendFile|open)\s*\([^)]*(?:req\.|request\.|params|query)/ },
   { kind: 'ssrf', re: /(?:fetch|axios(?:\.\w+)?|requests\.(?:get|post)|http\.Get|urlopen)\s*\(\s*(?:req\.|request\.|params|query|url\b)/ },
   { kind: 'redirect', re: /res\.redirect\(\s*req\.|redirect\(\s*request\.(?:args|GET)/ },
@@ -244,7 +277,10 @@ const INFRA_PATTERNS: { kind: string; re: RegExp }[] = [
   { kind: 'db:mysql', re: /\bmysql2?\b['"]|pymysql|go-sql-driver\/mysql|mysql:\/\// },
   { kind: 'db:sqlite', re: /better-sqlite3|sqlite3|go-sqlite3|rusqlite/ },
   { kind: 'db:mongo', re: /mongoose|mongodb(?:\+srv)?:\/\/|pymongo|MongoClient/ },
-  { kind: 'db:orm', re: /@prisma\/client|PrismaClient|typeorm|sequelize|drizzle-orm|knex|sqlalchemy|django\.db|gorm\.io|diesel::|ActiveRecord|@Entity\b|EntityFramework|DbContext/ },
+  {
+    kind: 'db:orm',
+    re: /@prisma\/client|PrismaClient|typeorm|sequelize|drizzle-orm|knex|sqlalchemy|django\.db|gorm\.io|diesel::|ActiveRecord|@Entity\b|EntityFramework|DbContext/,
+  },
   { kind: 'cache:redis', re: /\bioredis\b|['"]redis['"]|redis:\/\/|go-redis|import redis|Jedis|Lettuce/ },
   { kind: 'queue', re: /amqplib|rabbitmq|kafkajs|confluent_kafka|sarama|bullmq|\bbull\b['"]|celery|sqs|SQSClient|pubsub|nats\b|kombu|sidekiq|resque/i },
   { kind: 'http-client', re: /\baxios\b|\bfetch\(|node-fetch|got\(|\brequests\.|httpx|http\.Client|reqwest|OkHttp|RestTemplate|WebClient|HttpClient/ },
@@ -368,7 +404,14 @@ export function linkRouteSymbols(p: string, lang: string | null, content: string
       const end = parenEnd(lines, r.line - 1) ?? braceEnd(lines, r.line - 1);
       const body = lines.slice(r.line - 1, (end ?? r.line - 1) + 1).join('\n');
       if (!/=>|function\b/.test(body)) continue; // a named handler: its own symbol, linked through references
-      facts.symbols.push({ name: `${r.method} ${r.path}`, kind: 'route', line: r.line, endLine: (end ?? r.line - 1) + 1, exported: false, signature: l.trim().slice(0, 200) });
+      facts.symbols.push({
+        name: `${r.method} ${r.path}`,
+        kind: 'route',
+        line: r.line,
+        endLine: (end ?? r.line - 1) + 1,
+        exported: false,
+        signature: l.trim().slice(0, 200),
+      });
     }
     facts.symbols.sort((a, b) => a.line - b.line);
   } else if (fam === 'python') {
@@ -410,20 +453,23 @@ export function parseManifest(p: string, content: string): Dependency[] {
       }
     } else if (base === 'pyproject.toml') {
       const block = content.match(/dependencies\s*=\s*\[([\s\S]*?)\]/);
-      if (block) for (const m of block[1].matchAll(/['"]([A-Za-z0-9_.\-]+)\s*([^'"]*)['"]/g)) push(m[1], m[2].trim(), 'pypi');
+      if (block) for (const m of block[1].matchAll(/['"]([A-Za-z0-9_.-]+)\s*([^'"]*)['"]/g)) push(m[1], m[2].trim(), 'pypi');
       const poetry = content.match(/\[tool\.poetry\.dependencies\]([\s\S]*?)(?:\n\[|$)/);
-      if (poetry) for (const m of poetry[1].matchAll(/^([A-Za-z0-9_.\-]+)\s*=\s*['"{]?([^'"\n}]*)/gm)) if (m[1] !== 'python') push(m[1], m[2], 'pypi');
+      if (poetry) for (const m of poetry[1].matchAll(/^([A-Za-z0-9_.-]+)\s*=\s*['"{]?([^'"\n}]*)/gm)) if (m[1] !== 'python') push(m[1], m[2], 'pypi');
     } else if (base === 'go.mod') {
-      for (const m of content.matchAll(/^[ \t]*(?:require\s+)?([\w.\-]+\.[\w.\-/]+)\s+(v[\w.\-+]+)/gm)) push(m[1], m[2], 'go');
+      for (const m of content.matchAll(/^[ \t]*(?:require\s+)?([\w.-]+\.[\w.\-/]+)\s+(v[\w.\-+]+)/gm)) push(m[1], m[2], 'go');
     } else if (base === 'Cargo.toml') {
       const sections = content.split(/^\[/m);
       for (const s of sections) {
         const header = s.split('\n')[0];
         if (!/dependencies\]/.test(header)) continue;
-        for (const m of s.matchAll(/^([A-Za-z0-9_\-]+)\s*=\s*(?:"([^"]*)"|\{[^}]*version\s*=\s*"([^"]*)")?/gm)) push(m[1], m[2] ?? m[3] ?? '', 'cargo', header.includes('dev'));
+        for (const m of s.matchAll(/^([A-Za-z0-9_-]+)\s*=\s*(?:"([^"]*)"|\{[^}]*version\s*=\s*"([^"]*)")?/gm))
+          push(m[1], m[2] ?? m[3] ?? '', 'cargo', header.includes('dev'));
       }
     } else if (base === 'pom.xml') {
-      for (const m of content.matchAll(/<dependency>[\s\S]*?<groupId>([^<]+)<\/groupId>[\s\S]*?<artifactId>([^<]+)<\/artifactId>(?:[\s\S]*?<version>([^<]+)<\/version>)?[\s\S]*?<\/dependency>/g))
+      for (const m of content.matchAll(
+        /<dependency>[\s\S]*?<groupId>([^<]+)<\/groupId>[\s\S]*?<artifactId>([^<]+)<\/artifactId>(?:[\s\S]*?<version>([^<]+)<\/version>)?[\s\S]*?<\/dependency>/g,
+      ))
         push(`${m[1]}:${m[2]}`, m[3] ?? '', 'maven');
     } else if (base === 'build.gradle' || base === 'build.gradle.kts') {
       for (const m of content.matchAll(/(implementation|api|compile|testImplementation)\s*\(?\s*['"]([^:'"]+:[^:'"]+):?([^'"]*)['"]/g))
@@ -442,7 +488,8 @@ export function parseManifest(p: string, content: string): Dependency[] {
   return deps;
 }
 
-export const MANIFEST_NAMES = /(^|\/)(package\.json|requirements[^/]*\.txt|pyproject\.toml|go\.mod|Cargo\.toml|pom\.xml|build\.gradle(\.kts)?|Gemfile|composer\.json|[^/]+\.csproj)$/;
+export const MANIFEST_NAMES =
+  /(^|\/)(package\.json|requirements[^/]*\.txt|pyproject\.toml|go\.mod|Cargo\.toml|pom\.xml|build\.gradle(\.kts)?|Gemfile|composer\.json|[^/]+\.csproj)$/;
 
 // ---------- Symbol ranges ----------
 
@@ -510,7 +557,7 @@ export function parenEnd(lines: string[], start: number): number | null {
     for (let j = 0; j < l.length; j++) {
       const c = l[j];
       if (inBlock) {
-        if (c === '*' && l[j + 1] === '/') inBlock = false, j++;
+        if (c === '*' && l[j + 1] === '/') ((inBlock = false), j++);
         continue;
       }
       if (quote) {
@@ -584,7 +631,16 @@ export function computeRanges(lines: string[], symbols: SymbolRef[], fam: string
     if (s.kind === 'method' && !best && fam === 'js') s.kind = 'function';
   }
   // Drop JS "methods" that are actually control flow inside functions (no container, deeply nested).
-  return syms.filter((s) => !(fam === 'js' && s.kind === 'function' && !s.parent && /^\s{4,}/.test(lines[s.line - 1] ?? '') && !/^[ \t]*(export|async|function)/.test(lines[s.line - 1] ?? '')));
+  return syms.filter(
+    (s) =>
+      !(
+        fam === 'js' &&
+        s.kind === 'function' &&
+        !s.parent &&
+        /^\s{4,}/.test(lines[s.line - 1] ?? '') &&
+        !/^[ \t]*(export|async|function)/.test(lines[s.line - 1] ?? '')
+      ),
+  );
 }
 
 /** Innermost symbol containing a line. */

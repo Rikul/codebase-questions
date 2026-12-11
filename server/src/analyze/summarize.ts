@@ -18,7 +18,10 @@ export function heuristicSummary(ctx: RepoContext, f: ScannedFile): string {
   parts.push(`${role} (${f.lines} lines).`);
   const firstComment = f.content.match(/^\s*(?:\/\*\*?([\s\S]{10,400}?)\*\/|(?:(?:\/\/|#)\s?[^\n]{5,}\n){1,4}|"""([\s\S]{10,400}?)""")/);
   if (firstComment) {
-    const txt = (firstComment[1] ?? firstComment[2] ?? firstComment[0]).replace(/^\s*(\*|\/\/|#)\s?/gm, '').replace(/\s+/g, ' ').trim();
+    const txt = (firstComment[1] ?? firstComment[2] ?? firstComment[0])
+      .replace(/^\s*(\*|\/\/|#)\s?/gm, '')
+      .replace(/\s+/g, ' ')
+      .trim();
     if (txt && !/copyright|license/i.test(txt)) parts.push(txt.slice(0, 240));
   }
   if (fx?.symbols.length) {
@@ -26,7 +29,13 @@ export function heuristicSummary(ctx: RepoContext, f: ScannedFile): string {
     const list = (exp.length ? exp : fx.symbols).slice(0, 8).map((s) => `${s.name} (${s.kind})`);
     parts.push(`${exp.length ? 'Exports' : 'Defines'}: ${list.join(', ')}${fx.symbols.length > 8 ? ', …' : ''}.`);
   }
-  if (fx?.routes.length) parts.push(`HTTP routes: ${fx.routes.slice(0, 6).map((r) => `${r.method} ${r.path}`).join(', ')}.`);
+  if (fx?.routes.length)
+    parts.push(
+      `HTTP routes: ${fx.routes
+        .slice(0, 6)
+        .map((r) => `${r.method} ${r.path}`)
+        .join(', ')}.`,
+    );
   const ext = ctx.graph.external.get(f.path);
   if (ext?.size) parts.push(`Uses ${[...ext].slice(0, 6).join(', ')}.`);
   const infra = fx?.infra.map((i) => i.kind).filter((k) => k !== 'http-client');
@@ -98,9 +107,7 @@ export async function summarizeFiles(
   await Promise.all(
     batches.map((batch) =>
       limit(async () => {
-        const body = batch
-          .map((f) => `=== FILE: ${f.path} (${f.lines} lines) ===\n${truncate(f.content, 16_000)}`)
-          .join('\n\n');
+        const body = batch.map((f) => `=== FILE: ${f.path} (${f.lines} lines) ===\n${truncate(f.content, 16_000)}`).join('\n\n');
         let failed = false;
         const res = await jsonWithFallback(
           ctx.llm,

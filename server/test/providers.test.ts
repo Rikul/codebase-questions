@@ -18,7 +18,17 @@ beforeAll(async () => {
     if (req.body.stream) {
       res.setHeader('content-type', 'text/event-stream');
       const send = (type: string, data: object) => res.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`);
-      send('message_start', { message: { id: 'm', type: 'message', role: 'assistant', model: req.body.model, content: [], stop_reason: null, usage: { input_tokens: 1, output_tokens: 0 } } });
+      send('message_start', {
+        message: {
+          id: 'm',
+          type: 'message',
+          role: 'assistant',
+          model: req.body.model,
+          content: [],
+          stop_reason: null,
+          usage: { input_tokens: 1, output_tokens: 0 },
+        },
+      });
       send('content_block_start', { index: 0, content_block: { type: 'text', text: '' } });
       send('content_block_delta', { index: 0, delta: { type: 'text_delta', text: 'Hello ' } });
       send('content_block_delta', { index: 0, delta: { type: 'text_delta', text: 'world' } });
@@ -27,15 +37,27 @@ beforeAll(async () => {
       send('message_stop', {});
       return void res.end();
     }
-    const content = req.body.tools
-      ? [{ type: 'tool_use', id: 't', name: req.body.tools[0].name, input: { answer: 42 } }]
-      : [{ type: 'text', text: 'plain' }];
-    res.json({ id: 'm', type: 'message', role: 'assistant', model: req.body.model, content, stop_reason: 'end_turn', usage: { input_tokens: 1, output_tokens: 1 } });
+    const content = req.body.tools ? [{ type: 'tool_use', id: 't', name: req.body.tools[0].name, input: { answer: 42 } }] : [{ type: 'text', text: 'plain' }];
+    res.json({
+      id: 'm',
+      type: 'message',
+      role: 'assistant',
+      model: req.body.model,
+      content,
+      stop_reason: 'end_turn',
+      usage: { input_tokens: 1, output_tokens: 1 },
+    });
   });
   app.post('/v1/chat/completions', (req, res) => {
     seen.push({ vendor: 'openai', body: req.body });
     const content = req.body.response_format ? '```json\n{"answer": 7}\n```' : 'plain';
-    res.json({ id: 'c', object: 'chat.completion', created: 0, model: req.body.model, choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content } }] });
+    res.json({
+      id: 'c',
+      object: 'chat.completion',
+      created: 0,
+      model: req.body.model,
+      choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content } }],
+    });
   });
   await new Promise<void>((r) => (server = app.listen(0, '127.0.0.1', () => r())));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;

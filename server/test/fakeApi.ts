@@ -21,11 +21,29 @@ export async function startFakeApi() {
     const hasTool = blocks.some((b) => 'tool' in b);
     if (!req.body.stream) {
       const content = blocks.map((b) => ('tool' in b ? { type: 'tool_use', id: `tu${++n}`, name: b.tool, input: b.input } : { type: 'text', text: b.text }));
-      return void res.json({ id: 'm', type: 'message', role: 'assistant', model: req.body.model, content, stop_reason: hasTool ? 'tool_use' : 'end_turn', usage: { input_tokens: 1, output_tokens: 1 } });
+      return void res.json({
+        id: 'm',
+        type: 'message',
+        role: 'assistant',
+        model: req.body.model,
+        content,
+        stop_reason: hasTool ? 'tool_use' : 'end_turn',
+        usage: { input_tokens: 1, output_tokens: 1 },
+      });
     }
     res.setHeader('content-type', 'text/event-stream');
     const send = (type: string, data: object) => res.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`);
-    send('message_start', { message: { id: 'm', type: 'message', role: 'assistant', model: req.body.model, content: [], stop_reason: null, usage: { input_tokens: 1, output_tokens: 0 } } });
+    send('message_start', {
+      message: {
+        id: 'm',
+        type: 'message',
+        role: 'assistant',
+        model: req.body.model,
+        content: [],
+        stop_reason: null,
+        usage: { input_tokens: 1, output_tokens: 0 },
+      },
+    });
     blocks.forEach((b, index) => {
       if ('tool' in b) {
         send('content_block_start', { index, content_block: { type: 'tool_use', id: `tu${++n}`, name: b.tool, input: {} } });
@@ -46,7 +64,9 @@ export async function startFakeApi() {
     const blocks = openai.shift() ?? [{ text: 'done' }];
     res.setHeader('content-type', 'text/event-stream');
     const chunk = (delta: object, finish: string | null = null) =>
-      res.write(`data: ${JSON.stringify({ id: 'c', object: 'chat.completion.chunk', created: 0, model: req.body.model, choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`);
+      res.write(
+        `data: ${JSON.stringify({ id: 'c', object: 'chat.completion.chunk', created: 0, model: req.body.model, choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`,
+      );
     let ti = 0;
     for (const b of blocks) {
       if ('tool' in b) {

@@ -66,7 +66,12 @@ function parseCommits(out: string) {
 /** Index commits and per-file changes from the clone's history (one pass each for statuses and line counts). */
 /** Commit types the LLM assigned earlier (sha → type), so re-indexing does not classify them again. */
 export function llmCommitTypes(db: DB, repoId: string): Map<string, string> {
-  return new Map((db.prepare(`SELECT sha, type FROM commits WHERE repo_id=? AND type_source='llm'`).all(repoId) as { sha: string; type: string }[]).map((r) => [r.sha, r.type]));
+  return new Map(
+    (db.prepare(`SELECT sha, type FROM commits WHERE repo_id=? AND type_source='llm'`).all(repoId) as { sha: string; type: string }[]).map((r) => [
+      r.sha,
+      r.type,
+    ]),
+  );
 }
 
 /**
@@ -121,7 +126,21 @@ export async function indexHistory(
       const prior = llmTypes.get(c.sha);
       const ruleType = commitTypeOf(c.subject);
       const [type, source] = ruleType === 'other' && prior ? [prior, 'llm'] : [ruleType, 'rule'];
-      insC.run(repoId, c.sha, seq, c.author, c.email ? crypto.createHash('sha256').update(c.email.toLowerCase()).digest('hex').slice(0, 16) : null, c.date, c.subject, c.body, added, deleted, cm?.size ?? 0, type, source);
+      insC.run(
+        repoId,
+        c.sha,
+        seq,
+        c.author,
+        c.email ? crypto.createHash('sha256').update(c.email.toLowerCase()).digest('hex').slice(0, 16) : null,
+        c.date,
+        c.subject,
+        c.body,
+        added,
+        deleted,
+        cm?.size ?? 0,
+        type,
+        source,
+      );
       for (const line of c.tail.split('\n')) {
         const t = line.split('\t');
         if (t.length < 2 || !/^[AMDRCT]/.test(t[0])) continue;
@@ -156,7 +175,8 @@ export interface HistoryMeta {
 }
 
 export function historyMeta(db: DB, repoId: string): HistoryMeta {
-  const r = (db.prepare('SELECT history_shallow, history_root, history_boundaries, history_total, history_capped FROM repos WHERE id=?').get(repoId) ?? {}) as any;
+  const r = (db.prepare('SELECT history_shallow, history_root, history_boundaries, history_total, history_capped FROM repos WHERE id=?').get(repoId) ??
+    {}) as any;
   const indexed = (db.prepare('SELECT count(*) AS n FROM commits WHERE repo_id=?').get(repoId) as any).n as number;
   // Older databases only stored one boundary in history_root (meaningful only for shallow clones).
   const boundaries = new Set<string>(json<string[]>(r.history_boundaries, r.history_shallow && r.history_root ? [r.history_root] : []));
@@ -168,7 +188,7 @@ export function historyMeta(db: DB, repoId: string): HistoryMeta {
 }
 
 export function historyAvailable(db: DB, repoId: string): boolean {
-  return Boolean((db.prepare('SELECT 1 FROM commits WHERE repo_id=? LIMIT 1').get(repoId)));
+  return Boolean(db.prepare('SELECT 1 FROM commits WHERE repo_id=? LIMIT 1').get(repoId));
 }
 
 interface TimelineRow {
@@ -201,7 +221,17 @@ function buildTimeline(path: string, rowsOf: (p: string) => TimelineRow[], meta:
     visited.add(`${name}@${after}`);
     for (const r of rowsOf(name)) {
       if (r.seq <= after) continue;
-      entries.push({ sha: r.sha, author: r.author, date: r.date, subject: r.subject, status: r.status, path: r.path, oldPath: r.old_path, added: r.added, deleted: r.deleted });
+      entries.push({
+        sha: r.sha,
+        author: r.author,
+        date: r.date,
+        subject: r.subject,
+        status: r.status,
+        path: r.path,
+        oldPath: r.old_path,
+        added: r.added,
+        deleted: r.deleted,
+      });
       if (r.status === 'A') break outer;
       if (r.status === 'R' && r.old_path) {
         renames.push({ from: r.old_path, to: r.path, sha: r.sha, date: r.date });
@@ -282,12 +312,12 @@ export function repoHistorySummary(db: DB, repoId: string) {
   const meta = historyMeta(db, repoId);
   const range = db.prepare('SELECT min(date) AS first, max(date) AS last, count(*) AS n FROM commits WHERE repo_id=?').get(repoId) as any;
   const authors = db.prepare('SELECT author, count(*) AS n FROM commits WHERE repo_id=? GROUP BY author ORDER BY n DESC LIMIT 8').all(repoId) as any[];
-  const hotspots = (db
+  const hotspots = db
     .prepare(
       `SELECT fc.path, count(*) AS n, sum(coalesce(fc.added,0)+coalesce(fc.deleted,0)) AS churn FROM file_commits fc
        JOIN files f ON f.repo_id = fc.repo_id AND f.path = fc.path WHERE fc.repo_id=? GROUP BY fc.path ORDER BY n DESC, churn DESC LIMIT 12`,
     )
-    .all(repoId) as any[]);
+    .all(repoId) as any[];
   const recent = db.prepare('SELECT sha, author, date, subject FROM commits WHERE repo_id=? ORDER BY seq LIMIT 10').all(repoId) as CommitRow[];
   return {
     firstCommit: range.first,
@@ -302,4 +332,3 @@ export function repoHistorySummary(db: DB, repoId: string) {
     recent,
   };
 }
-

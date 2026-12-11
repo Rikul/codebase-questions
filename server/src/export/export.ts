@@ -18,7 +18,11 @@ export function exportProject(db: DB, repoId: string, includeSource: boolean): P
     hash: f.hash,
     summary: f.summary,
   }));
-  const fileEdges = (db.prepare(`SELECT src, dst, kind FROM file_edges WHERE repo_id=?`).all(repoId) as any[]).map((e) => ({ from: e.src, to: e.dst, kind: e.kind }));
+  const fileEdges = (db.prepare(`SELECT src, dst, kind FROM file_edges WHERE repo_id=?`).all(repoId) as any[]).map((e) => ({
+    from: e.src,
+    to: e.dst,
+    kind: e.kind,
+  }));
   const arch = getArchitecture(db, repoId);
   const insights = (db.prepare('SELECT * FROM insights WHERE repo_id=? ORDER BY position').all(repoId) as any[]).map((i) => ({
     category: i.category,
@@ -51,11 +55,21 @@ export function exportProject(db: DB, repoId: string, includeSource: boolean): P
     suggestedQuestions,
     conversations,
   };
-  out.explanations = (db.prepare('SELECT key, file_hash, content, created_at FROM explanations WHERE repo_id=?').all(repoId) as any[]).map((r) => ({ key: r.key, fileHash: r.file_hash, content: r.content, createdAt: r.created_at }));
-  out.reviews = (db.prepare('SELECT key, version, content, created_at FROM reviews WHERE repo_id=?').all(repoId) as any[]).map((r) => ({ key: r.key, version: r.version, content: r.content, createdAt: r.created_at }));
+  out.explanations = (db.prepare('SELECT key, file_hash, content, created_at FROM explanations WHERE repo_id=?').all(repoId) as any[]).map((r) => ({
+    key: r.key,
+    fileHash: r.file_hash,
+    content: r.content,
+    createdAt: r.created_at,
+  }));
+  out.reviews = (db.prepare('SELECT key, version, content, created_at FROM reviews WHERE repo_id=?').all(repoId) as any[]).map((r) => ({
+    key: r.key,
+    version: r.version,
+    content: r.content,
+    createdAt: r.created_at,
+  }));
   // Every finding, page by page (a query returns at most 5000).
   const found: NonNullable<ProjectExport['staticFindings']> = [];
-  for (let offset = 0, total = 1; offset < total; ) {
+  for (let offset = 0, total = 1; offset < total;) {
     const page = staticFindings(db, repoId, { limit: 5000, offset });
     total = page.total;
     if (!page.findings.length) break;
@@ -65,12 +79,23 @@ export function exportProject(db: DB, repoId: string, includeSource: boolean): P
   const runs = staticRuns(db, repoId);
   if (found.length) out.staticFindings = found;
   if (runs.length) out.staticRuns = runs;
-  out.symbols = (db.prepare('SELECT path, name, kind, line, end_line, exported, parent, signature FROM symbols WHERE repo_id=?').all(repoId) as any[]).map((s) => ({
-    path: s.path, name: s.name, kind: s.kind, line: s.line, endLine: s.end_line ?? s.line, exported: Boolean(s.exported), parent: s.parent, signature: s.signature,
-  }));
-  const commits = (db.prepare('SELECT sha, seq, author, date, subject, body, type, type_source, added, deleted, files FROM commits WHERE repo_id=? ORDER BY seq LIMIT 2000').all(repoId) as any[]).map(
-    ({ type_source, ...c }) => ({ ...c, typeSource: type_source }),
+  out.symbols = (db.prepare('SELECT path, name, kind, line, end_line, exported, parent, signature FROM symbols WHERE repo_id=?').all(repoId) as any[]).map(
+    (s) => ({
+      path: s.path,
+      name: s.name,
+      kind: s.kind,
+      line: s.line,
+      endLine: s.end_line ?? s.line,
+      exported: Boolean(s.exported),
+      parent: s.parent,
+      signature: s.signature,
+    }),
   );
+  const commits = (
+    db
+      .prepare('SELECT sha, seq, author, date, subject, body, type, type_source, added, deleted, files FROM commits WHERE repo_id=? ORDER BY seq LIMIT 2000')
+      .all(repoId) as any[]
+  ).map(({ type_source, ...c }) => ({ ...c, typeSource: type_source }));
   if (commits.length) {
     const shas = new Set(commits.map((c) => c.sha));
     out.history = {
@@ -86,17 +111,27 @@ export function exportProject(db: DB, repoId: string, includeSource: boolean): P
   }
   if (includeSource) {
     out.refs = (db.prepare('SELECT * FROM refs WHERE repo_id=?').all(repoId) as any[]).map((r) => ({
-      name: r.name, path: r.path, line: r.line, kind: r.kind, fromSymbol: r.from_symbol, targetPath: r.target_path, targetLine: r.target_line, confidence: r.confidence,
-      fromLine: r.from_line ?? null, targetSymbol: r.target_symbol ?? null,
+      name: r.name,
+      path: r.path,
+      line: r.line,
+      kind: r.kind,
+      fromSymbol: r.from_symbol,
+      targetPath: r.target_path,
+      targetLine: r.target_line,
+      confidence: r.confidence,
+      fromLine: r.from_line ?? null,
+      targetSymbol: r.target_symbol ?? null,
     }));
-    out.chunks = (db.prepare('SELECT path, start_line, end_line, content, searchable FROM chunks WHERE repo_id=? ORDER BY id').all(repoId) as any[]).map((c) => ({
-      path: c.path,
-      startLine: c.start_line,
-      endLine: c.end_line,
-      content: c.content,
-      // Files left out of search keep their source in the export and stay out of search on import.
-      ...(c.searchable ? {} : { searchable: false }),
-    }));
+    out.chunks = (db.prepare('SELECT path, start_line, end_line, content, searchable FROM chunks WHERE repo_id=? ORDER BY id').all(repoId) as any[]).map(
+      (c) => ({
+        path: c.path,
+        startLine: c.start_line,
+        endLine: c.end_line,
+        content: c.content,
+        // Files left out of search keep their source in the export and stay out of search on import.
+        ...(c.searchable ? {} : { searchable: false }),
+      }),
+    );
   }
   return out;
 }
@@ -110,7 +145,12 @@ export function importProject(db: DB, data: unknown): string {
   const p = parsed.data;
   const repoId = `${p.repo.name.replace(/[^\w.-]+/g, '-').toLowerCase()}-${crypto.randomBytes(3).toString('hex')}`;
   db.transaction(() => {
-    db.prepare(`INSERT INTO repos (id, name, url, commit_sha, status, has_source) VALUES (?, ?, ?, ?, 'imported', 0)`).run(repoId, p.repo.name, p.repo.url, p.repo.commit);
+    db.prepare(`INSERT INTO repos (id, name, url, commit_sha, status, has_source) VALUES (?, ?, ?, ?, 'imported', 0)`).run(
+      repoId,
+      p.repo.name,
+      p.repo.url,
+      p.repo.commit,
+    );
     const lines = new Map<string, number>();
     for (const c of p.chunks ?? []) lines.set(c.path, Math.max(lines.get(c.path) ?? 0, c.endLine));
     const insF = db.prepare('INSERT OR IGNORE INTO files (repo_id, path, lang, size, hash, lines, summary) VALUES (?, ?, ?, ?, ?, ?, ?)');
@@ -128,7 +168,9 @@ export function importProject(db: DB, data: unknown): string {
       }
     }
     for (const c of p.conversations) {
-      const cid = Number(db.prepare('INSERT INTO conversations (repo_id, title, created_at) VALUES (?, ?, ?)').run(repoId, c.title, c.createdAt).lastInsertRowid);
+      const cid = Number(
+        db.prepare('INSERT INTO conversations (repo_id, title, created_at) VALUES (?, ?, ?)').run(repoId, c.title, c.createdAt).lastInsertRowid,
+      );
       const insM = db.prepare('INSERT INTO messages (conversation_id, role, content, category, citations, created_at) VALUES (?, ?, ?, ?, ?, ?)');
       for (const m of c.messages) insM.run(cid, m.role, m.content, m.category, JSON.stringify(m.citations), m.createdAt);
     }
@@ -141,8 +183,24 @@ export function importProject(db: DB, data: unknown): string {
     const insS = db.prepare('INSERT INTO symbols (repo_id, path, name, kind, line, exported, end_line, parent, signature) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
     for (const s of p.symbols ?? []) insS.run(repoId, s.path, s.name, s.kind, s.line, s.exported ? 1 : 0, s.endLine, s.parent, s.signature);
     if (p.history) {
-      const insC = db.prepare('INSERT OR REPLACE INTO commits (repo_id, sha, seq, author, date, subject, body, type, type_source, added, deleted, files) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
-      for (const c of p.history.commits) insC.run(repoId, c.sha, c.seq, c.author, c.date, c.subject, c.body, c.type ?? null, c.typeSource ?? null, c.added ?? null, c.deleted ?? null, c.files ?? null);
+      const insC = db.prepare(
+        'INSERT OR REPLACE INTO commits (repo_id, sha, seq, author, date, subject, body, type, type_source, added, deleted, files) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      );
+      for (const c of p.history.commits)
+        insC.run(
+          repoId,
+          c.sha,
+          c.seq,
+          c.author,
+          c.date,
+          c.subject,
+          c.body,
+          c.type ?? null,
+          c.typeSource ?? null,
+          c.added ?? null,
+          c.deleted ?? null,
+          c.files ?? null,
+        );
       const insFc = db.prepare('INSERT INTO file_commits (repo_id, path, sha, status, old_path, added, deleted) VALUES (?, ?, ?, ?, ?, ?, ?)');
       for (const f of p.history.fileCommits) insFc.run(repoId, f.path, f.sha, f.status, f.oldPath, f.added, f.deleted);
       db.prepare('UPDATE repos SET history_shallow=?, history_root=?, history_boundaries=?, history_total=?, history_capped=? WHERE id=?').run(
@@ -154,8 +212,11 @@ export function importProject(db: DB, data: unknown): string {
         repoId,
       );
     }
-    const insR = db.prepare('INSERT INTO refs (repo_id, name, path, line, kind, from_symbol, target_path, target_line, confidence, from_line, target_symbol) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
-    for (const r of p.refs ?? []) insR.run(repoId, r.name, r.path, r.line, r.kind, r.fromSymbol, r.targetPath, r.targetLine, r.confidence, r.fromLine ?? null, r.targetSymbol ?? null);
+    const insR = db.prepare(
+      'INSERT INTO refs (repo_id, name, path, line, kind, from_symbol, target_path, target_line, confidence, from_line, target_symbol) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    );
+    for (const r of p.refs ?? [])
+      insR.run(repoId, r.name, r.path, r.line, r.kind, r.fromSymbol, r.targetPath, r.targetLine, r.confidence, r.fromLine ?? null, r.targetSymbol ?? null);
     if (p.chunks?.length) db.prepare('UPDATE repos SET has_source=1 WHERE id=?').run(repoId);
     if (p.history) {
       // Exports from older versions lack commit stats and types; fill them like migrate() does at open.

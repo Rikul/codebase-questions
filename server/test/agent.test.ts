@@ -19,7 +19,10 @@ const VALID = {
   whenUsed: 'On GET /users requests.',
   contains: [{ name: 'getUser', kind: 'function', line: 3, description: 'loads one user' }],
   callers: [{ path: 'src/routes/users.ts', line: 7, why: 'route calls getUser' }],
-  callees: [{ path: 'src/db/client.ts', line: 3, why: 'queries the pool' }, { path: 'nonexistent/file.ts', why: 'bogus' }],
+  callees: [
+    { path: 'src/db/client.ts', line: 3, why: 'queries the pool' },
+    { path: 'nonexistent/file.ts', why: 'bogus' },
+  ],
 };
 
 describe('agent features', () => {
@@ -93,7 +96,11 @@ describe('agent features', () => {
   it('runs the Anthropic tool loop: tools, rejected submission, accepted submission', async () => {
     fake.requests.length = 0;
     fake.anthropic.push(
-      [{ text: 'Let me read it.' }, { tool: 'read_file', input: { path: 'src/services/userService.ts' } }, { tool: 'find_references', input: { name: 'getUser' } }],
+      [
+        { text: 'Let me read it.' },
+        { tool: 'read_file', input: { path: 'src/services/userService.ts' } },
+        { tool: 'find_references', input: { name: 'getUser' } },
+      ],
       [{ tool: 'submit_explanation', input: { what: 'missing fields' } }],
       [{ tool: 'submit_explanation', input: VALID }],
     );
@@ -147,7 +154,16 @@ describe('agent features', () => {
     expect(res.answer.tour.length).toBeGreaterThan(0);
 
     // A model answer with unknown ids is filtered.
-    fake.anthropic.push([{ tool: 'submit_diagram_answer', input: { answerMd: 'x', highlight: { componentIds: ['nope', arch.components[0].id], connectionIds: ['bad'] }, tour: [{ componentId: 'nope', caption: 'c' }] } }]);
+    fake.anthropic.push([
+      {
+        tool: 'submit_diagram_answer',
+        input: {
+          answerMd: 'x',
+          highlight: { componentIds: ['nope', arch.components[0].id], connectionIds: ['bad'] },
+          tour: [{ componentId: 'nope', caption: 'c' }],
+        },
+      },
+    ]);
     const dev2: DiagramEvent[] = [];
     await answerOnDiagram(db, new AnthropicProvider('k', 'c', 'c', fake.base), null, 'r', 'anything', true, (e) => dev2.push(e));
     const r2 = dev2.find((e) => e.type === 'result') as Extract<DiagramEvent, { type: 'result' }>;

@@ -40,7 +40,17 @@ export type AppMenuItem = {
 
 function SignOutIcon() {
   return (
-    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <svg
+      width="15"
+      height="15"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
       <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
       <path d="M16 17l5-5-5-5" />
       <path d="M21 12H9" />
@@ -54,15 +64,7 @@ function SignOutIcon() {
  * followed by "Add device". Icons only, so the bars stay short.
  * Rendered in the top bar, and in the repo header on repo pages.
  */
-export function AppControls({
-  onLogout,
-  authDisabled,
-  items = [],
-}: {
-  onLogout: () => void;
-  authDisabled: boolean;
-  items?: AppMenuItem[];
-}) {
+export function AppControls({ onLogout, authDisabled, items = [] }: { onLogout: () => void; authDisabled: boolean; items?: AppMenuItem[] }) {
   const [theme, cycle] = useTheme();
   const [open, setOpen] = useState(false);
   const [code, setCode] = useState<string | null>(null);
@@ -118,14 +120,7 @@ export function AppControls({
       )}
       {hasMenu && (
         <div className="menu-anchor">
-          <button
-            className="btn sm ghost icon"
-            onClick={() => setOpen((o) => !o)}
-            title="More"
-            aria-label="More"
-            aria-haspopup="menu"
-            aria-expanded={open}
-          >
+          <button className="btn sm ghost icon" onClick={() => setOpen((o) => !o)} title="More" aria-label="More" aria-haspopup="menu" aria-expanded={open}>
             ⋯
           </button>
           {open && (
@@ -147,14 +142,7 @@ export function AppControls({
                     </span>
                   </a>
                 ) : (
-                  <button
-                    key={item.label}
-                    className="link-row"
-                    role="menuitem"
-                    disabled={item.disabled}
-                    title={item.title}
-                    onClick={() => run(item)}
-                  >
+                  <button key={item.label} className="link-row" role="menuitem" disabled={item.disabled} title={item.title} onClick={() => run(item)}>
                     <span className="grow">
                       {item.label}
                       {item.hint && <div className="muted small">{item.hint}</div>}
@@ -181,8 +169,12 @@ export function AppControls({
             <h3>One-time access code</h3>
             <p className="muted small">Enter it on the other device. It works once and replaces any unused code.</p>
             <div style={{ fontFamily: 'var(--mono)', fontSize: 24, letterSpacing: 2, margin: '14px 0' }}>{code}</div>
-            <button className="btn" onClick={() => navigator.clipboard?.writeText(code)}>Copy</button>{' '}
-            <button className="btn primary" onClick={() => setCode(null)}>Done</button>
+            <button className="btn" onClick={() => navigator.clipboard?.writeText(code)}>
+              Copy
+            </button>{' '}
+            <button className="btn primary" onClick={() => setCode(null)}>
+              Done
+            </button>
           </div>
         </div>
       )}

@@ -75,7 +75,8 @@ export function parseSarif(raw: string | object, opts: SarifOptions): { findings
     const rules: any[] = Array.isArray(driver.rules) ? driver.rules : [];
     const ruleById = new Map<string, any>(rules.filter((r) => r?.id).map((r) => [String(r.id), r]));
     for (const result of Array.isArray(run?.results) ? run.results : []) {
-      const rule = (typeof result?.ruleIndex === 'number' ? rules[result.ruleIndex] : undefined) ?? ruleById.get(String(result?.ruleId ?? result?.rule?.id ?? '')) ?? {};
+      const rule =
+        (typeof result?.ruleIndex === 'number' ? rules[result.ruleIndex] : undefined) ?? ruleById.get(String(result?.ruleId ?? result?.rule?.id ?? '')) ?? {};
       const ruleId = String(result?.ruleId ?? result?.rule?.id ?? rule.id ?? 'unknown');
       const loc = (Array.isArray(result?.locations) ? result.locations : [])[0]?.physicalLocation ?? {};
       const p = sarifPath(String(loc.artifactLocation?.uri ?? ''), opts.root);
@@ -93,9 +94,25 @@ export function parseSarif(raw: string | object, opts: SarifOptions): { findings
       if (typeof rule.helpUri === 'string' && /^https:\/\//.test(rule.helpUri)) extra.helpUri = rule.helpUri;
       const title = text(rule.shortDescription).trim();
       if (title && title !== message) extra.rule = clip(title, 200);
-      const cwe = tags.filter((t) => /^CWE-\d+/i.test(String(t))).map((t) => String(t).match(/^CWE-\d+/i)![0].toUpperCase());
+      const cwe = tags
+        .filter((t) => /^CWE-\d+/i.test(String(t)))
+        .map((t) =>
+          String(t)
+            .match(/^CWE-\d+/i)![0]
+            .toUpperCase(),
+        );
       if (cwe.length) extra.cwe = [...new Set(cwe)];
-      let f: StaticFinding | null = { tool: opts.tool, ruleId: clip(ruleId, 200), severity, kind: tagKind(tags), path: p, startLine, endLine, message, ...(Object.keys(extra).length ? { extra } : {}) };
+      let f: StaticFinding | null = {
+        tool: opts.tool,
+        ruleId: clip(ruleId, 200),
+        severity,
+        kind: tagKind(tags),
+        path: p,
+        startLine,
+        endLine,
+        message,
+        ...(Object.keys(extra).length ? { extra } : {}),
+      };
       if (opts.map) f = opts.map(f, result, rule);
       if (!f) continue;
       const key = `${f.ruleId}\0${f.path}\0${f.startLine}\0${f.message}`;

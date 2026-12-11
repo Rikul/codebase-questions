@@ -14,7 +14,17 @@ const g = (cwd: string, args: string[]) => {
   return execFileSync('git', args, {
     cwd,
     encoding: 'utf8',
-    env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 'Dev', GIT_AUTHOR_EMAIL: 'dev@example.com', GIT_COMMITTER_NAME: 'Dev', GIT_COMMITTER_EMAIL: 'dev@example.com', GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date },
+    env: {
+      ...process.env,
+      GIT_CONFIG_GLOBAL: '/dev/null',
+      GIT_CONFIG_NOSYSTEM: '1',
+      GIT_AUTHOR_NAME: 'Dev',
+      GIT_AUTHOR_EMAIL: 'dev@example.com',
+      GIT_COMMITTER_NAME: 'Dev',
+      GIT_COMMITTER_EMAIL: 'dev@example.com',
+      GIT_AUTHOR_DATE: date,
+      GIT_COMMITTER_DATE: date,
+    },
   });
 };
 const commitAll = (cwd: string, msg: string) => {
@@ -48,7 +58,16 @@ describe('history review fixes', async () => {
     g(tmp, ['clone', '-q', '--no-local', ...(depth ? ['--depth', String(depth)] : []), `file://${origin}`, dir]);
     const { history } = await prepareCheckout(dir, 'https://github.com/acme/x', depth);
     db.prepare(`INSERT INTO repos (id, name, url, status) VALUES (?, 'acme/x', 'https://github.com/acme/x', 'running')`).run(id);
-    await analyzeDirectory(db, new MockProvider(), null, id, dir, () => undefined, () => undefined, history);
+    await analyzeDirectory(
+      db,
+      new MockProvider(),
+      null,
+      id,
+      dir,
+      () => undefined,
+      () => undefined,
+      history,
+    );
     return dir;
   }
 
@@ -93,7 +112,10 @@ describe('history review fixes', async () => {
     commitAll(o, 'main work');
     g(o, ['merge', '-q', '--no-ff', '-m', 'merge feature', 'feature']);
     const dir = await ingest('merge', o, 2);
-    const boundaries = fs.readFileSync(path.join(dir, '.git', 'shallow'), 'utf8').trim().split('\n');
+    const boundaries = fs
+      .readFileSync(path.join(dir, '.git', 'shallow'), 'utf8')
+      .trim()
+      .split('\n');
     expect(boundaries.length).toBe(2);
     for (const f of ['base.js', 'main.js', 'feature.js']) {
       const h = fileHistory(db, 'merge', f);
@@ -166,7 +188,8 @@ describe('history review fixes', async () => {
     commitAll(o, 'add one and two');
     await ingest('focus', o);
     let text = '';
-    for await (const ev of answerQuestion(db, new MockProvider(), null, 'focus', { question: 'When was beta added?', focus: { path: 'one.js' } })) if (ev.type === 'token') text += ev.text;
+    for await (const ev of answerQuestion(db, new MockProvider(), null, 'focus', { question: 'When was beta added?', focus: { path: 'one.js' } }))
+      if (ev.type === 'token') text += ev.text;
     expect(text).toContain('one.js');
     expect(text).not.toContain('two.js');
   });

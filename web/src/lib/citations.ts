@@ -72,7 +72,12 @@ export function linkCitations(md: string, resolve?: Resolve): string {
     if (f) fence = f;
     return Boolean(f);
   });
-  const labels = new Set(lines.filter((_l, i) => !code[i]).map((l) => DEFINITION.exec(l)?.[1].toLowerCase()).filter(Boolean));
+  const labels = new Set(
+    lines
+      .filter((_l, i) => !code[i])
+      .map((l) => DEFINITION.exec(l)?.[1].toLowerCase())
+      .filter(Boolean),
+  );
   const link = (text: string) =>
     text.replace(CITE_RE, (m, p: string, s?: string, e?: string, more?: string) => {
       if (!s && labels.has(p.toLowerCase())) return m;

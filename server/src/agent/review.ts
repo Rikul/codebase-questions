@@ -41,12 +41,20 @@ Read the whole file first (in ranges if it is long). When correctness depends on
 ${RULES} Findings should be in this file unless the problem is in how a caller uses it. An empty findings list is fine when the file is clean. Submit with submit_review.`;
 
 /** What the model submits: findings without the server-set source and tool fields. */
-const SubmittedReviewSchema = ReviewSchema.extend({ findings: z.array(ReviewFindingSchema.omit({ source: true, tool: true })).describe('Concrete problems, most severe first') });
+const SubmittedReviewSchema = ReviewSchema.extend({
+  findings: z.array(ReviewFindingSchema.omit({ source: true, tool: true })).describe('Concrete problems, most severe first'),
+});
 
 const rank = (s: ReviewSeverity) => REVIEW_SEVERITIES.indexOf(s);
 const sortFindings = (f: ReviewFinding[]) => [...f].sort((a, b) => rank(a.severity) - rank(b.severity));
 
-interface FileRow { path: string; lines: number; summary: string | null; hash: string; meta: string | null }
+interface FileRow {
+  path: string;
+  lines: number;
+  summary: string | null;
+  hash: string;
+  meta: string | null;
+}
 
 function signalFindings(rows: FileRow[], limit: number): ReviewFinding[] {
   const out: ReviewFinding[] = [];
@@ -73,7 +81,11 @@ function signalFindings(rows: FileRow[], limit: number): ReviewFinding[] {
 }
 
 async function todoFindings(call: ToolCaller, prefix?: string): Promise<ReviewFinding[]> {
-  const hits = ((await call('grep', { pattern: '\\b(TODO|FIXME|HACK|XXX)\\b', ...(prefix ? { path_prefix: prefix } : {}) }).catch(() => [])) ?? []) as { path: string; line: number; code: string }[];
+  const hits = ((await call('grep', { pattern: '\\b(TODO|FIXME|HACK|XXX)\\b', ...(prefix ? { path_prefix: prefix } : {}) }).catch(() => [])) ?? []) as {
+    path: string;
+    line: number;
+    code: string;
+  }[];
   return hits.slice(0, 8).map((h) => ({
     severity: 'info' as const,
     kind: 'maintainability' as const,
@@ -89,7 +101,9 @@ function staticSummary(findings: ReviewFinding[], scope: string): string {
   const counts = REVIEW_SEVERITIES.map((s) => [s, findings.filter((f) => f.severity === s).length] as const).filter(([, n]) => n);
   return [
     `Static review of ${scope}, built from pattern matches and file statistics (no LLM is configured, or the model run failed).`,
-    findings.length ? `Found ${findings.length} item${findings.length === 1 ? '' : 's'}: ${counts.map(([s, n]) => `${n} ${s}`).join(', ')}. Pattern matches need confirming in the code.` : 'No static warning signs were found.',
+    findings.length
+      ? `Found ${findings.length} item${findings.length === 1 ? '' : 's'}: ${counts.map(([s, n]) => `${n} ${s}`).join(', ')}. Pattern matches need confirming in the code.`
+      : 'No static warning signs were found.',
   ].join(' ');
 }
 
@@ -98,7 +112,8 @@ function toolFindings(db: DB, repoId: string, opts: { path?: string; minSeverity
   return staticFindings(db, repoId, { path: opts.path, minSeverity: opts.minSeverity, toolsOnly: true, limit: opts.limit }).findings;
 }
 
-const lineRange = (f: { startLine?: number | null; endLine?: number | null }) => (f.startLine ? `:${f.startLine}${f.endLine && f.endLine !== f.startLine ? `-${f.endLine}` : ''}` : '');
+const lineRange = (f: { startLine?: number | null; endLine?: number | null }) =>
+  f.startLine ? `:${f.startLine}${f.endLine && f.endLine !== f.startLine ? `-${f.endLine}` : ''}` : '';
 
 /** One prompt line per tool finding. Tool output is data from the analyzed repository's scan, not instructions. */
 export function toolFindingLines(findings: StaticFinding[]): string[] {
@@ -150,8 +165,10 @@ export function mergeStatic(review: Review, findings: StaticFinding[]): Review {
 
 function save(db: DB, repoId: string, key: string, version: string, review: Review): string {
   const createdAt = new Date().toISOString();
-  db.prepare(`INSERT INTO reviews (repo_id, key, version, content, created_at) VALUES (?, ?, ?, ?, ?)
-              ON CONFLICT(repo_id, key) DO UPDATE SET version=excluded.version, content=excluded.content, created_at=excluded.created_at`).run(repoId, key, version, JSON.stringify(review), createdAt);
+  db.prepare(
+    `INSERT INTO reviews (repo_id, key, version, content, created_at) VALUES (?, ?, ?, ?, ?)
+              ON CONFLICT(repo_id, key) DO UPDATE SET version=excluded.version, content=excluded.content, created_at=excluded.created_at`,
+  ).run(repoId, key, version, JSON.stringify(review), createdAt);
   return createdAt;
 }
 
@@ -165,7 +182,10 @@ function stored(db: DB, repoId: string, key: string): { version: string; review:
 /** Drop findings that point at files outside the repo, and keep line numbers inside the file. */
 /** Server-set fields come only from our own code: the model's copies are dropped. */
 function stripSource(review: Review, scripted = false): Review {
-  return { ...review, findings: review.findings.map(({ source, tool, ...rest }): ReviewFinding => ({ ...rest, ...(scripted && source ? { source, tool } : {}) })) };
+  return {
+    ...review,
+    findings: review.findings.map(({ source, tool, ...rest }): ReviewFinding => ({ ...rest, ...(scripted && source ? { source, tool } : {}) })),
+  };
 }
 
 /**
@@ -199,22 +219,34 @@ function fullContext(db: DB, repoId: string): string {
     const score = (m.isEntry ? 8 : 0) + (m.routes?.length ?? 0) * 2 + (m.security?.length ?? 0) * 2 + Math.min(4, f.lines / 150) - (m.isTest ? 6 : 0);
     return { f, m, score };
   });
-  const key = scored.filter((x) => x.f.summary).sort((a, b) => b.score - a.score).slice(0, 60);
+  const key = scored
+    .filter((x) => x.f.summary)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 60);
   const tests = scored.filter((x) => x.m.isTest).length;
   const signals = scored
     .filter((x) => !x.m.isTest)
-    .flatMap((x) => ((x.m.security ?? []) as any[]).filter((s) => s.kind !== 'auth').map((s) => `- ${x.f.path}:${s.line} [${s.kind}] ${String(s.detail).slice(0, 140)}`))
+    .flatMap((x) =>
+      ((x.m.security ?? []) as any[]).filter((s) => s.kind !== 'auth').map((s) => `- ${x.f.path}:${s.line} [${s.kind}] ${String(s.detail).slice(0, 140)}`),
+    )
     .slice(0, 80);
   const routes = scored.flatMap((x) => ((x.m.routes ?? []) as any[]).map((r) => `- ${r.method} ${r.path} (${x.f.path}:${r.line})`)).slice(0, 60);
   const tools = toolFindings(db, repoId, { minSeverity: 'medium', limit: 60 });
-  const big = scored.filter((x) => x.f.lines > 600 && !x.m.isTest).sort((a, b) => b.f.lines - a.f.lines).slice(0, 10);
+  const big = scored
+    .filter((x) => x.f.lines > 600 && !x.m.isTest)
+    .sort((a, b) => b.f.lines - a.f.lines)
+    .slice(0, 10);
   const facts = [
     repo.overview ? `# Architecture overview\n${repo.overview.slice(0, 3000)}` : '',
-    comps.length ? `# Components\n${comps.map((c) => `- ${componentTitle(c)} [${c.type}] (${c.paths.join(', ') || 'external'}): ${(c.summary ?? c.description).slice(0, 200)}`).join('\n')}` : '',
+    comps.length
+      ? `# Components\n${comps.map((c) => `- ${componentTitle(c)} [${c.type}] (${c.paths.join(', ') || 'external'}): ${(c.summary ?? c.description).slice(0, 200)}`).join('\n')}`
+      : '',
     `# Size\n${files.length} files, ${tests} test files.`,
     routes.length ? `# HTTP routes\n${routes.join('\n')}` : '',
     signals.length ? `# Static security signals (regex; may be false positives)\n${signals.join('\n')}` : '',
-    tools.length ? `# Static analysis tool findings (semgrep, gitleaks, osv-scanner, ...; more precise than the regex signals, but check them)\n${toolFindingLines(tools).join('\n')}` : '',
+    tools.length
+      ? `# Static analysis tool findings (semgrep, gitleaks, osv-scanner, ...; more precise than the regex signals, but check them)\n${toolFindingLines(tools).join('\n')}`
+      : '',
     big.length ? `# Largest files\n${big.map((x) => `- ${x.f.path} (${x.f.lines} lines)`).join('\n')}` : '',
     `# Key files (most important first)\n${key.map((x) => `- ${x.f.path} (${x.f.lines} lines): ${String(x.f.summary).slice(0, 300)}`).join('\n')}`,
   ]
@@ -231,12 +263,20 @@ export function repoVersion(db: DB, repoId: string): string {
   const r = db.prepare('SELECT commit_sha FROM repos WHERE id=?').get(repoId) as { commit_sha: string | null } | undefined;
   if (r?.commit_sha) return r.commit_sha;
   const h = crypto.createHash('sha1');
-  for (const f of db.prepare('SELECT path, hash FROM files WHERE repo_id=? ORDER BY path').iterate(repoId) as Iterable<{ path: string; hash: string }>) h.update(`${f.path}\0${f.hash}\n`);
+  for (const f of db.prepare('SELECT path, hash FROM files WHERE repo_id=? ORDER BY path').iterate(repoId) as Iterable<{ path: string; hash: string }>)
+    h.update(`${f.path}\0${f.hash}\n`);
   return `content:${h.digest('hex')}`;
 }
 
 /** Review the whole codebase and store the result. */
-async function runFull(db: DB, llm: LLMProvider, embeddings: EmbeddingProvider | null, repoId: string, emit: (e: ReviewEvent) => void, onWarn?: (msg: string) => void): Promise<void> {
+async function runFull(
+  db: DB,
+  llm: LLMProvider,
+  embeddings: EmbeddingProvider | null,
+  repoId: string,
+  emit: (e: ReviewEvent) => void,
+  onWarn?: (msg: string) => void,
+): Promise<void> {
   // Record the version the review starts from: if the code is re-analyzed meanwhile, the result is stale.
   const version = repoVersion(db, repoId);
   const ix = new RepoIndex(db, repoId, embeddings);
@@ -255,12 +295,26 @@ async function runFull(db: DB, llm: LLMProvider, embeddings: EmbeddingProvider |
         const files = db.prepare('SELECT path, lines, summary, hash, meta FROM files WHERE repo_id=?').all(repoId) as FileRow[];
         const findings = signalFindings(files, 20);
         findings.push(...(await todoFindings(call)));
-        for (const f of files.filter((x) => x.lines > 800 && !json<any>(x.meta, {}).isTest).sort((a, b) => b.lines - a.lines).slice(0, 5)) {
-          findings.push({ severity: 'low', kind: 'maintainability', title: `Very large file: ${f.path.split('/').pop()}`, path: f.path, detail: `\`${f.path}\` has ${f.lines} lines. Large files are harder to review and change safely; consider splitting it by responsibility.` });
+        for (const f of files
+          .filter((x) => x.lines > 800 && !json<any>(x.meta, {}).isTest)
+          .sort((a, b) => b.lines - a.lines)
+          .slice(0, 5)) {
+          findings.push({
+            severity: 'low',
+            kind: 'maintainability',
+            title: `Very large file: ${f.path.split('/').pop()}`,
+            path: f.path,
+            detail: `\`${f.path}\` has ${f.lines} lines. Large files are harder to review and change safely; consider splitting it by responsibility.`,
+          });
         }
         const code = files.filter((f) => !json<any>(f.meta, {}).isTest).length;
         if (code > 10 && !files.some((f) => json<any>(f.meta, {}).isTest)) {
-          findings.push({ severity: 'medium', kind: 'testing', title: 'No tests found', detail: `None of the ${files.length} files look like tests, so changes are not checked automatically. Start with tests for the entry points and core logic.` });
+          findings.push({
+            severity: 'medium',
+            kind: 'testing',
+            title: 'No tests found',
+            detail: `None of the ${files.length} files look like tests, so changes are not checked automatically. Start with tests for the entry points and core logic.`,
+          });
         }
         scripted = { summaryMd: staticSummary(findings, 'the codebase'), findings: sortFindings(findings) };
         return { final: scripted };
@@ -269,14 +323,24 @@ async function runFull(db: DB, llm: LLMProvider, embeddings: EmbeddingProvider |
     onWarn ?? ((w) => emit({ type: 'step', step: { id: 'fallback', label: w, tool: 'fallback', status: 'error' } })),
   );
   // Merged tool findings go through clean() too, like the model's.
-  const review = clean(ix, mergeStatic(stripSource(scripted ?? (run.final as Review), Boolean(scripted)), toolFindings(db, repoId, { minSeverity: 'high', limit: 25 })));
+  const review = clean(
+    ix,
+    mergeStatic(stripSource(scripted ?? (run.final as Review), Boolean(scripted)), toolFindings(db, repoId, { minSeverity: 'high', limit: 25 })),
+  );
   if (!db.prepare('SELECT 1 FROM repos WHERE id=?').get(repoId)) return;
   const createdAt = save(db, repoId, FULL_KEY, version, review);
   emit({ type: 'result', path: null, review, cached: false, createdAt });
 }
 
 /** Review one file and store the result against its content hash. */
-async function runFile(db: DB, llm: LLMProvider, embeddings: EmbeddingProvider | null, repoId: string, p: string, emit: (e: ReviewEvent) => void): Promise<void> {
+async function runFile(
+  db: DB,
+  llm: LLMProvider,
+  embeddings: EmbeddingProvider | null,
+  repoId: string,
+  p: string,
+  emit: (e: ReviewEvent) => void,
+): Promise<void> {
   const ix = new RepoIndex(db, repoId, embeddings);
   const file = ix.fileRow(p) as FileRow;
   const key = fileKey(p);
@@ -286,7 +350,12 @@ async function runFile(db: DB, llm: LLMProvider, embeddings: EmbeddingProvider |
   const facts = [
     file.summary ? `Summary: ${file.summary}` : '',
     meta.routes?.length ? `HTTP routes: ${meta.routes.map((r: any) => `${r.method} ${r.path} (line ${r.line})`).join(', ')}` : '',
-    meta.security?.length ? `Static security signals (regex; may be false positives):\n${meta.security.filter((s: any) => s.kind !== 'auth').map((s: any) => `- line ${s.line} [${s.kind}] ${String(s.detail).slice(0, 140)}`).join('\n')}` : '',
+    meta.security?.length
+      ? `Static security signals (regex; may be false positives):\n${meta.security
+          .filter((s: any) => s.kind !== 'auth')
+          .map((s: any) => `- line ${s.line} [${s.kind}] ${String(s.detail).slice(0, 140)}`)
+          .join('\n')}`
+      : '',
     fileTools.length ? `Static analysis tool findings (more precise than the regex signals, but check them):\n${toolFindingLines(fileTools).join('\n')}` : '',
   ]
     .filter(Boolean)
@@ -306,7 +375,14 @@ async function runFile(db: DB, llm: LLMProvider, embeddings: EmbeddingProvider |
         await call('read_file', { path: p }).catch(() => undefined);
         const findings = signalFindings([file], 12);
         findings.push(...(await todoFindings(call, p)).filter((f) => f.path === p));
-        if (file.lines > 800) findings.push({ severity: 'low', kind: 'maintainability', title: 'Very large file', path: p, detail: `This file has ${file.lines} lines; consider splitting it by responsibility.` });
+        if (file.lines > 800)
+          findings.push({
+            severity: 'low',
+            kind: 'maintainability',
+            title: 'Very large file',
+            path: p,
+            detail: `This file has ${file.lines} lines; consider splitting it by responsibility.`,
+          });
         scripted = { summaryMd: staticSummary(findings, `\`${p}\``), findings: sortFindings(findings) };
         return { final: scripted };
       },
@@ -314,7 +390,10 @@ async function runFile(db: DB, llm: LLMProvider, embeddings: EmbeddingProvider |
     (w) => emit({ type: 'step', step: { id: 'fallback', label: w, tool: 'fallback', status: 'error' } }),
   );
   // Merged: every medium-or-worse tool finding in the file, not just the ones that fit in the prompt.
-  const review = clean(ix, mergeStatic(stripSource(scripted ?? (run.final as Review), Boolean(scripted)), toolFindings(db, repoId, { path: p, minSeverity: 'medium', limit: 200 })));
+  const review = clean(
+    ix,
+    mergeStatic(stripSource(scripted ?? (run.final as Review), Boolean(scripted)), toolFindings(db, repoId, { path: p, minSeverity: 'medium', limit: 200 })),
+  );
   if (!db.prepare('SELECT 1 FROM repos WHERE id=?').get(repoId)) return;
   const createdAt = save(db, repoId, key, file.hash, review);
   emit({ type: 'result', path: p, review, cached: false, createdAt });
@@ -407,9 +486,11 @@ export async function streamReview(
 export function listReviews(db: DB, repoId: string): ReviewEntry[] {
   const head = repoVersion(db, repoId);
   const rows = db
-    .prepare(`SELECT r.key, r.version, r.content, r.created_at, f.hash FROM reviews r
+    .prepare(
+      `SELECT r.key, r.version, r.content, r.created_at, f.hash FROM reviews r
               LEFT JOIN files f ON f.repo_id = r.repo_id AND r.key = 'file:' || f.path
-              WHERE r.repo_id=? ORDER BY r.key != 'full', r.created_at DESC`)
+              WHERE r.repo_id=? ORDER BY r.key != 'full', r.created_at DESC`,
+    )
     .all(repoId) as any[];
   return rows.map((r) => {
     const review = json<Review | null>(r.content, null);
@@ -424,6 +505,8 @@ export function listReviews(db: DB, repoId: string): ReviewEntry[] {
 export function getReview(db: DB, repoId: string, path: string | null): { review: Review; createdAt: string; stale: boolean } | null {
   const hit = stored(db, repoId, path ? fileKey(path) : FULL_KEY);
   if (!hit) return null;
-  const version = path ? (db.prepare('SELECT hash FROM files WHERE repo_id=? AND path=?').get(repoId, path) as { hash: string } | undefined)?.hash : repoVersion(db, repoId);
+  const version = path
+    ? (db.prepare('SELECT hash FROM files WHERE repo_id=? AND path=?').get(repoId, path) as { hash: string } | undefined)?.hash
+    : repoVersion(db, repoId);
   return { review: hit.review, createdAt: hit.createdAt, stale: hit.version !== version };
 }

@@ -18,10 +18,14 @@ export function Chat({ intent, onIntentConsumed }: { intent: AskIntent | null; o
   const endRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    api<any[]>(`/repos/${repo.id}/conversations`).then(setConvs).catch(() => undefined);
+    api<any[]>(`/repos/${repo.id}/conversations`)
+      .then(setConvs)
+      .catch(() => undefined);
   }, [repo.id, convsVersion]);
   useEffect(() => {
-    api<any>(`/repos/${repo.id}/insights`).then((r) => setSuggested(r.questions)).catch(() => undefined);
+    api<any>(`/repos/${repo.id}/insights`)
+      .then((r) => setSuggested(r.questions))
+      .catch(() => undefined);
   }, [repo.id]);
   useEffect(() => {
     endRef.current?.scrollIntoView({ block: 'end' });
@@ -40,7 +44,11 @@ export function Chat({ intent, onIntentConsumed }: { intent: AskIntent | null; o
     onIntentConsumed();
     if (store.get().busy) {
       // An answer is still being written: keep it, and leave the new question ready to send after it.
-      store.set({ ...(intent.category ? { category: intent.category } : {}), ...(intent.focus ? { focus: intent.focus } : {}), ...(intent.question ? { input: intent.question } : {}) });
+      store.set({
+        ...(intent.category ? { category: intent.category } : {}),
+        ...(intent.focus ? { focus: intent.focus } : {}),
+        ...(intent.question ? { input: intent.question } : {}),
+      });
       return;
     }
     if (intent.category) store.set({ category: intent.category });
@@ -55,11 +63,19 @@ export function Chat({ intent, onIntentConsumed }: { intent: AskIntent | null; o
   return (
     <div className="chat">
       <nav className="chat-side">
-        <button className="btn sm" style={{ marginBottom: 8, textAlign: 'center' }} onClick={newChat}>+ New chat</button>
+        <button className="btn sm" style={{ marginBottom: 8, textAlign: 'center' }} onClick={newChat}>
+          + New chat
+        </button>
         {convs.map((c) => (
-          <button key={c.id} className={c.id === convId ? 'active' : ''} onClick={() => openConv(c.id)} title={c.title}>{c.title}</button>
+          <button key={c.id} className={c.id === convId ? 'active' : ''} onClick={() => openConv(c.id)} title={c.title}>
+            {c.title}
+          </button>
         ))}
-        {!convs.length && <div className="muted small" style={{ padding: 8 }}>No conversations yet.</div>}
+        {!convs.length && (
+          <div className="muted small" style={{ padding: 8 }}>
+            No conversations yet.
+          </div>
+        )}
       </nav>
       <div className="chat-main">
         <div className="messages">
@@ -79,17 +95,25 @@ export function Chat({ intent, onIntentConsumed }: { intent: AskIntent | null; o
             )}
             {msgs.map((m) =>
               m.role === 'user' ? (
-                <div key={m.key} className="msg user">{m.content}</div>
+                <div key={m.key} className="msg user">
+                  {m.content}
+                </div>
               ) : (
                 <div key={m.key} className="msg assistant card">
-                  {m.category && <div className="chip" style={{ marginBottom: 8 }}>{CATEGORY_META[m.category].icon} {CATEGORY_META[m.category].short}</div>}
+                  {m.category && (
+                    <div className="chip" style={{ marginBottom: 8 }}>
+                      {CATEGORY_META[m.category].icon} {CATEGORY_META[m.category].short}
+                    </div>
+                  )}
                   {(m.steps?.length ?? 0) > 0 && <AgentTrace steps={m.steps!} running={Boolean(m.streaming) && !m.content} notes={m.notes} />}
-                  {m.content ? <Markdown>{m.content}</Markdown> : m.streaming && !(m.steps?.length) ? <span className="spinner" /> : null}
+                  {m.content ? <Markdown>{m.content}</Markdown> : m.streaming && !m.steps?.length ? <span className="spinner" /> : null}
                   {!m.streaming && (m.citations.length > 0 || (m.sources?.length ?? 0) > 0) && (
                     <div className="refs">
                       <span className="muted small">Sources:</span>
                       {(m.citations.length ? m.citations : m.sources!).slice(0, 10).map((c, i) => (
-                        <button key={i} className="cite" onClick={() => openCode(c.path, c.startLine, c.endLine)}>{c.path}:{c.startLine}</button>
+                        <button key={i} className="cite" onClick={() => openCode(c.path, c.startLine, c.endLine)}>
+                          {c.path}:{c.startLine}
+                        </button>
                       ))}
                     </div>
                   )}
@@ -109,12 +133,18 @@ export function Chat({ intent, onIntentConsumed }: { intent: AskIntent | null; o
           >
             {focus && (
               <div className="focus-bar">
-                <span className="grow">Focused on <b>{focus.label}</b></span>
-                <button type="button" className="btn sm ghost" onClick={() => setFocus(null)}>✕</button>
+                <span className="grow">
+                  Focused on <b>{focus.label}</b>
+                </span>
+                <button type="button" className="btn sm ghost" onClick={() => setFocus(null)}>
+                  ✕
+                </button>
               </div>
             )}
             <div className="cat-pills">
-              <button type="button" className={!category ? 'active' : ''} onClick={() => setCategory(null)}>Auto-detect</button>
+              <button type="button" className={!category ? 'active' : ''} onClick={() => setCategory(null)}>
+                Auto-detect
+              </button>
               {CATEGORIES.map((c) => (
                 <button type="button" key={c} className={category === c ? 'active' : ''} onClick={() => setCategory(c)}>
                   {CATEGORY_META[c].icon} {CATEGORY_META[c].short}
@@ -125,7 +155,9 @@ export function Chat({ intent, onIntentConsumed }: { intent: AskIntent | null; o
               <textarea
                 className="input grow"
                 rows={2}
-                placeholder={category ? `Ask a ${CATEGORY_META[category].short.toLowerCase()} question…` : 'Ask about architecture, onboarding, security or APIs…'}
+                placeholder={
+                  category ? `Ask a ${CATEGORY_META[category].short.toLowerCase()} question…` : 'Ask about architecture, onboarding, security or APIs…'
+                }
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 onKeyDown={(e) => {
@@ -136,9 +168,13 @@ export function Chat({ intent, onIntentConsumed }: { intent: AskIntent | null; o
                 }}
               />
               {busy ? (
-                <button type="button" className="btn" onClick={() => store.stop()}>Stop</button>
+                <button type="button" className="btn" onClick={() => store.stop()}>
+                  Stop
+                </button>
               ) : (
-                <button className="btn primary" disabled={!input.trim()}>Ask</button>
+                <button className="btn primary" disabled={!input.trim()}>
+                  Ask
+                </button>
               )}
             </div>
           </form>

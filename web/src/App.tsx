@@ -16,7 +16,9 @@ function Shell({ onLogout, authDisabled }: { onLogout: () => void; authDisabled:
       <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
         {!isRepo && (
           <header className="topbar">
-            <Link to="/" className="brand"><span className="brand-mark">{'</>'}</span> Codebase Questions</Link>
+            <Link to="/" className="brand">
+              <span className="brand-mark">{'</>'}</span> Codebase Questions
+            </Link>
             <span className="grow" />
             <AppControls onLogout={onLogout} authDisabled={authDisabled} />
           </header>
@@ -25,7 +27,14 @@ function Shell({ onLogout, authDisabled }: { onLogout: () => void; authDisabled:
           <Routes>
             <Route path="/" element={<Home />} />
             <Route path="/repo/:id" element={<Repo />} />
-            <Route path="*" element={<div className="empty">Not found. <Link to="/">Go home</Link></div>} />
+            <Route
+              path="*"
+              element={
+                <div className="empty">
+                  Not found. <Link to="/">Go home</Link>
+                </div>
+              }
+            />
           </Routes>
         </main>
       </div>
@@ -35,14 +44,20 @@ function Shell({ onLogout, authDisabled }: { onLogout: () => void; authDisabled:
 
 export function App() {
   const [auth, setAuth] = useState<{ authenticated: boolean; authDisabled: boolean } | null>(null);
-  const check = () => api<{ authenticated: boolean; authDisabled: boolean }>('/auth/status').then(setAuth, () => setAuth({ authenticated: false, authDisabled: false }));
+  const check = () =>
+    api<{ authenticated: boolean; authDisabled: boolean }>('/auth/status').then(setAuth, () => setAuth({ authenticated: false, authDisabled: false }));
   useEffect(() => {
     check();
     const h = () => setAuth((a) => (a ? { ...a, authenticated: false } : a));
     authEvents.addEventListener('unauthorized', h);
     return () => authEvents.removeEventListener('unauthorized', h);
   }, []);
-  if (!auth) return <div className="empty"><span className="spinner" /></div>;
+  if (!auth)
+    return (
+      <div className="empty">
+        <span className="spinner" />
+      </div>
+    );
   if (!auth.authenticated) return <Login onDone={check} />;
   return (
     <BrowserRouter>

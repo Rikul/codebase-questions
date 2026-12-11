@@ -47,7 +47,7 @@ export function childIndex(arch: Architecture): Map<string, Component[]> {
 export function descendants(arch: Architecture, id: string, kids = childIndex(arch)): Set<string> {
   const out = new Set<string>([id]);
   const stack = [id];
-  while (stack.length) for (const k of kids.get(stack.pop()!) ?? []) if (!out.has(k.id)) out.add(k.id), stack.push(k.id);
+  while (stack.length) for (const k of kids.get(stack.pop()!) ?? []) if (!out.has(k.id)) (out.add(k.id), stack.push(k.id));
   return out;
 }
 
@@ -62,7 +62,8 @@ function merge(group: Connection[], from: string, to: string, kind: string, name
   const evidence = group.flatMap((e) => e.evidence).slice(0, 6);
   const verified = group.some((e) => e.confidence === 'verified');
   if (group.length === 1) return { ...first, id: connectionId(from, to, kind), from, to, weight };
-  const label = kind === 'calls' ? `${weight} import${weight === 1 ? '' : 's'}` : kind === 'http' ? `${weight} API call${weight === 1 ? '' : 's'}` : first.label;
+  const label =
+    kind === 'calls' ? `${weight} import${weight === 1 ? '' : 's'}` : kind === 'http' ? `${weight} API call${weight === 1 ? '' : 's'}` : first.label;
   const description =
     kind === 'calls'
       ? `Code in ${name(from)} imports code in ${name(to)} ${weight} time${weight === 1 ? '' : 's'}, across ${group.length} pairs of their parts.`
@@ -93,7 +94,12 @@ export function viewArchitecture(arch: Architecture, expanded: Set<string>): Arc
 }
 
 /** Stored connections lifted to the visible components that stand in for their ends, and merged. */
-function liftConnections(arch: Architecture, visibleOf: Map<string, string>, byId: Map<string, Component>, keep?: (from: string, to: string) => boolean): ViewConnection[] {
+function liftConnections(
+  arch: Architecture,
+  visibleOf: Map<string, string>,
+  byId: Map<string, Component>,
+  keep?: (from: string, to: string) => boolean,
+): ViewConnection[] {
   const isAncestor = (a: string, b: string) => {
     for (let p = byId.get(b)?.parentId; p; p = byId.get(p)?.parentId) if (p === a) return true;
     return false;
@@ -128,7 +134,7 @@ export function ancestry(arch: Architecture, id: string): string[] {
 export function focusView(arch: Architecture, focusId: string | null | undefined, expanded: Set<string>): ArchView {
   const kids = childIndex(arch);
   const byId = new Map(arch.components.map((c) => [c.id, c]));
-  if (!focusId || !byId.has(focusId) || !(kids.get(focusId)?.length)) return viewArchitecture(arch, expanded);
+  if (!focusId || !byId.has(focusId) || !kids.get(focusId)?.length) return viewArchitecture(arch, expanded);
   const chain = ancestry(arch, focusId);
   const inChain = new Set(chain);
   const components: ViewComponent[] = [];
@@ -142,7 +148,7 @@ export function focusView(arch: Architecture, focusId: string | null | undefined
     visibleOf.set(c.id, c.id);
     inside.add(c.id);
     if (container) for (const k of ch) walk(k, depth + 1);
-    else for (const d of descendants(arch, c.id, kids)) if (d !== c.id) visibleOf.set(d, c.id), inside.add(d);
+    else for (const d of descendants(arch, c.id, kids)) if (d !== c.id) (visibleOf.set(d, c.id), inside.add(d));
   };
   for (const k of kids.get(focusId)!) walk(k, 0);
 
@@ -182,7 +188,16 @@ export function focusView(arch: Architecture, focusId: string | null | undefined
     if (!linked.has(id)) continue;
     const c = byId.get(id)!;
     const own = inChain.has(id);
-    components.push({ ...c, parentId: undefined, name: own ? `${c.name} (own files)` : c.name, ...(own && c.label ? { label: `${c.label} (own files)` } : {}), container: false, hasChildren: !own && Boolean(kids.get(id)?.length), depth: 0, context: true });
+    components.push({
+      ...c,
+      parentId: undefined,
+      name: own ? `${c.name} (own files)` : c.name,
+      ...(own && c.label ? { label: `${c.label} (own files)` } : {}),
+      container: false,
+      hasChildren: !own && Boolean(kids.get(id)?.length),
+      depth: 0,
+      context: true,
+    });
   }
   flagClutter(components, connections);
   return { overview: arch.overview, components, connections, visibleOf };

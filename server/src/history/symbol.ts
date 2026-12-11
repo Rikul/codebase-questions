@@ -41,7 +41,8 @@ const VALUE_KINDS = new Set(['variable', 'constant']);
 function unavailable(db: DB, repoId: string): Unavailable | null {
   const repo = db.prepare('SELECT has_source FROM repos WHERE id=?').get(repoId) as any;
   if (!repo) return { available: false, reason: 'Repository not found' };
-  if (!hasGit(repoDir(repoId))) return { available: false, reason: 'Git history is not available for this project (imported, or cloned with HISTORY_DEPTH=-1). Re-analyze to fetch it.' };
+  if (!hasGit(repoDir(repoId)))
+    return { available: false, reason: 'Git history is not available for this project (imported, or cloned with HISTORY_DEPTH=-1). Re-analyze to fetch it.' };
   return null;
 }
 
@@ -64,11 +65,19 @@ function parseLogWithPatches(out: string): SymbolCommit[] {
     const plus = lines.find((l) => l.startsWith('+++ b/'));
     const minus = lines.find((l) => l.startsWith('--- a/'));
     const filePath = plus ? plus.slice(6) : minus ? minus.slice(6) : undefined;
-    commits.push({ sha, author, date, subject, added, deleted, path: filePath, excerpt: (start >= 0 ? lines.slice(start, start + 40) : []).join('\n').slice(0, 4000) });
+    commits.push({
+      sha,
+      author,
+      date,
+      subject,
+      added,
+      deleted,
+      path: filePath,
+      excerpt: (start >= 0 ? lines.slice(start, start + 40) : []).join('\n').slice(0, 4000),
+    });
   }
   return commits;
 }
-
 
 /** History of a function/class (by its current line range), a selection, or a plain name (pickaxe). */
 export async function symbolHistory(
@@ -135,7 +144,8 @@ export async function symbolHistory(
   const preferPickaxe = !range || (sym ? VALUE_KINDS.has(sym.kind) : !req.start);
   let intro: (CommitRow & { how: 'line-history' | 'pickaxe' }) | null = null;
   if (preferPickaxe && firstAppeared) intro = { ...firstAppeared, how: 'pickaxe' };
-  else if (oldestChange) intro = { sha: oldestChange.sha, author: oldestChange.author, date: oldestChange.date, subject: oldestChange.subject, how: 'line-history' };
+  else if (oldestChange)
+    intro = { sha: oldestChange.sha, author: oldestChange.author, date: oldestChange.date, subject: oldestChange.subject, how: 'line-history' };
   else if (firstAppeared) intro = { ...firstAppeared, how: 'pickaxe' };
   // Unknown when the full list could not be computed and the timeline hit its cap.
   const capUnknown = !allChanges && commits.length >= TIMELINE_LIMIT && intro?.how === 'line-history';
@@ -145,7 +155,7 @@ export async function symbolHistory(
   const result: SymbolHistory = {
     available: true,
     path,
-    name: sym ? (sym.parent ? `${sym.parent}.${sym.name}` : sym.name) : req.name ?? null,
+    name: sym ? (sym.parent ? `${sym.parent}.${sym.name}` : sym.name) : (req.name ?? null),
     kind: sym?.kind ?? null,
     range,
     introduced: intro ? { ...intro, uncertain: capUnknown || meta.boundaries.has(intro.sha) } : null,
@@ -156,7 +166,12 @@ export async function symbolHistory(
     authors: [...authors].map(([n, c]) => ({ name: n, commits: c })).sort((a, b) => b.commits - a.commits),
     truncated: meta.truncated,
   };
-  db.prepare('INSERT OR REPLACE INTO symbol_history (repo_id, key, file_hash, content) VALUES (?, ?, ?, ?)').run(repoId, key, file.hash, JSON.stringify(result));
+  db.prepare('INSERT OR REPLACE INTO symbol_history (repo_id, key, file_hash, content) VALUES (?, ?, ?, ?)').run(
+    repoId,
+    key,
+    file.hash,
+    JSON.stringify(result),
+  );
   return result;
 }
 
@@ -170,7 +185,13 @@ export interface BlameRange {
 }
 
 /** `git blame` grouped into ranges of consecutive lines from the same commit. */
-export async function blame(db: DB, repoId: string, path: string, start?: number, end?: number): Promise<{ available: true; ranges: BlameRange[] } | Unavailable> {
+export async function blame(
+  db: DB,
+  repoId: string,
+  path: string,
+  start?: number,
+  end?: number,
+): Promise<{ available: true; ranges: BlameRange[] } | Unavailable> {
   const na = unavailable(db, repoId);
   if (na) return na;
   const ix = new RepoIndex(db, repoId);

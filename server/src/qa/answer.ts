@@ -1,7 +1,6 @@
 import type { AskEvent, AskRequest, Category, Citation } from '@cq/shared';
 import { CATEGORIES, CATEGORY_LABELS, componentTitle, defaultView, findConnection } from '@cq/shared';
 import type { DB } from '../db/index.js';
-import { json } from '../db/index.js';
 import type { EmbeddingProvider, LLMProvider } from '../llm/index.js';
 import type { ChatTurn } from '../llm/provider.js';
 import type { RetrievedChunk } from './retrieve.js';

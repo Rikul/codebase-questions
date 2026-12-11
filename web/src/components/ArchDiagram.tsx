@@ -374,7 +374,7 @@ function Diagram({ arch }: { arch: Architecture }) {
 
   // A new diagram (after re-analysis) starts from its default expansion.
   const treeSig = useMemo(() => arch.components.map((c) => c.id).join(','), [arch]);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+   
   useEffect(() => {
     setExpanded(defaultExpanded(arch));
     setFocus([]);

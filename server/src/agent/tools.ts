@@ -179,7 +179,7 @@ export class RepoIndex {
     try {
       re = new RegExp(pattern, ignoreCase ? 'i' : '');
     } catch (e) {
-      throw new Error(`Invalid regex: ${(e as Error).message}`);
+      throw new Error(`Invalid regex: ${(e as Error).message}`, { cause: e });
     }
     const rows = (prefix
       ? this.db.prepare(`SELECT path, start_line, content FROM chunks WHERE repo_id=? AND path LIKE ? ORDER BY path, start_line`).all(this.repoId, `${this.normalize(prefix)}%`)

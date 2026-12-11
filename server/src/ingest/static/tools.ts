@@ -181,7 +181,6 @@ export async function runExternalTool(tool: ExternalTool, dir: string, cfg: Stat
     return { status: 'failed', findings: [], note: 'could not create a scratch directory' };
   }
   try {
-    const report = path.join(scratch.dir, 'report.sarif');
     const ctx = { dir, scratch: scratch.dir, cfg };
     const env = toolEnv(scratch.dir, tool.env?.(ctx) ?? {});
     fs.writeFileSync(path.join(scratch.dir, 'gitleaksignore'), '');

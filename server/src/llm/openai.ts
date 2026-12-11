@@ -155,7 +155,7 @@ export class OpenAIProvider implements LLMProvider {
       if (turnText) opts.onEvent?.({ type: 'reset', text: turnText });
       const results = await Promise.all(
         calls.map(async (c) => {
-          let input: unknown = {};
+          let input: unknown;
           try {
             input = JSON.parse(c.args || '{}');
           } catch {

@@ -410,17 +410,17 @@ export function parseManifest(p: string, content: string): Dependency[] {
       }
     } else if (base === 'pyproject.toml') {
       const block = content.match(/dependencies\s*=\s*\[([\s\S]*?)\]/);
-      if (block) for (const m of block[1].matchAll(/['"]([A-Za-z0-9_.\-]+)\s*([^'"]*)['"]/g)) push(m[1], m[2].trim(), 'pypi');
+      if (block) for (const m of block[1].matchAll(/['"]([A-Za-z0-9_.-]+)\s*([^'"]*)['"]/g)) push(m[1], m[2].trim(), 'pypi');
       const poetry = content.match(/\[tool\.poetry\.dependencies\]([\s\S]*?)(?:\n\[|$)/);
-      if (poetry) for (const m of poetry[1].matchAll(/^([A-Za-z0-9_.\-]+)\s*=\s*['"{]?([^'"\n}]*)/gm)) if (m[1] !== 'python') push(m[1], m[2], 'pypi');
+      if (poetry) for (const m of poetry[1].matchAll(/^([A-Za-z0-9_.-]+)\s*=\s*['"{]?([^'"\n}]*)/gm)) if (m[1] !== 'python') push(m[1], m[2], 'pypi');
     } else if (base === 'go.mod') {
-      for (const m of content.matchAll(/^[ \t]*(?:require\s+)?([\w.\-]+\.[\w.\-/]+)\s+(v[\w.\-+]+)/gm)) push(m[1], m[2], 'go');
+      for (const m of content.matchAll(/^[ \t]*(?:require\s+)?([\w.-]+\.[\w.\-/]+)\s+(v[\w.\-+]+)/gm)) push(m[1], m[2], 'go');
     } else if (base === 'Cargo.toml') {
       const sections = content.split(/^\[/m);
       for (const s of sections) {
         const header = s.split('\n')[0];
         if (!/dependencies\]/.test(header)) continue;
-        for (const m of s.matchAll(/^([A-Za-z0-9_\-]+)\s*=\s*(?:"([^"]*)"|\{[^}]*version\s*=\s*"([^"]*)")?/gm)) push(m[1], m[2] ?? m[3] ?? '', 'cargo', header.includes('dev'));
+        for (const m of s.matchAll(/^([A-Za-z0-9_-]+)\s*=\s*(?:"([^"]*)"|\{[^}]*version\s*=\s*"([^"]*)")?/gm)) push(m[1], m[2] ?? m[3] ?? '', 'cargo', header.includes('dev'));
       }
     } else if (base === 'pom.xml') {
       for (const m of content.matchAll(/<dependency>[\s\S]*?<groupId>([^<]+)<\/groupId>[\s\S]*?<artifactId>([^<]+)<\/artifactId>(?:[\s\S]*?<version>([^<]+)<\/version>)?[\s\S]*?<\/dependency>/g))

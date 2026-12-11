@@ -270,7 +270,7 @@ export function groupModules(files: { path: string; lang: string | null }[], tar
   const code = (g: G) => g.files.filter((f) => f.lang && !NON_CODE_LANGS.has(f.lang) && !/(^|\/)(tests?|__tests__|spec)\//.test(f.path)).length;
   const anyCode = (g: G) => g.files.filter((f) => f.lang && !NON_CODE_LANGS.has(f.lang)).length;
 
-  let groups = groupAt(files, '');
+  const groups = groupAt(files, '');
   // Descend through container directories like src/ or packages/.
   let changed = true;
   while (changed) {

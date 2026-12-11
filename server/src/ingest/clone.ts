@@ -93,6 +93,7 @@ export async function cloneRepo(p: ParsedRepoUrl, dest: string): Promise<{ commi
     const e = err as Error & { stderr?: string };
     const msg = String(e.stderr || e.message).replaceAll(config.ingest.githubToken ?? '\u0000', '***');
     fs.rmSync(dest, { recursive: true, force: true });
+    // eslint-disable-next-line preserve-caught-error -- the original error can hold the token; only the scrubbed message is kept.
     throw new Error(`git clone failed: ${msg.trim().split('\n').slice(-3).join(' ')}`);
   }
   return prepareCheckout(dest, p.url, depth, config.ingest.githubToken);
@@ -129,6 +130,7 @@ export async function updateCheckout(dest: string, cleanUrl: string, fetchUrl: s
   } catch (err) {
     const e = err as Error & { stderr?: string };
     const msg = String(e.stderr || e.message).replaceAll(secret || '\u0000', '***');
+    // eslint-disable-next-line preserve-caught-error -- the original error can hold the token; only the scrubbed message is kept.
     throw new Error(`git fetch failed: ${msg.trim().split('\n').slice(-3).join(' ')}`);
   }
   return prepareCheckout(dest, cleanUrl, depth, secret);
@@ -174,6 +176,7 @@ export async function prepareCheckout(dest: string, cleanUrl: string, depth: num
   } catch (err) {
     fs.rmSync(dest, { recursive: true, force: true });
     const msg = String((err as Error).message).replaceAll(secret || '\u0000', '***');
+    // eslint-disable-next-line preserve-caught-error -- the original error can hold the token; only the scrubbed message is kept.
     throw new Error(`Post-clone setup failed: ${msg}`);
   }
   const size = treeSizeMb(dest);

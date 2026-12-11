@@ -101,6 +101,8 @@ npm install
 npm run dev        # API on :3000, web on :5173 (proxied)
 npm test           # server unit + pipeline + auth + provider tests
 npm run typecheck
+npm run lint       # ESLint; npm run lint:fix applies fixes
+npm run format     # Prettier; npm run format:check verifies (CI runs both)
 npm run build && npm start
 ```
 

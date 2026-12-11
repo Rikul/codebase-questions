@@ -1,0 +1,11 @@
+package-lock.json
+**/dist/
+data/
+coverage/
+server/test/fixtures/
+server/rules/
+*.md
+*.yml
+*.yaml
+.claude/
+.repowise/

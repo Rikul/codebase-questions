@@ -11,6 +11,7 @@ import { fileContent, getArchitecture, staticFindings } from '../routes/queries.
 import { fileHistory, historyAvailable } from '../history/index.js';
 import { safeGitPath } from '../history/git.js';
 import { blame, commitDetails, searchHistory, symbolHistory } from '../history/symbol.js';
+import { CallGraph } from './callgraph.js';
 
 const MAX_READ_LINES = 400;
 
@@ -96,29 +97,35 @@ export class RepoIndex {
     return { path: p, startLine: s, endLine: e, totalLines: lines.length, text: body };
   }
 
+  /**
+   * References to a name. With `targetPath`, only those that resolve to that file's definition of the
+   * name (exactly, by definition line, so aliased imports are included); otherwise every use of the name.
+   */
   references(name: string, targetPath?: string, limit = 60) {
     const base = name.split('.').pop()!;
-    const rows = (targetPath
-      ? this.db.prepare(`SELECT * FROM refs WHERE repo_id=? AND name=? AND (target_path=? OR (target_path IS NULL)) AND kind != 'import' ORDER BY path, line LIMIT ?`).all(this.repoId, base, targetPath, limit)
-      : this.db.prepare(`SELECT * FROM refs WHERE repo_id=? AND name=? AND kind != 'import' ORDER BY path, line LIMIT ?`).all(this.repoId, base, limit)) as any[];
-    return rows.map((r) => ({ path: r.path, line: r.line, kind: r.kind, inSymbol: r.from_symbol, confidence: r.confidence, code: this.lineAt(r.path, r.line) }));
+    const def = targetPath ? this.findSymbol(targetPath, name) : undefined;
+    const rows = (def
+      ? this.db.prepare(`SELECT * FROM refs WHERE repo_id=? AND target_path=? AND target_line=? AND kind != 'import' ORDER BY path, line LIMIT ?`).all(this.repoId, targetPath, def.line, limit)
+      : targetPath
+        ? this.db.prepare(`SELECT * FROM refs WHERE repo_id=? AND name=? AND target_path=? AND kind != 'import' ORDER BY path, line LIMIT ?`).all(this.repoId, base, targetPath, limit)
+        : this.db.prepare(`SELECT * FROM refs WHERE repo_id=? AND name=? AND kind != 'import' ORDER BY path, line LIMIT ?`).all(this.repoId, base, limit)) as any[];
+    return rows
+      .filter((r) => !(def && r.path === targetPath && r.line === def.line))
+      .map((r) => ({ path: r.path, line: r.line, kind: r.kind, inSymbol: r.from_symbol, confidence: r.confidence, ...(def ? {} : { target: r.target_symbol ? `${r.target_symbol} (${r.target_path})` : r.target_path }), code: this.lineAt(r.path, r.line) }));
   }
 
-  /** Callees: references made inside a line range of a file. */
-  callsWithin(path: string, start: number, end: number) {
-    const rows = this.db
-      .prepare(`SELECT name, kind, line, target_path, target_line, confidence FROM refs WHERE repo_id=? AND path=? AND line BETWEEN ? AND ? AND kind != 'import' ORDER BY line`)
-      .all(this.repoId, path, start, end) as any[];
-    const seen = new Set<string>();
-    return rows
-      .filter((r) => {
-        const k = `${r.name}|${r.target_path}|${r.line}`;
-        if (seen.has(k)) return false;
-        seen.add(k);
-        return true;
-      })
-      .slice(0, 80)
-      .map((r) => ({ name: r.name, kind: r.kind, line: r.line, target: r.target_path, targetLine: r.target_line, confidence: r.confidence }));
+  /** What the name at a location refers to, from the resolved references. */
+  definitionAt(path: string, line: number, name: string) {
+    const p = this.requireFile(path);
+    const base = name.split('.').pop()!;
+    const r = this.db.prepare(`SELECT * FROM refs WHERE repo_id=? AND path=? AND line=? AND name=? ORDER BY kind='import' LIMIT 1`).get(this.repoId, p, line, base) as any;
+    if (r?.target_path?.startsWith('pkg:')) return { name: base, package: r.target_path.slice(4), member: r.target_symbol, confidence: r.confidence };
+    const own = this.findSymbol(p, base);
+    const target = r ? { path: r.target_path as string, line: r.target_line as number, confidence: r.confidence as string } : own && own.line === line ? { path: p, line: own.line, confidence: 'definition' } : null;
+    if (!target) return null;
+    const sym = this.findSymbol(target.path, r?.target_symbol ?? base, target.line);
+    const end = sym && sym.line === target.line ? Math.min(sym.endLine, target.line + 30) : target.line + 10;
+    return { name: base, definedIn: target.path, line: target.line, symbol: sym && sym.line === target.line ? { ...sym } : undefined, confidence: target.confidence, code: this.read(target.path, target.line, end).text };
   }
 
   importers(path: string) {
@@ -296,7 +303,8 @@ export function repoTools(ix: RepoIndex): AgentTool[] {
     },
     {
       name: 'find_references',
-      description: 'Find call sites and other references to a name across the repo, with the enclosing function at each site. Pass path to restrict to references that resolve to the definition in that file.',
+      description:
+        'Every resolved use of a definition across the repo (calls, references, imports excluded), with the enclosing function at each site and how it was resolved (typed = type checker; import/member/local = through imports, receivers or the same file; name-only = a guess by name). Pass path (the defining file) to get exactly the uses of that definition, including under aliased imports.',
       schema: z.object({ name: z.string(), path: z.string().optional() }),
       label: (i) => `Finding references to ${i.name}`,
       run: async (i) => {
@@ -305,16 +313,68 @@ export function repoTools(ix: RepoIndex): AgentTool[] {
       },
     },
     {
-      name: 'symbol_calls',
-      description: 'What a function/class/method calls or references (its callees), resolved to definitions or external packages where possible.',
-      schema: z.object({ path: z.string(), name: z.string() }),
-      label: (i) => `Tracing calls from ${i.name}`,
+      name: 'go_to_definition',
+      description: 'Jump from a use of a name (file, line, name as written there) to the definition it resolves to, with the definition\'s code. Resolution is static: the TypeScript type checker for JS/TS, import bindings and receivers for other languages.',
+      schema: z.object({ path: z.string(), line: z.number().int(), name: z.string() }),
+      label: (i) => `Going to definition of ${i.name}`,
+      run: async (i) => ix.definitionAt(i.path, i.line, i.name) ?? `No resolved definition for ${i.name} at ${i.path}:${i.line}. Try find_definition (by name) or grep.`,
+    },
+    {
+      name: 'call_graph',
+      description:
+        'The static call graph around a function/method/class/route handler: its callers (who calls it, and who calls them) or its callees (what it calls, recursively), as an indented tree with file:line for every call site. Edges are resolved by the parsers and type checker; non-"typed" edges show their confidence (name-only is a guess by name). Pass a route like "GET /users/:id" as name to start from its handler.',
+      schema: z.object({
+        name: z.string().describe('Symbol name ("fn", "Class.method") or a route ("POST /charge")'),
+        path: z.string().optional().describe('File that defines it, when the name is ambiguous'),
+        direction: z.enum(['callers', 'callees']),
+        depth: z.number().int().min(1).max(5).optional().describe('Levels to follow (default 2)'),
+      }),
+      label: (i) => `${i.direction === 'callers' ? 'Callers of' : 'Calls from'} ${i.name}`,
       run: async (i) => {
-        const p = ix.requireFile(i.path);
-        const s = ix.findSymbol(p, i.name);
-        if (!s) throw new Error(`${i.name} not found in ${p}; use list_symbols`);
-        return { symbol: s, calls: ix.callsWithin(p, s.line, s.endLine) };
+        const g = new CallGraph(ix);
+        return g.tree(g.resolve(i.name, i.path), i.direction, i.depth ?? 2);
       },
+    },
+    {
+      name: 'call_paths',
+      description:
+        'How execution reaches a symbol: call chains from route handlers or entry points (or from a symbol you name) down to it, each hop with its call site. Use it for "when does X run?", "which endpoints reach X?", and to check whether untrusted input can reach a sink.',
+      schema: z.object({
+        name: z.string().describe('The symbol to reach ("fn", "Class.method")'),
+        path: z.string().optional(),
+        from_name: z.string().optional().describe('Only chains starting at this symbol or route'),
+        from_path: z.string().optional(),
+      }),
+      label: (i) => `Tracing paths to ${i.name}${i.from_name ? ` from ${i.from_name}` : ''}`,
+      run: async (i) => {
+        const g = new CallGraph(ix);
+        const target = g.resolve(i.name, i.path);
+        const from = i.from_name ? g.resolve(i.from_name, i.from_path) : undefined;
+        const r = g.paths(target, { from });
+        return r.paths.length ? { paths: r.paths, note: r.note } : r.note;
+      },
+    },
+    {
+      name: 'trace_flow',
+      description:
+        'What happens when a route handler, entry point or function runs: its calls followed downstream (depth levels), with the side effects seen along the way: package calls (database, HTTP, queues...), environment variables, security-relevant patterns and static analysis findings. Use it to explain a request/data flow end to end.',
+      schema: z.object({
+        name: z.string().optional().describe('A route ("GET /users/:id"), or a symbol name'),
+        path: z.string().optional().describe('The defining file; with no name, the file\'s top-level code'),
+        depth: z.number().int().min(1).max(6).optional().describe('Levels to follow (default 3)'),
+      }),
+      label: (i) => `Tracing flow of ${i.name ?? i.path}`,
+      run: async (i) => {
+        const g = new CallGraph(ix);
+        return g.flow(g.resolve(i.name, i.path), i.depth ?? 3);
+      },
+    },
+    {
+      name: 'list_entry_points',
+      description: 'Where execution starts: HTTP routes with the handler each resolves to, and entry-point files (servers, CLIs, workers). Start flows from these.',
+      schema: z.object({}),
+      label: () => 'Listing entry points',
+      run: async () => new CallGraph(ix).entryPoints(),
     },
     {
       name: 'importer_chain',

@@ -87,6 +87,7 @@ export function exportProject(db: DB, repoId: string, includeSource: boolean): P
   if (includeSource) {
     out.refs = (db.prepare('SELECT * FROM refs WHERE repo_id=?').all(repoId) as any[]).map((r) => ({
       name: r.name, path: r.path, line: r.line, kind: r.kind, fromSymbol: r.from_symbol, targetPath: r.target_path, targetLine: r.target_line, confidence: r.confidence,
+      fromLine: r.from_line ?? null, targetSymbol: r.target_symbol ?? null,
     }));
     out.chunks = (db.prepare('SELECT path, start_line, end_line, content, searchable FROM chunks WHERE repo_id=? ORDER BY id').all(repoId) as any[]).map((c) => ({
       path: c.path,
@@ -153,8 +154,8 @@ export function importProject(db: DB, data: unknown): string {
         repoId,
       );
     }
-    const insR = db.prepare('INSERT INTO refs (repo_id, name, path, line, kind, from_symbol, target_path, target_line, confidence) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
-    for (const r of p.refs ?? []) insR.run(repoId, r.name, r.path, r.line, r.kind, r.fromSymbol, r.targetPath, r.targetLine, r.confidence);
+    const insR = db.prepare('INSERT INTO refs (repo_id, name, path, line, kind, from_symbol, target_path, target_line, confidence, from_line, target_symbol) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+    for (const r of p.refs ?? []) insR.run(repoId, r.name, r.path, r.line, r.kind, r.fromSymbol, r.targetPath, r.targetLine, r.confidence, r.fromLine ?? null, r.targetSymbol ?? null);
     if (p.chunks?.length) db.prepare('UPDATE repos SET has_source=1 WHERE id=?').run(repoId);
     if (p.history) {
       // Exports from older versions lack commit stats and types; fill them like migrate() does at open.

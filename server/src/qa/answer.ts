@@ -121,7 +121,7 @@ function resolveFocus(db: DB, repoId: string, focus: AskRequest['focus']): Focus
       const ix = new RepoIndex(db, repoId);
       const { target } = resolveTarget(ix, { path: focus.path, symbol: focus.symbol, snippet: focus.snippet });
       let text = `The user is looking at \`${target.path}\`.`;
-      if (target.kind === 'symbol') text = `The question is about \`${target.name}\` (${target.symbolKind}) in \`${target.path}\`${target.line ? ` lines ${target.line}-${target.endLine}` : ''}. Use find_references / symbol_calls to answer caller/callee questions.`;
+      if (target.kind === 'symbol') text = `The question is about \`${target.name}\` (${target.symbolKind}) in \`${target.path}\`${target.line ? ` lines ${target.line}-${target.endLine}` : ''}. Caller, callee and flow questions are answered from the static call graph: call_graph, call_paths, trace_flow, find_references and go_to_definition.`;
       if (focus.snippet?.text) text = `The question is about this selected code from \`${target.path}\` (lines ${focus.snippet.startLine ?? '?'}-${focus.snippet.endLine ?? '?'}):\n\`\`\`\n${focus.snippet.text.slice(0, 4000)}\n\`\`\``;
       return { paths: [target.path], text };
     } catch {
@@ -198,7 +198,7 @@ export async function* answerQuestion(
     queue.push(e as AskEvent);
   });
   const run = agentWithFallback(llm, {
-    system: `${system}\n\n${agentGuidance(ASK_STEPS)} The context in the user message is a starting point; use tools when it does not fully answer the question.`,
+    system: `${system}\n\n${agentGuidance(ASK_STEPS)} The context in the user message is a starting point; use tools when it does not fully answer the question. For how code connects (who calls what, how a request flows, which routes reach a function) use the static call graph tools (call_graph, call_paths, trace_flow, list_entry_points, go_to_definition) instead of inferring it from search results.`,
     maxTokens: 4000,
     maxSteps: ASK_STEPS,
     messages: [...history, { role: 'user', content: `${wrapData('repository_context', context)}\n\nQuestion: ${question}` }],

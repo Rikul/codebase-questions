@@ -1,11 +1,13 @@
 import crypto from 'node:crypto';
-import type { AgentStep, AgentStreamEvent, Explanation, ExplainEvent, ExplainRequest, ExplainTarget } from '@cq/shared';
-import { ExplanationSchema } from '@cq/shared';
+import type { AgentStep, AgentStreamEvent, Explanation, ExplanationProse, ExplainEvent, ExplainRequest, ExplainTarget } from '@cq/shared';
+import { ExplanationProseSchema, ExplanationSchema } from '@cq/shared';
 import type { DB } from '../db/index.js';
 import type { AgentEvent, ToolCaller } from '../llm/agent.js';
 import { agentGuidance, repositoryFacts } from '../llm/agent.js';
 import type { EmbeddingProvider, LLMProvider } from '../llm/index.js';
 import { agentWithFallback } from '../llm/index.js';
+import { CallGraph } from './callgraph.js';
+import type { SymbolNode } from './callgraph.js';
 import { RepoIndex, repoTools } from './tools.js';
 import type { SymbolRow } from './tools.js';
 
@@ -30,17 +32,18 @@ const MAX_STEPS = 12;
 const SYSTEM = `You are a senior engineer explaining one part of a codebase to a colleague.
 ${agentGuidance(MAX_STEPS)}
 
-Answer six questions and submit them with submit_explanation:
+The callers, callees and entry-point call paths were computed by static analysis (parsers and the type checker) and are given under "Static call graph"; they are attached to your result automatically, so do not list them. Use them as facts, and look further with call_graph, call_paths or trace_flow when you need more than one level.
+
+Answer these and submit them with submit_explanation:
 1. what — what it is and its main responsibility.
-2. howItFits — its place in the project: component/layer, what depends on it, what it depends on.
-3. whenUsed — when it runs or is loaded: at startup, on which HTTP routes, from which jobs/CLI commands, only in tests, at build time. Use importer_chain and file_info, and follow callers upward.
+2. howItFits — its place in the project: component/layer, what depends on it, what it depends on (from the static call graph and imports).
+3. whenUsed — when it runs or is loaded: at startup, on which HTTP routes, from which jobs/CLI commands, only in tests, at build time. Start from the call paths given; use call_paths, list_entry_points or importer_chain if they are not enough.
 4. contains — its important functions/classes/variables (for a symbol: key parameters, fields or internal steps).
-5. callers and callees — who calls/uses it and what it calls. Verify callers with find_references and callees with symbol_calls or by reading the code; do not guess. Include external libraries as callees (path = package name).
-6. history — when it was created and how it evolved: call file_history (files) or symbol_history (functions/classes/selections), and commit_details on the 1-3 most significant commits to explain WHY it changed. Omit history if the tools report no git history.
+5. history — when it was created and how it evolved: call file_history (files) or symbol_history (functions/classes/selections), and commit_details on the 1-3 most significant commits to explain WHY it changed. Omit history if the tools report no git history.
 
-Also fill, when they apply: signature (for functions/methods/classes), examples (1-3 representative call sites from find_references), and gotchas (side effects, error handling, concurrency or security pitfalls you saw in the code).
+Also fill, when they apply: signature (for functions/methods/classes), examples (1-3 representative call sites, taken from the callers), and gotchas (side effects, error handling, concurrency or security pitfalls you saw in the code).
 
-Rules: read the target code first, then make independent lookups (references, callees, history) in the same round. Keep each prose field to 2-4 sentences (markdown allowed). Put each caller/callee in its list, not in the prose. If something cannot be determined (dynamic dispatch, reflection, string-based routing), say so.`;
+Rules: read the target code first, then make independent lookups (history, deeper call graph) in the same round. Keep each prose field to 2-4 sentences (markdown allowed). Where the static call graph marks an edge "name-only", treat it as a guess. If something cannot be determined statically (dynamic dispatch, reflection, string-based routing, framework callbacks), say so.`;
 
 function cacheKey(t: ExplainTarget, snippet?: string) {
   if (t.kind === 'file') return `file:${t.path}`;
@@ -66,7 +69,99 @@ export function resolveTarget(ix: RepoIndex, req: ExplainRequest): { target: Exp
   return { target: { kind: 'file', path } };
 }
 
-function startingContext(ix: RepoIndex, target: ExplainTarget, symbol: SymbolRow | undefined, snippet?: string): string {
+type Links = Pick<Explanation, 'callers' | 'callees'> & { paths: string[]; pathsNote?: string };
+
+const MAX_LINKS = 25;
+
+/** The node whose callers/callees describe the target: the symbol, the snippet's enclosing symbol, or the file. */
+function targetNode(g: CallGraph, target: ExplainTarget, symbol: SymbolRow | undefined): SymbolNode | null {
+  if (target.kind === 'file') return null;
+  if (symbol) return g.node(symbol);
+  return null;
+}
+
+/** Callers, callees and entry-point paths from the static call graph: no model involved. */
+export function staticLinks(ix: RepoIndex, target: ExplainTarget, symbol: SymbolRow | undefined): Links {
+  const g = new CallGraph(ix);
+  const node = targetNode(g, target, symbol);
+  const callerLinks = (n: SymbolNode) =>
+    g.callers(n, MAX_LINKS).callers.map((c) => ({
+      path: c.sites[0].path,
+      line: c.sites[0].line,
+      symbol: c.caller.topLevel ? undefined : c.caller.name,
+      why: `${c.sites[0].kind === 'call' ? 'calls' : 'uses'} it${c.sites.length > 1 ? ` (${c.sites.length} sites)` : ''}: \`${c.sites[0].code}\`${c.confidence === 'name-only' ? ' (matched by name only)' : ''}`,
+    }));
+  const calleeLinks = (n: SymbolNode, range?: [number, number]) =>
+    g
+      .callees(n, 80)
+      .map((c) => ({ ...c, lines: range ? c.lines.filter((l) => l >= range[0] && l <= range[1]) : c.lines }))
+      .filter((c) => c.lines.length)
+      .slice(0, MAX_LINKS)
+      .map((c) =>
+        c.target
+          ? { path: c.target.path, line: c.target.topLevel ? undefined : c.target.line, symbol: c.target.name, why: `${c.kind === 'call' ? 'calls' : 'uses'} \`${c.name}\` at line ${c.lines.join(', ')}${c.confidence === 'name-only' ? ' (matched by name only)' : ''}` }
+          : { path: c.package!, symbol: c.qualified ?? c.name, why: `${c.kind === 'call' ? 'calls' : 'uses'} \`${c.qualified ?? c.name}\` from package ${c.package} at line ${c.lines.join(', ')}` },
+      );
+
+  if (node) {
+    const range: [number, number] | undefined = target.kind === 'snippet' && target.line ? [target.line, target.endLine ?? target.line] : undefined;
+    const p = g.paths(node, { max: 3 });
+    return { callers: callerLinks(node), callees: calleeLinks(node, range), paths: p.paths, pathsNote: p.note };
+  }
+  // A file (or a selection outside any symbol): uses of its definitions from other files, and what it uses elsewhere.
+  const file = g.resolve(undefined, target.path);
+  const callers: Explanation['callers'] = [];
+  const byCaller = new Map<string, { path: string; line: number; symbol: string | null; names: Set<string>; code: string }>();
+  for (const r of ix.db
+    .prepare(`SELECT path, line, name, from_symbol, kind FROM refs WHERE repo_id=? AND target_path=? AND path != ? AND kind != 'import' ORDER BY path, line`)
+    .all(ix.repoId, target.path, target.path) as any[]) {
+    const k = `${r.path}|${r.from_symbol ?? ''}`;
+    const e = byCaller.get(k) ?? byCaller.set(k, { path: r.path, line: r.line, symbol: r.from_symbol, names: new Set(), code: ix.lineAt(r.path, r.line) }).get(k)!;
+    e.names.add(r.name);
+  }
+  for (const e of [...byCaller.values()].slice(0, MAX_LINKS)) callers.push({ path: e.path, line: e.line, symbol: e.symbol ?? undefined, why: `uses ${[...e.names].slice(0, 4).map((n) => `\`${n}\``).join(', ')}: \`${e.code}\`` });
+  for (const i of ix.importers(target.path)) if (callers.length < MAX_LINKS && !callers.some((c) => c.path === i.path)) callers.push({ path: i.path, line: i.line, why: 'imports this file' });
+  const range: [number, number] | undefined = target.kind === 'snippet' && target.line ? [target.line, target.endLine ?? target.line] : undefined;
+  const callees: Explanation['callees'] = [];
+  const outward = new Map<string, { path: string; line?: number; symbol?: string; names: Set<string>; lines: number[]; pkg: boolean }>();
+  for (const r of ix.db
+    .prepare(`SELECT name, line, target_path, target_line, target_symbol FROM refs WHERE repo_id=? AND path=? AND target_path IS NOT NULL AND target_path != ? AND kind != 'import' ${range ? 'AND line BETWEEN ? AND ?' : ''} ORDER BY line`)
+    .all(ix.repoId, target.path, target.path, ...(range ?? [])) as any[]) {
+    const pkg = String(r.target_path).startsWith('pkg:');
+    const k = pkg ? r.target_path : `${r.target_path}:${r.target_line}`;
+    const e = outward.get(k) ?? outward.set(k, { path: pkg ? r.target_path.slice(4) : r.target_path, line: pkg ? undefined : r.target_line, symbol: pkg ? undefined : r.target_symbol ?? r.name, names: new Set(), lines: [], pkg }).get(k)!;
+    e.names.add(pkg ? r.target_symbol ?? r.name : r.name);
+    if (e.lines.length < 4) e.lines.push(r.line);
+  }
+  for (const e of [...outward.values()].sort((a, b) => Number(a.pkg) - Number(b.pkg)).slice(0, MAX_LINKS))
+    callees.push({ path: e.path, line: e.line, symbol: e.symbol, why: `${e.pkg ? `package: uses ${[...e.names].slice(0, 4).map((n) => `\`${n}\``).join(', ')}` : `uses \`${[...e.names][0]}\``} at line ${e.lines.join(', ')}` });
+  if (!range) for (const i of ix.imports(target.path)) if (callees.length < MAX_LINKS && 'path' in i && i.path && !callees.some((c) => c.path === i.path)) callees.push({ path: i.path, why: 'imported module' });
+  // How the file's code is reached: paths to its most used exported definitions, then to its top-level code.
+  const paths: string[] = [];
+  let pathsNote: string | undefined;
+  const used = ix.symbols(target.path).filter((s) => s.exported || s.kind === 'route').slice(0, 8);
+  for (const s of used) {
+    if (paths.length >= 3) break;
+    for (const p of g.paths(g.node(s), { max: 2 }).paths) if (paths.length < 3 && !paths.includes(p)) paths.push(p);
+  }
+  if (!paths.length) {
+    const p = g.paths(file, { max: 3 });
+    paths.push(...p.paths);
+    pathsNote = p.note;
+  }
+  return { callers, callees, paths, pathsNote };
+}
+
+function describeLinks(l: Links): string {
+  const fmt = (xs: Explanation['callers']) => xs.map((x) => `- ${x.symbol ? `${x.symbol} ` : ''}[${x.path}${x.line ? `:${x.line}` : ''}] ${x.why}`).join('\n');
+  return [
+    `## Callers (${l.callers.length})\n${fmt(l.callers) || '(none found statically)'}`,
+    `## Callees (${l.callees.length})\n${fmt(l.callees) || '(none)'}`,
+    `## Call paths from entry points\n${l.paths.map((p) => `- ${p}`).join('\n') || '(none)'}${l.pathsNote ? `\n${l.pathsNote}` : ''}`,
+  ].join('\n\n');
+}
+
+function startingContext(ix: RepoIndex, target: ExplainTarget, symbol: SymbolRow | undefined, links: Links, snippet?: string): string {
   const info = ix.fileInfo(target.path);
   const outline = ix
     .symbols(target.path)
@@ -76,6 +171,7 @@ function startingContext(ix: RepoIndex, target: ExplainTarget, symbol: SymbolRow
   const parts = [
     `# File facts (from static analysis)\n${JSON.stringify({ ...info, imports: info.imports.slice(0, 30), importedBy: info.importedBy.slice(0, 30) }, null, 1)}`,
     outline ? `# Symbols in ${target.path}\n${outline}` : '',
+    `# Static call graph\n${describeLinks(links)}`,
   ];
   if (target.kind === 'file') {
     const r = ix.read(target.path, 1, 250);
@@ -98,8 +194,8 @@ function startingContext(ix: RepoIndex, target: ExplainTarget, symbol: SymbolRow
 }
 
 /** Offline investigation: the same tools, composed deterministically. */
-async function scripted(call: ToolCaller, target: ExplainTarget, symbol: SymbolRow | undefined): Promise<Explanation> {
-  const base = await scriptedBase(call, target, symbol);
+async function scripted(call: ToolCaller, target: ExplainTarget, symbol: SymbolRow | undefined, links: Links): Promise<ExplanationProse> {
+  const base = await scriptedBase(call, target, symbol, links);
   return { ...base, history: await scriptedHistory(call, target, symbol) };
 }
 
@@ -133,7 +229,7 @@ async function scriptedHistory(call: ToolCaller, target: ExplainTarget, symbol: 
   }
 }
 
-async function scriptedBase(call: ToolCaller, target: ExplainTarget, symbol: SymbolRow | undefined): Promise<Explanation> {
+async function scriptedBase(call: ToolCaller, target: ExplainTarget, symbol: SymbolRow | undefined, links: Links): Promise<ExplanationProse> {
   const info = await call('file_info', { path: target.path });
   const outline: SymbolRow[] = await call('list_symbols', { path: target.path });
   const chainsRaw = await call('importer_chain', { path: target.path });
@@ -141,60 +237,43 @@ async function scriptedBase(call: ToolCaller, target: ExplainTarget, symbol: Sym
   const comp = info.component ? `It belongs to the **${info.component.name}** component (${info.component.type}).` : '';
   const routes = (info.routes ?? []) as { method: string; path: string; line: number }[];
   const role = info.isTest ? 'a test file' : info.isEntryPoint ? 'an entry point' : routes.length ? 'a route/handler module' : 'a module';
+  const files = (xs: { path: string }[]) => new Set(xs.map((x) => x.path)).size;
 
   const whenParts: string[] = [];
   if (info.isEntryPoint) whenParts.push('It is an entry point, so it runs when the program starts.');
   if (info.isTest) whenParts.push('It runs only under the test runner.');
-  if (routes.length) whenParts.push(`It handles HTTP requests: ${routes.slice(0, 8).map((r) => `\`${r.method} ${r.path}\` [${target.path}:${r.line}]`).join(', ')}.`);
+  if (target.kind === 'file' && routes.length) whenParts.push(`It handles HTTP requests: ${routes.slice(0, 8).map((r) => `\`${r.method} ${r.path}\` [${target.path}:${r.line}]`).join(', ')}.`);
+  if (links.paths.length) whenParts.push(`It is reached through: ${links.paths.slice(0, 3).map((p) => `\`${p}\``).join('; ')}.`);
   if (chains.length) whenParts.push(`It is loaded through ${chains.slice(0, 3).map((c) => c.split(' → ').map((x) => `\`${x}\``).join(' → ')).join('; ')}.`);
-  if (!whenParts.length) whenParts.push(info.importedBy.length ? `It is loaded when ${info.importedBy.slice(0, 5).map((i: any) => `\`${i.path}\``).join(', ')} import it.` : 'No importer or entry point reaches it statically; it may be loaded dynamically, by configuration, or be unused.');
+  if (!whenParts.length) whenParts.push(links.pathsNote ?? (info.importedBy.length ? `It is loaded when ${info.importedBy.slice(0, 5).map((i: any) => `\`${i.path}\``).join(', ')} import it.` : 'No importer or entry point reaches it statically; it may be loaded dynamically, by configuration, or be unused.'));
 
   if (target.kind === 'file') {
-    const exported = outline.filter((s) => s.exported || s.kind === 'route').slice(0, 6);
-    const callers: Explanation['callers'] = [];
-    for (const s of exported) {
-      const refs = await call('find_references', { name: s.name, path: target.path });
-      if (Array.isArray(refs))
-        for (const r of refs.filter((x: any) => x.path !== target.path).slice(0, 4)) callers.push({ path: r.path, line: r.line, symbol: r.inSymbol ?? undefined, why: `uses \`${s.name}\` (${r.kind}): \`${r.code}\`` });
-    }
-    for (const i of info.importedBy as { path: string; line: number }[]) if (!callers.some((c) => c.path === i.path)) callers.push({ path: i.path, line: i.line, why: 'imports this file' });
-    const callees: Explanation['callees'] = (info.imports as any[]).map((i) => (i.package ? { path: i.package, why: 'external package' } : { path: i.path, line: undefined, why: 'imported module' }));
     return {
       what: `\`${target.path}\` is ${role} (${info.lang ?? 'text'}, ${info.lines} lines). ${String(info.summary ?? '').replace(/^[\w-]+ file \(\d+ lines\)\.\s*/i, '').replace(/^(Entry point|Test file) \(\d+ lines\)\.\s*/, '')}`.trim(),
-      howItFits: `${comp} ${info.importedBy.length} file(s) import it and it imports ${info.imports.filter((i: any) => i.path).length} internal module(s) and ${info.imports.filter((i: any) => i.package).length} package(s).`.trim(),
+      howItFits: `${comp} ${files(links.callers)} file(s) use it and it imports ${info.imports.filter((i: any) => i.path).length} internal module(s) and ${info.imports.filter((i: any) => i.package).length} package(s).`.trim(),
       whenUsed: whenParts.join(' '),
       contains: outline.slice(0, 40).map((s) => ({ name: s.parent ? `${s.parent}.${s.name}` : s.name, kind: s.kind, line: s.line, description: s.signature ?? '' })),
-      callers: callers.slice(0, 25),
-      callees,
       gotchas: (info.securitySignals ?? []).slice(0, 5).map((s: any) => `Security-relevant pattern (${s.kind}) at line ${s.line}; review it.`),
     };
   }
 
   // Symbol or snippet.
   const name = target.kind === 'symbol' ? target.name! : symbol ? symbol.name : undefined;
-  const baseName = name?.split('.').pop();
-  const refs = baseName ? await call('find_references', { name: baseName, path: target.path }) : [];
-  const calls = baseName && (symbol || target.line) ? await call('symbol_calls', { path: target.path, name: baseName }).catch(() => null) : null;
-  const callers: Explanation['callers'] = Array.isArray(refs) ? refs.slice(0, 25).map((r: any) => ({ path: r.path, line: r.line, symbol: r.inSymbol ?? undefined, why: `${r.kind === 'call' ? 'calls' : 'references'} it: \`${r.code}\`` })) : [];
-  const callees: Explanation['callees'] = calls?.calls
-    ? calls.calls.slice(0, 25).map((c: any) => ({ path: c.target?.startsWith('pkg:') ? c.target.slice(4) : c.target ?? target.path, line: c.targetLine ?? undefined, symbol: c.name, why: `${c.kind === 'call' ? 'calls' : 'uses'} \`${c.name}\` at line ${c.line}` }))
-    : [];
   const sym = symbol;
   const routeOf = sym?.kind === 'route' ? `This is the handler for \`${sym.name}\`, so it runs on every matching HTTP request.` : '';
-  const callerSyms = [...new Set(callers.map((c) => c.symbol).filter(Boolean))].slice(0, 5);
+  const callerSyms = [...new Set(links.callers.map((c) => c.symbol).filter(Boolean))].slice(0, 5);
   return {
     what: target.kind === 'snippet'
       ? `Selected code in \`${target.path}\` (lines ${target.line}-${target.endLine})${sym ? `, inside \`${sym.name}\`` : ''}.`
       : `\`${name}\` is a ${target.symbolKind ?? 'symbol'} in \`${target.path}\`${sym ? ` [${target.path}:${sym.line}-${sym.endLine}]` : ''}${sym?.exported ? ', exported for use by other modules' : ''}.`,
-    howItFits: `${comp} ${callers.length ? `It is used in ${new Set(callers.map((c) => c.path)).size} file(s).` : 'No static references were found outside its definition.'}`.trim(),
+    howItFits: `${comp} ${links.callers.length ? `It is used by ${links.callers.length} caller(s) in ${files(links.callers)} file(s)` : 'No static references were found outside its definition'}${links.callees.length ? ` and calls or uses ${links.callees.length} other definition(s) or package(s)` : ''}.`.trim(),
     whenUsed: [routeOf, callerSyms.length ? `It runs when ${callerSyms.map((s) => `\`${s}\``).join(', ')} run${callerSyms.length === 1 ? 's' : ''}.` : '', ...whenParts].filter(Boolean).join(' '),
     contains: outline
       .filter((s) => sym && s !== undefined && s.line > sym.line && s.endLine <= sym.endLine)
       .slice(0, 20)
       .map((s) => ({ name: s.name, kind: s.kind, line: s.line, description: s.signature ?? '' })),
-    callers,
-    callees,
     signature: sym?.signature ?? undefined,
+    examples: links.callers.slice(0, 3).map((c) => ({ path: c.path, line: c.line, note: c.why })),
   };
 }
 
@@ -218,24 +297,32 @@ export async function explain(
     const hit = db.prepare('SELECT content, file_hash, created_at FROM explanations WHERE repo_id=? AND key=?').get(repoId, key) as any;
     if (hit && hit.file_hash === version) {
       const parsed = ExplanationSchema.safeParse(JSON.parse(hit.content));
-      if (parsed.success) return void emit({ type: 'result', explanation: parsed.data, cached: true, createdAt: hit.created_at });
+      if (parsed.success) {
+        // Callers and callees are static facts: always the current call graph, even for a cached explanation.
+        const links = staticLinks(ix, target, symbol);
+        const explanation = cleanExplanation(ix, { ...parsed.data, callers: links.callers, callees: links.callees });
+        return void emit({ type: 'result', explanation, cached: true, createdAt: hit.created_at });
+      }
     }
   }
+  // Callers and callees come from the static call graph; the model writes the prose around them.
+  const links = staticLinks(ix, target, symbol);
   const run = await agentWithFallback(
     llm,
     {
       system: SYSTEM,
-      messages: [{ role: 'user', content: startingContext(ix, target, symbol, req.snippet?.text) }],
+      messages: [{ role: 'user', content: startingContext(ix, target, symbol, links, req.snippet?.text) }],
       tools: repoTools(ix),
       maxSteps: MAX_STEPS,
       maxTokens: 6000,
-      final: { name: 'explanation', schema: ExplanationSchema, description: 'Submit the finished explanation (all six questions, plus signature/examples/gotchas when they apply; history only if git history is available).' },
+      final: { name: 'explanation', schema: ExplanationProseSchema, description: 'Submit the finished explanation (what, howItFits, whenUsed, contains, plus signature/examples/gotchas when they apply; history only if git history is available). Callers and callees are added from static analysis.' },
       onEvent: agentEventMapper(emit),
-      scripted: async (call) => ({ final: await scripted(call, target, symbol) }),
+      scripted: async (call) => ({ final: await scripted(call, target, symbol, links) }),
     },
     (w) => emit({ type: 'step', step: { id: 'fallback', label: w, tool: 'fallback', status: 'error' } }),
   );
-  const explanation = cleanExplanation(ix, run.final as Explanation);
+  const prose = run.final as ExplanationProse;
+  const explanation = cleanExplanation(ix, { ...prose, callers: links.callers, callees: links.callees });
   db.prepare(`INSERT INTO explanations (repo_id, key, file_hash, content, created_at) VALUES (?, ?, ?, ?, datetime('now'))
               ON CONFLICT(repo_id, key) DO UPDATE SET file_hash=excluded.file_hash, content=excluded.content, created_at=excluded.created_at`).run(repoId, key, version, JSON.stringify(explanation));
   emit({ type: 'result', explanation, cached: false, createdAt: new Date().toISOString() });

@@ -21,8 +21,31 @@ export const importKey = (file: string, spec: string) => `${file}\0${spec}`;
 
 const JS_EXTS = ['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.mts', '.cts', '.vue', '.svelte', '.d.ts'];
 const NODE_BUILTINS = new Set([
-  'fs', 'path', 'os', 'http', 'https', 'crypto', 'url', 'util', 'events', 'stream', 'child_process', 'net', 'tls', 'zlib',
-  'buffer', 'process', 'assert', 'readline', 'worker_threads', 'cluster', 'dns', 'querystring', 'timers', 'vm', 'module',
+  'fs',
+  'path',
+  'os',
+  'http',
+  'https',
+  'crypto',
+  'url',
+  'util',
+  'events',
+  'stream',
+  'child_process',
+  'net',
+  'tls',
+  'zlib',
+  'buffer',
+  'process',
+  'assert',
+  'readline',
+  'worker_threads',
+  'cluster',
+  'dns',
+  'querystring',
+  'timers',
+  'vm',
+  'module',
 ]);
 
 function packageName(spec: string): string {
@@ -166,7 +189,12 @@ export function buildImportGraph(
  * parsed as data; `extends` is not followed. The config nearest to the importing file wins.
  */
 function jsAliasResolver(tsconfigs: Map<string, string>, tryJs: (p: string) => string | null) {
-  interface Cfg { dir: string; base: string; paths: [string, string[]][]; hasBaseUrl: boolean }
+  interface Cfg {
+    dir: string;
+    base: string;
+    paths: [string, string[]][];
+    hasBaseUrl: boolean;
+  }
   const cfgs: Cfg[] = [];
   for (const [p, text] of tsconfigs) {
     const { config } = ts.parseConfigFileTextToJson(p, text);
@@ -231,7 +259,9 @@ function workspaceResolver(manifests: Map<string, string>, tryJs: (p: string) =>
     if (sub) return tryJs(join(pkg.dir, sub)) ?? tryJs(join(pkg.dir, `src/${sub}`));
     const j = pkg.json;
     const exp = typeof j.exports === 'string' ? j.exports : j.exports?.['.'];
-    const fields = [j.source, j.types, j.typings, j.module, j.main, typeof exp === 'string' ? exp : exp?.import, exp?.types, exp?.default, exp?.require].filter((x): x is string => typeof x === 'string');
+    const fields = [j.source, j.types, j.typings, j.module, j.main, typeof exp === 'string' ? exp : exp?.import, exp?.types, exp?.default, exp?.require].filter(
+      (x): x is string => typeof x === 'string',
+    );
     for (const fld of fields) {
       const hit = tryJs(join(pkg.dir, fld)) ?? tryJs(join(pkg.dir, toSource(fld)));
       if (hit) return hit;
@@ -242,7 +272,26 @@ function workspaceResolver(manifests: Map<string, string>, tryJs: (p: string) =>
 
 // ---------- Module grouping ----------
 
-export const CONTAINER_DIRS = new Set(['src', 'lib', 'app', 'apps', 'packages', 'services', 'internal', 'pkg', 'cmd', 'modules', 'crates', 'libs', 'source', 'main', 'java', 'kotlin', 'python', 'go']);
+export const CONTAINER_DIRS = new Set([
+  'src',
+  'lib',
+  'app',
+  'apps',
+  'packages',
+  'services',
+  'internal',
+  'pkg',
+  'cmd',
+  'modules',
+  'crates',
+  'libs',
+  'source',
+  'main',
+  'java',
+  'kotlin',
+  'python',
+  'go',
+]);
 const NON_CODE_LANGS = new Set(['markdown', 'mdx', 'text', 'rst', 'json', 'jsonc', 'yaml', 'toml', 'ini', 'xml', 'dotenv', 'html', 'css', 'scss', 'less']);
 
 export interface ModuleGroup {

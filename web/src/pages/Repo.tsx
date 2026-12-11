@@ -42,14 +42,22 @@ function Progress({ repo, onDone }: { repo: RepoSummary; onDone: () => void }) {
       <div className="card" style={{ padding: 24 }}>
         <h2 style={{ fontSize: 18 }}>Building the knowledge base</h2>
         <p className="muted">{sourceLabel(repo.url)}</p>
-        <div className="progress" style={{ margin: '16px 0 8px' }}><div style={{ width: `${Math.round((ev?.progress ?? 0) * 100)}%` }} /></div>
-        <div className="row small"><span className="spinner" /> {ev?.message ?? 'Waiting in queue…'}</div>
+        <div className="progress" style={{ margin: '16px 0 8px' }}>
+          <div style={{ width: `${Math.round((ev?.progress ?? 0) * 100)}%` }} />
+        </div>
+        <div className="row small">
+          <span className="spinner" /> {ev?.message ?? 'Waiting in queue…'}
+        </div>
         <ol className="small" style={{ marginTop: 16, paddingLeft: 20, color: 'var(--text-3)' }}>
           {FOREGROUND_STEPS.map((step, i) => (
-            <li key={step.id} style={{ color: i < cur ? 'var(--ok)' : i === cur ? 'var(--text)' : undefined, fontWeight: i === cur ? 600 : 400 }}>{step.label}</li>
+            <li key={step.id} style={{ color: i < cur ? 'var(--ok)' : i === cur ? 'var(--text)' : undefined, fontWeight: i === cur ? 600 : 400 }}>
+              {step.label}
+            </li>
           ))}
         </ol>
-        <p className="small muted" style={{ marginTop: 8 }}>Results open once these steps finish; the code review then runs in the background.</p>
+        <p className="small muted" style={{ marginTop: 8 }}>
+          Results open once these steps finish; the code review then runs in the background.
+        </p>
       </div>
     </div>
   );
@@ -80,7 +88,14 @@ export function Repo() {
 
   // Tabs and the open file live in the URL, and each change adds a history entry,
   // so the browser's Back button steps back through them.
-  const setTab = useCallback((t: TabId) => setParams((p) => { p.set('tab', t); return p; }), [setParams]);
+  const setTab = useCallback(
+    (t: TabId) =>
+      setParams((p) => {
+        p.set('tab', t);
+        return p;
+      }),
+    [setParams],
+  );
   const showFile = useCallback(
     (t: FileTarget) =>
       setParams((p) => {
@@ -156,8 +171,21 @@ export function Repo() {
     [repo, paths, setTab, showFile, openReview, openStatic],
   );
 
-  if (error) return <div className="page"><div className="error-box">{error}</div><p><Link to="/">← Back</Link></p></div>;
-  if (!repo || !ctx) return <div className="empty"><span className="spinner" /></div>;
+  if (error)
+    return (
+      <div className="page">
+        <div className="error-box">{error}</div>
+        <p>
+          <Link to="/">← Back</Link>
+        </p>
+      </div>
+    );
+  if (!repo || !ctx)
+    return (
+      <div className="empty">
+        <span className="spinner" />
+      </div>
+    );
 
   const busy = repo.status === 'running' || repo.status === 'queued';
   const uploading = isUploadUrl(repo.url);
@@ -195,16 +223,22 @@ export function Repo() {
     <RepoContext.Provider value={ctx}>
       <div className="repo-shell">
         <div className="repo-head">
-          <Link to="/" className="muted">Repositories</Link>
+          <Link to="/" className="muted">
+            Repositories
+          </Link>
           <span className="muted">/</span>
           <b style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{repo.name}</b>
           <span className={`status ${repo.status}`}>{repo.status}</span>
           {repo.commit && <code className="small">{repo.commit.slice(0, 8)}</code>}
           <span className="grow" />
           {uploading ? (
-            <span className="muted small" title="Uploaded as a ZIP or folder; there is no remote or git history">{sourceLabel(repo.url)}</span>
+            <span className="muted small" title="Uploaded as a ZIP or folder; there is no remote or git history">
+              {sourceLabel(repo.url)}
+            </span>
           ) : (
-            <a className="btn sm ghost" href={repo.url.split('#')[0]} target="_blank" rel="noreferrer">Source ↗</a>
+            <a className="btn sm ghost" href={repo.url.split('#')[0]} target="_blank" rel="noreferrer">
+              Source ↗
+            </a>
           )}
           <span className="bar-sep" />
           <AppControls onLogout={onLogout} authDisabled={authDisabled} items={menuItems} />
@@ -213,18 +247,32 @@ export function Repo() {
           <Progress repo={repo} onDone={load} />
         ) : (
           <>
-            {repo.status === 'enriching' && <div className="small muted" style={{ padding: '8px 16px' }}><span className="spinner" /> Results are available. The code review is running in the background; the Review tab updates when it is done.</div>}
-            {repo.status === 'failed' && <div className="error-box" style={{ margin: 12 }}>Analysis failed: {repo.error}</div>}
+            {repo.status === 'enriching' && (
+              <div className="small muted" style={{ padding: '8px 16px' }}>
+                <span className="spinner" /> Results are available. The code review is running in the background; the Review tab updates when it is done.
+              </div>
+            )}
+            {repo.status === 'failed' && (
+              <div className="error-box" style={{ margin: 12 }}>
+                Analysis failed: {repo.error}
+              </div>
+            )}
             {repo.status === 'ready' && repo.error && (
               <details className="small muted" style={{ padding: '6px 16px', background: 'var(--surface-2)' }}>
                 <summary>⚠ Analysis completed with warnings — show details</summary>
                 <div style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', marginTop: 8 }}>{repo.error}</div>
               </details>
             )}
-            {repo.status === 'imported' && !repo.hasSource && <div className="small muted" style={{ padding: '6px 16px', background: 'var(--surface-2)' }}>Imported without source code. Search uses file summaries, and Re-analyze will clone the repository again.</div>}
+            {repo.status === 'imported' && !repo.hasSource && (
+              <div className="small muted" style={{ padding: '6px 16px', background: 'var(--surface-2)' }}>
+                Imported without source code. Search uses file summaries, and Re-analyze will clone the repository again.
+              </div>
+            )}
             <nav className="tabs">
               {TABS.map((t) => (
-                <button key={t.id} className={`tab ${tab === t.id ? 'active' : ''}`} onClick={() => setTab(t.id)}>{t.label}</button>
+                <button key={t.id} className={`tab ${tab === t.id ? 'active' : ''}`} onClick={() => setTab(t.id)}>
+                  {t.label}
+                </button>
               ))}
             </nav>
             <div className="repo-body">
@@ -234,7 +282,11 @@ export function Repo() {
                   <InsightsView category={tab as Category} />
                 </div>
               )}
-              {tab === 'repository' && <div className="insights-layout"><RepositoryView /></div>}
+              {tab === 'repository' && (
+                <div className="insights-layout">
+                  <RepositoryView />
+                </div>
+              )}
               {tab === 'ask' && <Chat intent={intent} onIntentConsumed={() => setIntent(null)} />}
               {tab === 'review' && <ReviewView path={reviewPath} />}
               {tab === 'static' && <StaticAnalysisView path={staticPath} onPath={openStatic} />}

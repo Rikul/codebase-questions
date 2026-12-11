@@ -5,11 +5,31 @@ import { useRepo } from '../lib/repoContext';
 import { CodeViewer } from './CodeViewer';
 import { ExplainPanel, type ExplainSubject } from './ExplainPanel';
 
-function TreeNode({ node, depth, selected, onSelect, open, toggle }: { node: FileNode; depth: number; selected: string | null; onSelect: (p: string) => void; open: Set<string>; toggle: (p: string) => void }) {
+function TreeNode({
+  node,
+  depth,
+  selected,
+  onSelect,
+  open,
+  toggle,
+}: {
+  node: FileNode;
+  depth: number;
+  selected: string | null;
+  onSelect: (p: string) => void;
+  open: Set<string>;
+  toggle: (p: string) => void;
+}) {
   const name = node.path.split('/').pop() || '/';
   if (node.type === 'file') {
     return (
-      <div className={`tree-row ${selected === node.path ? 'active' : ''}`} data-path={node.path} style={{ paddingLeft: 8 + depth * 14 }} onClick={() => onSelect(node.path)} title={node.summary ?? node.path}>
+      <div
+        className={`tree-row ${selected === node.path ? 'active' : ''}`}
+        data-path={node.path}
+        style={{ paddingLeft: 8 + depth * 14 }}
+        onClick={() => onSelect(node.path)}
+        title={node.summary ?? node.path}
+      >
         <span className="caret" />
         {name}
       </div>
@@ -19,12 +39,18 @@ function TreeNode({ node, depth, selected, onSelect, open, toggle }: { node: Fil
   return (
     <>
       {depth >= 0 && (
-        <div className={`tree-row ${selected === node.path ? 'active' : ''}`} data-path={node.path} style={{ paddingLeft: 8 + depth * 14 }} onClick={() => toggle(node.path)}>
+        <div
+          className={`tree-row ${selected === node.path ? 'active' : ''}`}
+          data-path={node.path}
+          style={{ paddingLeft: 8 + depth * 14 }}
+          onClick={() => toggle(node.path)}
+        >
           <span className="caret">{isOpen ? '▾' : '▸'}</span>
           <b style={{ fontWeight: 550 }}>{name}</b>
         </div>
       )}
-      {(isOpen || depth < 0) && node.children?.map((c) => <TreeNode key={c.path} node={c} depth={depth + 1} selected={selected} onSelect={onSelect} open={open} toggle={toggle} />)}
+      {(isOpen || depth < 0) &&
+        node.children?.map((c) => <TreeNode key={c.path} node={c} depth={depth + 1} selected={selected} onSelect={onSelect} open={open} toggle={toggle} />)}
     </>
   );
 }
@@ -72,7 +98,9 @@ export function FilesView({ target }: { target: FileTarget | null }) {
   const [blameNote, setBlameNote] = useState<string | null>(null);
   const { openCommit, openReview, openStatic } = useRepo();
   // Findings from external static analysis tools (the built-in patterns show as ⚠ chips from the file's meta).
-  const [toolHits, setToolHits] = useState<{ tool: string; ruleId: string; severity: string; startLine?: number | null; endLine?: number | null; message: string }[]>([]);
+  const [toolHits, setToolHits] = useState<
+    { tool: string; ruleId: string; severity: string; startLine?: number | null; endLine?: number | null; message: string }[]
+  >([]);
   useEffect(() => {
     setToolHits([]);
     if (!path) return;
@@ -104,7 +132,16 @@ export function FilesView({ target }: { target: FileTarget | null }) {
   useEffect(() => {
     api<FileNode>(`/repos/${repo.id}/files`).then((t) => {
       setTree(t);
-      setOpen((o) => (o.size ? o : new Set(t.children?.filter((c) => c.type === 'dir').slice(0, 1).map((c) => c.path))));
+      setOpen((o) =>
+        o.size
+          ? o
+          : new Set(
+              t.children
+                ?.filter((c) => c.type === 'dir')
+                .slice(0, 1)
+                .map((c) => c.path),
+            ),
+      );
     });
   }, [repo.id]);
   // Apply a link target once the tree is loaded, so we can tell files from directories.
@@ -159,24 +196,36 @@ export function FilesView({ target }: { target: FileTarget | null }) {
     setSubject(s);
     setShowExplain(true);
   };
-  const toggle = (p: string) => setOpen((o) => { const n = new Set(o); n.has(p) ? n.delete(p) : n.add(p); return n; });
+  const toggle = (p: string) =>
+    setOpen((o) => {
+      const n = new Set(o);
+      n.has(p) ? n.delete(p) : n.add(p);
+      return n;
+    });
   const signals = useMemo(() => ((file?.meta?.security ?? []) as { kind: string; line: number }[]).filter((s) => s.kind !== 'auth'), [file]);
   const dirNode = dir != null && tree ? findNode(tree, dir) : null;
   const hl = range && range.path === path ? range : null;
-  const activeLine = subject?.path === path ? subject?.symbol?.line ?? subject?.snippet?.startLine ?? null : null;
+  const activeLine = subject?.path === path ? (subject?.symbol?.line ?? subject?.snippet?.startLine ?? null) : null;
 
   return (
     <div className="files">
-      <div className="tree">{tree ? <TreeNode node={tree} depth={-1} selected={path ?? dir} onSelect={selectFile} open={open} toggle={toggle} /> : <span className="spinner" />}</div>
+      <div className="tree">
+        {tree ? <TreeNode node={tree} depth={-1} selected={path ?? dir} onSelect={selectFile} open={open} toggle={toggle} /> : <span className="spinner" />}
+      </div>
       <div className="file-view">
         {dirNode && (
           <div className="file-meta">
             <h3 style={{ fontFamily: 'var(--mono)', fontSize: 15, wordBreak: 'break-all' }}>{dirNode.path || repo.name}/</h3>
-            <div className="small muted">{dirNode.children?.length ?? 0} item{dirNode.children?.length === 1 ? '' : 's'}. Pick a file to explain it.</div>
+            <div className="small muted">
+              {dirNode.children?.length ?? 0} item{dirNode.children?.length === 1 ? '' : 's'}. Pick a file to explain it.
+            </div>
             <div style={{ marginTop: 10 }}>
               {(dirNode.children ?? []).map((c) => (
                 <button key={c.path} className="link-row" onClick={() => (c.type === 'dir' ? openCode(c.path) : selectFile(c.path))}>
-                  <span className="mono small">{c.path.split('/').pop()}{c.type === 'dir' ? '/' : ''}</span>
+                  <span className="mono small">
+                    {c.path.split('/').pop()}
+                    {c.type === 'dir' ? '/' : ''}
+                  </span>
                   {c.summary && <span className="muted small"> — {c.summary}</span>}
                 </button>
               ))}
@@ -184,26 +233,51 @@ export function FilesView({ target }: { target: FileTarget | null }) {
           </div>
         )}
         {!path && !dirNode && <div className="empty">Pick a file. You'll get an explanation of what it is, where it fits, when it runs, and who calls it.</div>}
-        {path && !file && <div className="empty"><span className="spinner" /></div>}
+        {path && !file && (
+          <div className="empty">
+            <span className="spinner" />
+          </div>
+        )}
         {file?.error && <div className="error-box">Could not load {path}</div>}
         {file && !file.error && (
           <>
             <div className="file-meta">
               <div className="row">
-                <h3 className="grow" style={{ fontFamily: 'var(--mono)', fontSize: 15, wordBreak: 'break-all' }}>{file.path}</h3>
+                <h3 className="grow" style={{ fontFamily: 'var(--mono)', fontSize: 15, wordBreak: 'break-all' }}>
+                  {file.path}
+                </h3>
                 <button className={`btn sm ${blameOn ? 'primary' : ''}`} onClick={() => setBlameOn((b) => !b)} title="Show who last changed each line">
                   {blameOn ? '✓ Blame' : 'Blame'}
                 </button>
-                <button className="btn sm" onClick={() => openReview(file.path)} title="Review this file for bugs, security and design issues">✓ Review</button>
-                {!showExplain && <button className="btn sm" onClick={() => { setShowExplain(true); setSubject({ path: file.path }); }}>✦ Explain</button>}
+                <button className="btn sm" onClick={() => openReview(file.path)} title="Review this file for bugs, security and design issues">
+                  ✓ Review
+                </button>
+                {!showExplain && (
+                  <button
+                    className="btn sm"
+                    onClick={() => {
+                      setShowExplain(true);
+                      setSubject({ path: file.path });
+                    }}
+                  >
+                    ✦ Explain
+                  </button>
+                )}
               </div>
               {file.meta?.history && (
                 <div className="small muted hist-line">
                   {file.meta.history.uncertain ? 'Created on or before ' : 'Created '}
-                  <button className="plain-btn link" onClick={() => openCommit(file.meta.history.createdSha, file.meta.history.createdPath ?? file.path)}>{String(file.meta.history.createdAt).slice(0, 10)}</button> by {file.meta.history.createdBy}
+                  <button className="plain-btn link" onClick={() => openCommit(file.meta.history.createdSha, file.meta.history.createdPath ?? file.path)}>
+                    {String(file.meta.history.createdAt).slice(0, 10)}
+                  </button>{' '}
+                  by {file.meta.history.createdBy}
                   {' · '}last changed{' '}
-                  <button className="plain-btn link" onClick={() => openCommit(file.meta.history.lastSha, file.path)}>{String(file.meta.history.lastAt).slice(0, 10)}</button> by {file.meta.history.lastBy}
-                  {' · '}{file.meta.history.commits} commit{file.meta.history.commits === 1 ? '' : 's'}
+                  <button className="plain-btn link" onClick={() => openCommit(file.meta.history.lastSha, file.path)}>
+                    {String(file.meta.history.lastAt).slice(0, 10)}
+                  </button>{' '}
+                  by {file.meta.history.lastBy}
+                  {' · '}
+                  {file.meta.history.commits} commit{file.meta.history.commits === 1 ? '' : 's'}
                 </div>
               )}
               {blameNote && <div className="small muted">{blameNote}</div>}
@@ -211,20 +285,40 @@ export function FilesView({ target }: { target: FileTarget | null }) {
                 {file.meta?.isEntry && <span className="chip">entry point</span>}
                 {file.meta?.isTest && <span className="chip">test</span>}
                 {(file.meta?.routes ?? []).slice(0, 8).map((r: any, i: number) => (
-                  <button key={i} className="cite" onClick={() => openCode(file.path, r.line, r.line)}>{r.method} {r.path}</button>
+                  <button key={i} className="cite" onClick={() => openCode(file.path, r.line, r.line)}>
+                    {r.method} {r.path}
+                  </button>
                 ))}
                 {signals.slice(0, 8).map((s, i) => (
-                  <button key={`s${i}`} className="chip" style={{ cursor: 'pointer', color: 'var(--danger)' }} onClick={() => openCode(file.path, s.line, s.line)}>⚠ {s.kind}:{s.line}</button>
+                  <button
+                    key={`s${i}`}
+                    className="chip"
+                    style={{ cursor: 'pointer', color: 'var(--danger)' }}
+                    onClick={() => openCode(file.path, s.line, s.line)}
+                  >
+                    ⚠ {s.kind}:{s.line}
+                  </button>
                 ))}
                 {toolHits.slice(0, 8).map((h, i) => (
-                  <button key={`t${i}`} className={`chip tool-chip`} style={{ cursor: 'pointer' }} title={`${h.tool} ${h.ruleId} (${h.severity}): ${h.message}`} onClick={() => (h.startLine ? openCode(file.path, h.startLine, h.endLine ?? h.startLine) : openStatic(file.path))}>
-                    ⚑ {h.tool}{h.startLine ? `:${h.startLine}` : ''}
+                  <button
+                    key={`t${i}`}
+                    className={`chip tool-chip`}
+                    style={{ cursor: 'pointer' }}
+                    title={`${h.tool} ${h.ruleId} (${h.severity}): ${h.message}`}
+                    onClick={() => (h.startLine ? openCode(file.path, h.startLine, h.endLine ?? h.startLine) : openStatic(file.path))}
+                  >
+                    ⚑ {h.tool}
+                    {h.startLine ? `:${h.startLine}` : ''}
                   </button>
                 ))}
                 {(toolHits.length > 0 || signals.length > 0) && (
-                  <button className="plain-btn link small" onClick={() => openStatic(file.path)}>Static analysis →</button>
+                  <button className="plain-btn link small" onClick={() => openStatic(file.path)}>
+                    Static analysis →
+                  </button>
                 )}
-                <span className="muted small">Click an underlined name to explain it, or select code and choose <b>Explain selection</b>.</span>
+                <span className="muted small">
+                  Click an underlined name to explain it, or select code and choose <b>Explain selection</b>.
+                </span>
               </div>
             </div>
             <CodeViewer

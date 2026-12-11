@@ -40,7 +40,17 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cq-repo-'));
 const g = (cwd: string, args: string[], date = '2024-01-01T10:00:00Z', who = 'Alice') =>
   execFileSync('git', args, {
     cwd,
-    env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: who, GIT_AUTHOR_EMAIL: `${who}@x`, GIT_COMMITTER_NAME: who, GIT_COMMITTER_EMAIL: `${who}@x`, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date },
+    env: {
+      ...process.env,
+      GIT_CONFIG_GLOBAL: '/dev/null',
+      GIT_CONFIG_NOSYSTEM: '1',
+      GIT_AUTHOR_NAME: who,
+      GIT_AUTHOR_EMAIL: `${who}@x`,
+      GIT_COMMITTER_NAME: who,
+      GIT_COMMITTER_EMAIL: `${who}@x`,
+      GIT_AUTHOR_DATE: date,
+      GIT_COMMITTER_DATE: date,
+    },
     encoding: 'utf8',
   });
 
@@ -104,7 +114,11 @@ describe('commit stats, filters and classification', () => {
   it('summarizes the repository', () => {
     const s = repoStats(db, id);
     expect(s.history).toMatchObject({ commits: 4, types: { feat: 1, fix: 1, other: 2 }, sizes: { XS: 1, S: 1, M: 1, L: 1, XL: 0 } });
-    expect(s.history!.months.map((m) => [m.month, m.commits])).toEqual([['2024-01', 1], ['2024-02', 2], ['2024-03', 1]]);
+    expect(s.history!.months.map((m) => [m.month, m.commits])).toEqual([
+      ['2024-01', 1],
+      ['2024-02', 2],
+      ['2024-03', 1],
+    ]);
     expect(s.history!.authors.map((a) => a.author).sort()).toEqual(['Alice', 'Bob']);
   });
 
@@ -112,9 +126,11 @@ describe('commit stats, filters and classification', () => {
     const llm = Object.create(new MockProvider()) as import('../src/llm/provider.js').LLMProvider;
     Object.defineProperty(llm, 'name', { value: 'test' });
     let sent: string[] = [];
-    llm.completeJSON = async <T,>(opts: import('../src/llm/provider.js').JSONOptions<T>): Promise<T> => {
+    llm.completeJSON = async <T>(opts: import('../src/llm/provider.js').JSONOptions<T>): Promise<T> => {
       // Only the numbered commit lines, not the <repository_facts> wrapper around them.
-      sent = String(opts.messages[0].content).split('\n').filter((l) => /^\d+\. /.test(l));
+      sent = String(opts.messages[0].content)
+        .split('\n')
+        .filter((l) => /^\d+\. /.test(l));
       return opts.schema.parse({ types: sent.map((l, i) => ({ i, type: l.includes('sidebar') ? 'feat' : 'chore' })) });
     };
     expect(await classifyCommits(db, llm, id, { concurrency: 2 })).toBe(2);

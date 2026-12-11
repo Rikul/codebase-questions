@@ -3,7 +3,13 @@ import type { HighlighterCore } from 'shiki/core';
 let hl: Promise<HighlighterCore> | null = null;
 
 const LANG_MAP: Record<string, string> = {
-  shellscript: 'bash', docker: 'dockerfile', dotenv: 'ini', text: 'text', hcl: 'hcl', 'objective-c': 'objective-c', jsonc: 'jsonc',
+  shellscript: 'bash',
+  docker: 'dockerfile',
+  dotenv: 'ini',
+  text: 'text',
+  hcl: 'hcl',
+  'objective-c': 'objective-c',
+  jsonc: 'jsonc',
 };
 
 function getHighlighter() {

@@ -141,7 +141,9 @@ export class OpenAIProvider implements LLMProvider {
       messages.push({
         role: 'assistant',
         content: turnText || null,
-        ...(calls.length ? { tool_calls: calls.map((c) => ({ id: c.id, type: 'function' as const, function: { name: c.name, arguments: c.args || '{}' } })) } : {}),
+        ...(calls.length
+          ? { tool_calls: calls.map((c) => ({ id: c.id, type: 'function' as const, function: { name: c.name, arguments: c.args || '{}' } })) }
+          : {}),
       });
       if (!calls.length) {
         lastText = turnText;
@@ -176,7 +178,11 @@ export class OpenAIEmbeddings implements EmbeddingProvider {
   readonly name = 'openai';
   readonly dimensions = null;
   private client: OpenAI;
-  constructor(apiKey: string, readonly model: string, baseURL?: string) {
+  constructor(
+    apiKey: string,
+    readonly model: string,
+    baseURL?: string,
+  ) {
     this.client = new OpenAI({ apiKey, baseURL, maxRetries: 2 });
   }
   async embed(texts: string[]): Promise<Float32Array[]> {

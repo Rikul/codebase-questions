@@ -46,11 +46,7 @@ export function modelErrorMessage(err: unknown): string {
 }
 
 /** Structured call that falls back to the heuristic if the model call fails or returns invalid data. */
-export async function jsonWithFallback<T>(
-  llm: LLMProvider,
-  opts: JSONOptions<T>,
-  onWarn?: (msg: string) => void,
-): Promise<T> {
+export async function jsonWithFallback<T>(llm: LLMProvider, opts: JSONOptions<T>, onWarn?: (msg: string) => void): Promise<T> {
   const started = Date.now();
   const fields = { requestId: randomUUID(), operation: opts.name, provider: llm.name, mainModel: llm.model, fast: Boolean(opts.fast) };
   log('info', 'llm.request.started', fields);
@@ -59,7 +55,12 @@ export async function jsonWithFallback<T>(
     log('info', 'llm.request.completed', { ...fields, durationMs: Date.now() - started });
     return result;
   } catch (err) {
-    log(opts.heuristic ? 'warn' : 'error', 'llm.request.failed', { ...fields, durationMs: Date.now() - started, fallback: Boolean(opts.heuristic), ...errorDetails(err) });
+    log(opts.heuristic ? 'warn' : 'error', 'llm.request.failed', {
+      ...fields,
+      durationMs: Date.now() - started,
+      fallback: Boolean(opts.heuristic),
+      ...errorDetails(err),
+    });
     if (!opts.heuristic) throw err;
     onWarn?.(`${opts.name}: model call failed (${modelErrorMessage(err)}); using static analysis instead`);
     return opts.schema.parse(opts.heuristic());
@@ -77,7 +78,12 @@ export async function agentWithFallback<T>(llm: LLMProvider, opts: AgentOptions<
     log('info', 'llm.agent.completed', { ...fields, durationMs: Date.now() - started, steps: r.steps, toolCalls: r.toolCalls.length });
     return r;
   } catch (err) {
-    log('warn', 'llm.agent.failed', { ...fields, durationMs: Date.now() - started, fallback: Boolean(opts.scripted && llm.name !== 'mock'), ...errorDetails(err) });
+    log('warn', 'llm.agent.failed', {
+      ...fields,
+      durationMs: Date.now() - started,
+      fallback: Boolean(opts.scripted && llm.name !== 'mock'),
+      ...errorDetails(err),
+    });
     if (!opts.scripted || llm.name === 'mock') throw err;
     onWarn?.(`agent run failed (${modelErrorMessage(err)}); using static analysis instead`);
     return new MockProvider().runAgent(opts);

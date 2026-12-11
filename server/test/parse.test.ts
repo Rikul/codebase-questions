@@ -45,10 +45,7 @@ describe('parseFile', () => {
 describe('parseManifest', () => {
   it('reads package.json and requirements.txt', () => {
     const pkg = parseManifest('package.json', JSON.stringify({ dependencies: { express: '^4' }, devDependencies: { vitest: '1' } }));
-    expect(pkg).toEqual([
-      expect.objectContaining({ name: 'express', dev: false }),
-      expect.objectContaining({ name: 'vitest', dev: true }),
-    ]);
+    expect(pkg).toEqual([expect.objectContaining({ name: 'express', dev: false }), expect.objectContaining({ name: 'vitest', dev: true })]);
     const req = parseManifest('requirements.txt', 'celery==5.3\n# comment\nredis>=5\n');
     expect(req.map((d) => d.name)).toEqual(['celery', 'redis']);
   });

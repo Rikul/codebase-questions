@@ -27,7 +27,15 @@ const git = (cwd: string, args: string[]) =>
   execFileSync('git', args, {
     cwd,
     encoding: 'utf8',
-    env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 'Dev', GIT_AUTHOR_EMAIL: 'd@x', GIT_COMMITTER_NAME: 'Dev', GIT_COMMITTER_EMAIL: 'd@x' },
+    env: {
+      ...process.env,
+      GIT_CONFIG_GLOBAL: '/dev/null',
+      GIT_CONFIG_NOSYSTEM: '1',
+      GIT_AUTHOR_NAME: 'Dev',
+      GIT_AUTHOR_EMAIL: 'd@x',
+      GIT_COMMITTER_NAME: 'Dev',
+      GIT_COMMITTER_EMAIL: 'd@x',
+    },
   });
 
 /** A git checkout of the sample app with one commit whose subject no rule can type. */
@@ -49,12 +57,30 @@ describe('review fixes', () => {
     const db = openDb(':memory:');
     const { dir, history } = await checkout('types');
     db.prepare(`INSERT INTO repos (id, name, url, status) VALUES ('types', 'acme/demo', 'https://github.com/acme/demo', 'running')`).run();
-    await analyzeDirectory(db, new MockProvider(), null, 'types', dir, () => undefined, () => undefined, history);
+    await analyzeDirectory(
+      db,
+      new MockProvider(),
+      null,
+      'types',
+      dir,
+      () => undefined,
+      () => undefined,
+      history,
+    );
     const row = () => db.prepare(`SELECT type, type_source FROM commits WHERE repo_id='types'`).get() as { type: string; type_source: string };
     expect(row()).toEqual({ type: 'other', type_source: 'rule' });
     // What classifyCommits stores when the model types a commit the rules could not.
     db.prepare(`UPDATE commits SET type='feat', type_source='llm' WHERE repo_id='types'`).run();
-    await analyzeDirectory(db, new MockProvider(), null, 'types', dir, () => undefined, () => undefined, history);
+    await analyzeDirectory(
+      db,
+      new MockProvider(),
+      null,
+      'types',
+      dir,
+      () => undefined,
+      () => undefined,
+      history,
+    );
     expect(row()).toEqual({ type: 'feat', type_source: 'llm' });
   });
 
@@ -78,9 +104,30 @@ describe('review fixes', () => {
   it('3. resolves a diagram edge the way the viewer drew it (collapsed vs expanded)', async () => {
     const db = openDb(':memory:');
     db.prepare(`INSERT INTO repos (id, name, url, status) VALUES ('arch', 'acme/demo', 'https://github.com/acme/demo', 'ready')`).run();
-    const comp = (id: string, parentId?: string) => ({ id, name: id, type: 'service' as const, description: id, responsibilities: [], paths: [], ...(parentId ? { parentId } : {}) });
-    const link = (from: string, to: string, weight: number) => ({ id: `${from}--${to}`, from, to, kind: 'calls' as const, label: `${weight} imports`, description: `${from} uses ${to}`, evidence: [], weight });
-    const arch: Architecture = { overview: '', components: [comp('a'), comp('a-child', 'a'), comp('b')], connections: [link('a', 'b', 2), link('a-child', 'b', 40)] };
+    const comp = (id: string, parentId?: string) => ({
+      id,
+      name: id,
+      type: 'service' as const,
+      description: id,
+      responsibilities: [],
+      paths: [],
+      ...(parentId ? { parentId } : {}),
+    });
+    const link = (from: string, to: string, weight: number) => ({
+      id: `${from}--${to}`,
+      from,
+      to,
+      kind: 'calls' as const,
+      label: `${weight} imports`,
+      description: `${from} uses ${to}`,
+      evidence: [],
+      weight,
+    });
+    const arch: Architecture = {
+      overview: '',
+      components: [comp('a'), comp('a-child', 'a'), comp('b')],
+      connections: [link('a', 'b', 2), link('a-child', 'b', 40)],
+    };
     saveAnalysis(db, 'arch', arch, [], []);
     const app = createApp(db, new MockProvider(), null, new Auth(db, crypto.randomBytes(32)));
     const weight = async (q: string) => (await request(app).get(`/api/repos/arch/connections/a--b${q}`).expect(200)).body.connection.weight;
@@ -110,7 +157,18 @@ describe('review fixes', () => {
     const db = openDb(':memory:');
     db.prepare(`INSERT INTO repos (id, name, url, status) VALUES ('bg', 'acme/demo', 'https://github.com/acme/demo', 'running')`).run();
     let review: Promise<void> | null = null;
-    await analyzeDirectory(db, new SlowReview(), null, 'bg', FIXTURE, () => undefined, () => undefined, null, () => undefined, (r) => (review = r));
+    await analyzeDirectory(
+      db,
+      new SlowReview(),
+      null,
+      'bg',
+      FIXTURE,
+      () => undefined,
+      () => undefined,
+      null,
+      () => undefined,
+      (r) => (review = r),
+    );
     // analyzeDirectory returned while the review is still blocked.
     expect(review).not.toBeNull();
     expect(getReview(db, 'bg', null)).toBeNull();
@@ -164,7 +222,10 @@ describe('review fixes', () => {
     db.prepare(`UPDATE repos SET status='ready' WHERE id='lock'`).run();
     const { llm, open } = gatedReviewer();
     const app = createApp(db, llm, null, new Auth(db, crypto.randomBytes(32)));
-    const review = request(app).post('/api/repos/lock/review').send({ refresh: true }).then((r) => r);
+    const review = request(app)
+      .post('/api/repos/lock/review')
+      .send({ refresh: true })
+      .then((r) => r);
     await new Promise((r) => setTimeout(r, 100)); // the review is now registered and waiting
     const res = await request(app).post('/api/repos/lock/reanalyze').send({}).expect(409);
     expect(res.body.error).toMatch(/code review is running/);
@@ -189,6 +250,14 @@ describe('settleAfterReview', async () => {
     expect(db.prepare(`SELECT status, error FROM repos WHERE id='fin'`).get()).toEqual({ status: 'ready', error: 'disk I/O error' });
   });
   it('does not throw when recovery fails too', async () => {
-    await expect(settleAfterReview(Promise.reject(new Error('a')), () => undefined, () => { throw new Error('b'); })).resolves.toBeUndefined();
+    await expect(
+      settleAfterReview(
+        Promise.reject(new Error('a')),
+        () => undefined,
+        () => {
+          throw new Error('b');
+        },
+      ),
+    ).resolves.toBeUndefined();
   });
 });

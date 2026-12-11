@@ -100,11 +100,16 @@ export class CallGraph {
     const parent = name.includes('.') ? name.split('.').slice(-2, -1)[0] : null;
     const file = path ? this.ix.requireFile(path) : null;
     const rows = this.db
-      .prepare(`SELECT * FROM symbols WHERE repo_id=? AND name=? AND (? IS NULL OR parent=?) AND (? IS NULL OR path=?) ORDER BY exported DESC, length(path) LIMIT 20`)
+      .prepare(
+        `SELECT * FROM symbols WHERE repo_id=? AND name=? AND (? IS NULL OR parent=?) AND (? IS NULL OR path=?) ORDER BY exported DESC, length(path) LIMIT 20`,
+      )
       .all(this.repoId, base, parent, parent, file, file) as any[];
     if (!rows.length) throw new Error(`No symbol named ${name}${path ? ` in ${path}` : ''}. Use find_definition or list_symbols.`);
     if (rows.length > 1 && !path) {
-      const where = rows.slice(0, 6).map((r) => `${r.path}:${r.line}`).join(', ');
+      const where = rows
+        .slice(0, 6)
+        .map((r) => `${r.path}:${r.line}`)
+        .join(', ');
       if (rows.filter((r) => r.exported).length !== 1) throw new Error(`${name} is defined in ${rows.length} places (${where}). Pass path to choose one.`);
     }
     const r = rows[0];
@@ -134,7 +139,9 @@ export class CallGraph {
       this.lineAt(f.path, r.line); // loads the file's lines
       const end = Math.min((parenEnd(this.lineCache.get(f.path) ?? [], r.line - 1) ?? r.line - 1) + 1, r.line + 30);
       const refs = this.db
-        .prepare(`SELECT target_path, target_line, target_symbol FROM refs WHERE repo_id=? AND path=? AND line BETWEEN ? AND ? AND target_line IS NOT NULL AND target_path NOT LIKE 'pkg:%' ORDER BY line DESC, rowid DESC`)
+        .prepare(
+          `SELECT target_path, target_line, target_symbol FROM refs WHERE repo_id=? AND path=? AND line BETWEEN ? AND ? AND target_line IS NOT NULL AND target_path NOT LIKE 'pkg:%' ORDER BY line DESC, rowid DESC`,
+        )
         .all(this.repoId, f.path, r.line, end) as any[];
       for (const h of refs) {
         const s = this.symbolAt(h.target_path, h.target_line, h.target_symbol);
@@ -148,10 +155,12 @@ export class CallGraph {
   private routes() {
     this.routeData ??= {
       inline: this.db.prepare(`SELECT * FROM symbols WHERE repo_id=? AND kind='route'`).all(this.repoId) as any[],
-      files: (this.db.prepare(`SELECT path, meta FROM files WHERE repo_id=? AND meta LIKE '%"routes":[{%' ORDER BY path`).all(this.repoId) as any[]).map((f) => {
-        const meta = json<any>(f.meta, {});
-        return { path: f.path as string, routes: (meta.routes ?? []) as any[], isTest: Boolean(meta.isTest) };
-      }),
+      files: (this.db.prepare(`SELECT path, meta FROM files WHERE repo_id=? AND meta LIKE '%"routes":[{%' ORDER BY path`).all(this.repoId) as any[]).map(
+        (f) => {
+          const meta = json<any>(f.meta, {});
+          return { path: f.path as string, routes: (meta.routes ?? []) as any[], isTest: Boolean(meta.isTest) };
+        },
+      ),
     };
     return this.routeData;
   }
@@ -161,7 +170,11 @@ export class CallGraph {
     if (target.topLevel) {
       const importers = this.ix.importers(target.path);
       return {
-        callers: importers.slice(0, limit).map((i) => ({ caller: this.topLevel(i.path), sites: [{ path: i.path, line: i.line, kind: 'import', code: this.lineAt(i.path, i.line) }], confidence: 'import' })),
+        callers: importers.slice(0, limit).map((i) => ({
+          caller: this.topLevel(i.path),
+          sites: [{ path: i.path, line: i.line, kind: 'import', code: this.lineAt(i.path, i.line) }],
+          confidence: 'import',
+        })),
         total: importers.length,
       };
     }
@@ -209,7 +222,15 @@ export class CallGraph {
       let g = groups.get(k);
       if (!g) {
         const target = isPkg ? null : this.symbolAt(r.target_path, r.target_line, r.target_symbol);
-        g = { target, package: isPkg ? r.target_path.slice(4) : undefined, name: r.name, qualified: r.target_symbol, kind: r.kind, lines: [], confidence: r.confidence };
+        g = {
+          target,
+          package: isPkg ? r.target_path.slice(4) : undefined,
+          name: r.name,
+          qualified: r.target_symbol,
+          kind: r.kind,
+          lines: [],
+          confidence: r.confidence,
+        };
         groups.set(k, g);
       }
       if (r.kind === 'call') g.kind = 'call';
@@ -267,7 +288,9 @@ export class CallGraph {
           const k = nodeKey(c.caller);
           const site = c.sites.map((s) => s.line).join(',');
           const again = seen.has(k);
-          lines.push(`${pad}← ${label(c.caller)} ${at(c.caller)} (line ${site}${c.confidence !== 'typed' ? `; ${c.confidence}` : ''})${again ? ' (see above)' : ''}`);
+          lines.push(
+            `${pad}← ${label(c.caller)} ${at(c.caller)} (line ${site}${c.confidence !== 'typed' ? `; ${c.confidence}` : ''})${again ? ' (see above)' : ''}`,
+          );
           if (!again && !c.caller.topLevel) {
             seen.add(k);
             walk(c.caller, level + 1);
@@ -285,7 +308,9 @@ export class CallGraph {
           }
           const k = nodeKey(c.target);
           const again = seen.has(k);
-          lines.push(`${pad}→ ${label(c.target)} ${at(c.target)} (line ${c.lines.join(',')}${c.confidence !== 'typed' ? `; ${c.confidence}` : ''})${again ? ' (see above)' : ''}`);
+          lines.push(
+            `${pad}→ ${label(c.target)} ${at(c.target)} (line ${c.lines.join(',')}${c.confidence !== 'typed' ? `; ${c.confidence}` : ''})${again ? ' (see above)' : ''}`,
+          );
           if (!again) {
             seen.add(k);
             walk(c.target, level + 1);
@@ -295,7 +320,12 @@ export class CallGraph {
     };
     walk(root, 1);
     if (truncated) lines.push(`… stopped at ${maxNodes} nodes; ask for a smaller depth or a deeper symbol`);
-    if (lines.length === 1) lines.push(direction === 'callers' ? '  (no static callers: unused, an entry point, or reached dynamically, e.g. by a framework, reflection, or a string name)' : '  (calls nothing that was resolved)');
+    if (lines.length === 1)
+      lines.push(
+        direction === 'callers'
+          ? '  (no static callers: unused, an entry point, or reached dynamically, e.g. by a framework, reflection, or a string name)'
+          : '  (calls nothing that was resolved)',
+      );
     return lines.join('\n');
   }
 
@@ -378,7 +408,11 @@ export class CallGraph {
 
   private entries(): Set<string> {
     this.entryFiles ??= new Set(
-      (this.db.prepare(`SELECT path FROM files WHERE repo_id=? AND json_extract(meta,'$.isEntry')=1 AND coalesce(json_extract(meta,'$.isTest'),0)=0`).all(this.repoId) as any[]).map((r) => r.path),
+      (
+        this.db
+          .prepare(`SELECT path FROM files WHERE repo_id=? AND json_extract(meta,'$.isEntry')=1 AND coalesce(json_extract(meta,'$.isTest'),0)=0`)
+          .all(this.repoId) as any[]
+      ).map((r) => r.path),
     );
     return this.entryFiles;
   }
@@ -413,7 +447,9 @@ export class CallGraph {
       const sec = (meta.security ?? []).filter((s: any) => inRange(s.line) && s.kind !== 'auth');
       const findings = (
         this.db
-          .prepare(`SELECT tool, rule_id, severity, start_line, message FROM static_findings WHERE repo_id=? AND path=? AND start_line BETWEEN ? AND ? AND tool != 'patterns' ORDER BY start_line`)
+          .prepare(
+            `SELECT tool, rule_id, severity, start_line, message FROM static_findings WHERE repo_id=? AND path=? AND start_line BETWEEN ? AND ? AND tool != 'patterns' ORDER BY start_line`,
+          )
           .all(this.repoId, n.path, n.topLevel ? 0 : n.line, n.topLevel ? 1e9 : n.endLine) as any[]
       )
         .filter((f) => inRange(f.start_line))
@@ -432,18 +468,28 @@ export class CallGraph {
       const all = this.callees(n, 60, construction);
       const cs = all.filter((c) => this.isCallEdge(c) || (c.package && c.kind === 'call'));
       const pkgs = cs.filter((c) => !c.target);
-      if (pkgs.length) lines.push(`${pad}uses ${pkgs.map((c) => `${c.qualified ?? c.name} (${c.package}, line ${c.lines[0]})`).slice(0, 10).join('; ')}`);
+      if (pkgs.length)
+        lines.push(
+          `${pad}uses ${pkgs
+            .map((c) => `${c.qualified ?? c.name} (${c.package}, line ${c.lines[0]})`)
+            .slice(0, 10)
+            .join('; ')}`,
+        );
       // Module-level state it touches (a client, a pool, a cache): where it comes from matters for the flow.
       for (const v of all.filter((c) => c.target?.kind === 'variable' && (c.target.path !== n.path || !n.topLevel)).slice(0, 6)) {
         const t = v.target!;
         const k = `state:${nodeKey(t)}`;
         if (seen.has(k)) continue;
         seen.add(k);
-        const from = this.callees(t).filter((c) => c.package).map((c) => `${c.qualified ?? c.name} from ${c.package}`);
+        const from = this.callees(t)
+          .filter((c) => c.package)
+          .map((c) => `${c.qualified ?? c.name} from ${c.package}`);
         const meta = json<any>(this.ix.fileRow(t.path)?.meta, {});
         const env = [...new Set((meta.env ?? []).filter((e: any) => e.line >= t.line && e.line <= t.endLine).map((e: any) => e.detail))];
         if (!from.length && !env.length) continue; // a plain constant
-        lines.push(`${pad}state ${t.name} ${at(t)} (line ${v.lines[0]})${from.length ? ` = ${from.slice(0, 3).join(', ')}` : ''}${env.length ? `; env: ${env.join(', ')}` : ''}`);
+        lines.push(
+          `${pad}state ${t.name} ${at(t)} (line ${v.lines[0]})${from.length ? ` = ${from.slice(0, 3).join(', ')}` : ''}${env.length ? `; env: ${env.join(', ')}` : ''}`,
+        );
       }
       for (const c of cs.filter((x) => x.target)) {
         if (count >= maxNodes) {

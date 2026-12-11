@@ -42,7 +42,12 @@ export function selectTools(setting: string): { tool: ExternalTool; requested: b
   const s = setting.trim().toLowerCase();
   if (s === 'none' || s === 'off' || s === 'false') return [];
   if (!s || s === 'auto') return EXTERNAL_TOOLS.map((tool) => ({ tool, requested: false }));
-  const names = new Set(s.split(',').map((x) => x.trim()).filter(Boolean));
+  const names = new Set(
+    s
+      .split(',')
+      .map((x) => x.trim())
+      .filter(Boolean),
+  );
   return EXTERNAL_TOOLS.filter((t) => names.has(t.name)).map((tool) => ({ tool, requested: true }));
 }
 
@@ -86,7 +91,14 @@ export async function runStaticAnalysis(
     }),
   );
   for (const { tool, requested, r, ms } of outcomes) {
-    runs.push({ tool: tool.name, status: r.status, version: r.version ?? null, findings: r.findings.length, note: r.note ?? null, durationMs: r.status === 'ran' || r.status === 'failed' ? ms : null });
+    runs.push({
+      tool: tool.name,
+      status: r.status,
+      version: r.version ?? null,
+      findings: r.findings.length,
+      note: r.note ?? null,
+      durationMs: r.status === 'ran' || r.status === 'failed' ? ms : null,
+    });
     findings.push(...r.findings);
     if (r.status === 'failed') warn(`Static analysis: ${tool.name} failed (${r.note})`);
     else if (r.partial) warn(`Static analysis: ${tool.name} partly failed (${r.note})`);

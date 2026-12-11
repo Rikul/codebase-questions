@@ -28,7 +28,10 @@ describe('one-time access code', () => {
     await request(app).get('/api/health').expect(200);
     await request(app).get('/api/repos').expect(401);
     const code = mintCode(db);
-    const ok = await request(app).post('/api/auth/redeem').send({ code: code.toLowerCase().replace(/-/g, ' ') }).expect(200);
+    const ok = await request(app)
+      .post('/api/auth/redeem')
+      .send({ code: code.toLowerCase().replace(/-/g, ' ') })
+      .expect(200);
     const cookie = ok.headers['set-cookie'][0];
     expect(cookie).toMatch(/HttpOnly/i);
     expect(cookie).toMatch(/SameSite=Strict/i);

@@ -24,7 +24,12 @@ interface Props {
 }
 
 function initials(name: string) {
-  return name.split(/[\s._-]+/).filter(Boolean).slice(0, 2).map((p) => p[0]!.toUpperCase()).join('');
+  return name
+    .split(/[\s._-]+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((p) => p[0]!.toUpperCase())
+    .join('');
 }
 
 function age(date: string) {
@@ -79,7 +84,23 @@ function escapeHtml(s: string) {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
-export function CodeViewer({ code, lang, firstLine = 1, highlightStart, highlightEnd, full, title, actions, identifiers, onIdentifierClick, onExplainSelection, activeLine, blame, onBlameClick, diff }: Props) {
+export function CodeViewer({
+  code,
+  lang,
+  firstLine = 1,
+  highlightStart,
+  highlightEnd,
+  full,
+  title,
+  actions,
+  identifiers,
+  onIdentifierClick,
+  onExplainSelection,
+  activeLine,
+  blame,
+  onBlameClick,
+  diff,
+}: Props) {
   const blameAt = useMemo(() => {
     if (!blame?.length) return null;
     const m = new Map<number, (typeof blame)[number]>();
@@ -92,9 +113,11 @@ export function CodeViewer({ code, lang, firstLine = 1, highlightStart, highligh
   const focus = highlightStart ?? activeLine ?? firstLine;
   const initialPage = Math.floor(Math.max(0, Math.min(rawLines.length - 1, focus - firstLine)) / PAGE_LINES);
   const [page, setPage] = useState(initialPage);
-  useEffect(() => { setPage(initialPage); }, [code, firstLine, focus, initialPage]);
+  useEffect(() => {
+    setPage(initialPage);
+  }, [code, firstLine, focus, initialPage]);
   const pageStart = paged ? Math.min(page, Math.floor((rawLines.length - 1) / PAGE_LINES)) * PAGE_LINES : 0;
-  const visibleLines = useMemo(() => paged ? rawLines.slice(pageStart, pageStart + PAGE_LINES) : rawLines, [rawLines, paged, pageStart]);
+  const visibleLines = useMemo(() => (paged ? rawLines.slice(pageStart, pageStart + PAGE_LINES) : rawLines), [rawLines, paged, pageStart]);
   const visibleCode = useMemo(() => visibleLines.join('\n'), [visibleLines]);
   const displayFirstLine = firstLine + pageStart;
   const [selection, setSelection] = useState<{ text: string; startLine: number; endLine: number; x: number; y: number } | null>(null);
@@ -121,7 +144,10 @@ export function CodeViewer({ code, lang, firstLine = 1, highlightStart, highligh
     row?.scrollIntoView({ block: 'center' });
   }, [highlightStart, pageStart, code]);
 
-  const rendered = useMemo(() => (identifiers && Boolean(onIdentifierClick) ? lines.map((l) => markIdentifiers(l, identifiers)) : lines), [lines, identifiers, Boolean(onIdentifierClick)]);
+  const rendered = useMemo(
+    () => (identifiers && Boolean(onIdentifierClick) ? lines.map((l) => markIdentifiers(l, identifiers)) : lines),
+    [lines, identifiers, Boolean(onIdentifierClick)],
+  );
 
   const lineOfNode = (n: Node | null): number | null => {
     const el = n instanceof Element ? n : n?.parentElement;
@@ -148,7 +174,13 @@ export function CodeViewer({ code, lang, firstLine = 1, highlightStart, highligh
     if (!a || !b) return setSelection(null);
     // Line-number cells are not selectable; strip any stray gutter text.
     const box = scrollRef.current.getBoundingClientRect();
-    setSelection({ text: text.replace(/\u00a0/g, ' '), startLine: Math.min(a, b), endLine: Math.max(a, b), x: e.clientX - box.left + scrollRef.current.scrollLeft, y: e.clientY - box.top + scrollRef.current.scrollTop });
+    setSelection({
+      text: text.replace(/\u00a0/g, ' '),
+      startLine: Math.min(a, b),
+      endLine: Math.max(a, b),
+      x: e.clientX - box.left + scrollRef.current.scrollLeft,
+      y: e.clientY - box.top + scrollRef.current.scrollTop,
+    });
   };
 
   const hs = highlightStart ?? -1;
@@ -165,12 +197,46 @@ export function CodeViewer({ code, lang, firstLine = 1, highlightStart, highligh
       )}
       {paged && (
         <div className="head" aria-label="File sections">
-          <button className="btn sm" disabled={pageStart === 0} onClick={() => { setPage(Math.max(0, page - 1)); setSelection(null); }}>Previous</button>
-          <span className="small muted grow">Lines {displayFirstLine}–{displayFirstLine + visibleLines.length - 1} of {firstLine + rawLines.length - 1}</span>
-          <label className="small muted">Section <select aria-label="File section" value={pageStart / PAGE_LINES} onChange={(e) => { setPage(Number(e.target.value)); setSelection(null); }}>
-            {Array.from({ length: Math.ceil(rawLines.length / PAGE_LINES) }, (_, i) => <option key={i} value={i}>{firstLine + i * PAGE_LINES}–{Math.min(firstLine + (i + 1) * PAGE_LINES - 1, firstLine + rawLines.length - 1)}</option>)}
-          </select></label>
-          <button className="btn sm" disabled={pageStart + PAGE_LINES >= rawLines.length} onClick={() => { setPage(page + 1); setSelection(null); }}>Next</button>
+          <button
+            className="btn sm"
+            disabled={pageStart === 0}
+            onClick={() => {
+              setPage(Math.max(0, page - 1));
+              setSelection(null);
+            }}
+          >
+            Previous
+          </button>
+          <span className="small muted grow">
+            Lines {displayFirstLine}–{displayFirstLine + visibleLines.length - 1} of {firstLine + rawLines.length - 1}
+          </span>
+          <label className="small muted">
+            Section{' '}
+            <select
+              aria-label="File section"
+              value={pageStart / PAGE_LINES}
+              onChange={(e) => {
+                setPage(Number(e.target.value));
+                setSelection(null);
+              }}
+            >
+              {Array.from({ length: Math.ceil(rawLines.length / PAGE_LINES) }, (_, i) => (
+                <option key={i} value={i}>
+                  {firstLine + i * PAGE_LINES}–{Math.min(firstLine + (i + 1) * PAGE_LINES - 1, firstLine + rawLines.length - 1)}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button
+            className="btn sm"
+            disabled={pageStart + PAGE_LINES >= rawLines.length}
+            onClick={() => {
+              setPage(page + 1);
+              setSelection(null);
+            }}
+          >
+            Next
+          </button>
         </div>
       )}
       <div
@@ -207,34 +273,43 @@ export function CodeViewer({ code, lang, firstLine = 1, highlightStart, highligh
                     [
                       n >= hs && n <= he ? 'hl' : '',
                       activeLine === n ? 'active' : '',
-                      diff ? (visibleLines[i]?.startsWith('+') && !visibleLines[i]?.startsWith('+++') ? 'add' : visibleLines[i]?.startsWith('-') && !visibleLines[i]?.startsWith('---') ? 'del' : visibleLines[i]?.startsWith('@@') ? 'hunk' : '') : '',
+                      diff
+                        ? visibleLines[i]?.startsWith('+') && !visibleLines[i]?.startsWith('+++')
+                          ? 'add'
+                          : visibleLines[i]?.startsWith('-') && !visibleLines[i]?.startsWith('---')
+                            ? 'del'
+                            : visibleLines[i]?.startsWith('@@')
+                              ? 'hunk'
+                              : ''
+                        : '',
                     ]
                       .join(' ')
                       .trim() || undefined
                   }
                 >
-                  {blameAt && (() => {
-                    const r = blameAt.starts.get(n);
-                    if (!r) return <td className="blame" />;
-                    const t = (new Date(r.date).getTime() - blameAt.min) / Math.max(1, blameAt.max - blameAt.min);
-                    return (
-                      <td className="blame start" style={{ ['--age' as string]: String(t) }}>
-                        <button
-                          type="button"
-                          className="blame-btn"
-                          title={`${r.sha.slice(0, 8)} · ${r.author} · ${r.date.slice(0, 10)}\n${r.summary}`}
-                          aria-label={`Open commit ${r.sha.slice(0, 7)} by ${r.author} on ${r.date.slice(0, 10)}: ${r.summary}`}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onBlameClick?.(r.sha);
-                          }}
-                        >
-                          <span className="who">{initials(r.author)}</span>
-                          <span className="when">{age(r.date)}</span>
-                        </button>
-                      </td>
-                    );
-                  })()}
+                  {blameAt &&
+                    (() => {
+                      const r = blameAt.starts.get(n);
+                      if (!r) return <td className="blame" />;
+                      const t = (new Date(r.date).getTime() - blameAt.min) / Math.max(1, blameAt.max - blameAt.min);
+                      return (
+                        <td className="blame start" style={{ ['--age' as string]: String(t) }}>
+                          <button
+                            type="button"
+                            className="blame-btn"
+                            title={`${r.sha.slice(0, 8)} · ${r.author} · ${r.date.slice(0, 10)}\n${r.summary}`}
+                            aria-label={`Open commit ${r.sha.slice(0, 7)} by ${r.author} on ${r.date.slice(0, 10)}: ${r.summary}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onBlameClick?.(r.sha);
+                            }}
+                          >
+                            <span className="who">{initials(r.author)}</span>
+                            <span className="when">{age(r.date)}</span>
+                          </button>
+                        </td>
+                      );
+                    })()}
                   <td className="ln">{n}</td>
                   <td dangerouslySetInnerHTML={{ __html: l || ' ' }} />
                 </tr>

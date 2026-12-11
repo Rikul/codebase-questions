@@ -6,15 +6,21 @@ describe('analysis logging', () => {
   it('keeps concurrent job context separate', async () => {
     const output = vi.spyOn(console, 'info').mockImplementation(() => undefined);
     try {
-      await Promise.all(['a', 'b'].map((id) => withJobLogs(`job-${id}`, `repo-${id}`, async () => {
-        await Promise.resolve();
-        log('info', 'test.event', { operation: id });
-      })));
+      await Promise.all(
+        ['a', 'b'].map((id) =>
+          withJobLogs(`job-${id}`, `repo-${id}`, async () => {
+            await Promise.resolve();
+            log('info', 'test.event', { operation: id });
+          }),
+        ),
+      );
       expect(output.mock.calls.map(([line]) => JSON.parse(line))).toEqual([
         expect.objectContaining({ jobId: 'job-a', repoId: 'repo-a', operation: 'a' }),
         expect.objectContaining({ jobId: 'job-b', repoId: 'repo-b', operation: 'b' }),
       ]);
-    } finally { output.mockRestore(); }
+    } finally {
+      output.mockRestore();
+    }
   });
 
   it('omits response contents, SDK messages, headers and credentials', () => {

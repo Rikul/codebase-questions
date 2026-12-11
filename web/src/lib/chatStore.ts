@@ -76,7 +76,11 @@ export class ChatStore {
     this.set((s) => ({
       busy: true,
       input: '',
-      msgs: [...s.msgs, { key: `u${stamp}`, role: 'user', content: q, category: cat, citations: [] }, { key: aKey, role: 'assistant', content: '', category: cat, citations: [], streaming: true }],
+      msgs: [
+        ...s.msgs,
+        { key: `u${stamp}`, role: 'user', content: q, category: cat, citations: [] },
+        { key: aKey, role: 'assistant', content: '', category: cat, citations: [], streaming: true },
+      ],
     }));
     const update = (fn: (m: UiMsg) => UiMsg) => this.set((s) => ({ msgs: s.msgs.map((m) => (m.key === aKey ? fn(m) : m)) }));
     const ctrl = new AbortController();
@@ -84,7 +88,12 @@ export class ChatStore {
     try {
       await ask(
         this.repoId,
-        { question: q, category: cat ?? undefined, conversationId: cid ?? undefined, focus: foc ? { componentId: foc.componentId, connectionId: foc.connectionId, path: foc.path, symbol: foc.symbol, snippet: foc.snippet } : undefined },
+        {
+          question: q,
+          category: cat ?? undefined,
+          conversationId: cid ?? undefined,
+          focus: foc ? { componentId: foc.componentId, connectionId: foc.connectionId, path: foc.path, symbol: foc.symbol, snippet: foc.snippet } : undefined,
+        },
         (ev: AskEvent) => {
           // A request that was stopped (Stop, another conversation opened, New chat) must not touch the store.
           if (ctrl.signal.aborted) return;
@@ -101,7 +110,8 @@ export class ChatStore {
         ctrl.signal,
       );
     } catch (err) {
-      if ((err as Error).name === 'AbortError') update((m) => ({ ...m, content: m.content ? `${m.content}\n\n_(Stopped before the answer finished.)_` : '_(Stopped.)_' }));
+      if ((err as Error).name === 'AbortError')
+        update((m) => ({ ...m, content: m.content ? `${m.content}\n\n_(Stopped before the answer finished.)_` : '_(Stopped.)_' }));
       else update((m) => ({ ...m, content: `**Error:** ${(err as Error).message}` }));
     } finally {
       if (this.controller === ctrl) this.controller = null;

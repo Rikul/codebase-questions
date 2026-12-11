@@ -17,12 +17,20 @@ export function InsightsView({ category }: { category: Category }) {
   }, [repo.id, category, repo.updatedAt]);
 
   if (error) return <div className="empty">{error}</div>;
-  if (!data) return <div className="empty"><span className="spinner" /></div>;
+  if (!data)
+    return (
+      <div className="empty">
+        <span className="spinner" />
+      </div>
+    );
 
   let insights = data.insights;
   const findings = insights.filter((i) => i.kind === 'finding');
   if (category === 'security') {
-    insights = [...insights.filter((i) => i.kind !== 'finding'), ...findings.sort((a, b) => SEV_ORDER.indexOf(a.severity ?? 'info') - SEV_ORDER.indexOf(b.severity ?? 'info'))];
+    insights = [
+      ...insights.filter((i) => i.kind !== 'finding'),
+      ...findings.sort((a, b) => SEV_ORDER.indexOf(a.severity ?? 'info') - SEV_ORDER.indexOf(b.severity ?? 'info')),
+    ];
   }
   const meta = CATEGORY_META[category];
   return (
@@ -30,23 +38,35 @@ export function InsightsView({ category }: { category: Category }) {
       <div className="insights-inner">
         <div className="row" style={{ alignItems: 'flex-end' }}>
           <div className="grow">
-            <div className="muted small" style={{ fontWeight: 600 }}>{meta.icon} Knowledge base</div>
+            <div className="muted small" style={{ fontWeight: 600 }}>
+              {meta.icon} Knowledge base
+            </div>
             <h2 style={{ fontSize: 22, letterSpacing: '-0.01em' }}>{meta.label}</h2>
           </div>
-          <button className="btn primary" onClick={() => askAbout({ category })}>Ask a {meta.short.toLowerCase()} question</button>
+          <button className="btn primary" onClick={() => askAbout({ category })}>
+            Ask a {meta.short.toLowerCase()} question
+          </button>
         </div>
         {category === 'security' && findings.length > 0 && (
           <div className="card insight">
             <div className="row" style={{ flexWrap: 'wrap' }}>
-              <b className="grow">{findings.length} potential finding{findings.length > 1 ? 's' : ''}</b>
+              <b className="grow">
+                {findings.length} potential finding{findings.length > 1 ? 's' : ''}
+              </b>
               <div className="sev-summary">
                 {SEV_ORDER.map((s) => {
                   const n = findings.filter((f) => (f.severity ?? 'info') === s).length;
-                  return n ? <span key={s} className={`sev ${s}`}>{n} {s}</span> : null;
+                  return n ? (
+                    <span key={s} className={`sev ${s}`}>
+                      {n} {s}
+                    </span>
+                  ) : null;
                 })}
               </div>
             </div>
-            <div className="muted small" style={{ marginTop: 6 }}>Findings come from code-pattern detection plus model review. Check each one against the cited code before acting on it.</div>
+            <div className="muted small" style={{ marginTop: 6 }}>
+              Findings come from code-pattern detection plus model review. Check each one against the cited code before acting on it.
+            </div>
           </div>
         )}
         <SuggestedQuestions category={category} questions={data.questions} />
@@ -65,10 +85,14 @@ export function SuggestedQuestions({ category, questions }: { category: Category
   if (!questions.length) return null;
   return (
     <div className="card insight">
-      <h4 className="muted small" style={{ textTransform: 'uppercase', letterSpacing: '.06em', marginBottom: 8 }}>Suggested questions</h4>
+      <h4 className="muted small" style={{ textTransform: 'uppercase', letterSpacing: '.06em', marginBottom: 8 }}>
+        Suggested questions
+      </h4>
       <div className="suggest">
         {questions.map((q, i) => (
-          <button key={i} onClick={() => askAbout({ category, question: q.question, autoSend: true })}>{q.question}</button>
+          <button key={i} onClick={() => askAbout({ category, question: q.question, autoSend: true })}>
+            {q.question}
+          </button>
         ))}
       </div>
     </div>
@@ -83,14 +107,17 @@ export function InsightCard({ ins, category }: { ins: Insight; category: Categor
       <div className="insight-head">
         {ins.severity && ins.kind === 'finding' && <span className={`sev ${ins.severity}`}>{ins.severity}</span>}
         <h3 className="grow">{ins.title}</h3>
-        <button className="btn sm ghost" onClick={() => askAbout({ category, question: `Tell me more about "${ins.title}".`, autoSend: true })}>Ask more</button>
+        <button className="btn sm ghost" onClick={() => askAbout({ category, question: `Tell me more about "${ins.title}".`, autoSend: true })}>
+          Ask more
+        </button>
       </div>
       <Markdown>{ins.bodyMd}</Markdown>
       {ins.refs.length > 0 && (
         <div className="refs">
           {ins.refs.slice(0, 12).map((r, j) => (
             <button key={j} className="cite" onClick={() => openCode(r.path, r.startLine, r.endLine)} title={r.note}>
-              {r.path}{r.startLine ? `:${r.startLine}` : ''}
+              {r.path}
+              {r.startLine ? `:${r.startLine}` : ''}
             </button>
           ))}
         </div>

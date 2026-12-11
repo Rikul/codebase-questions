@@ -2,8 +2,27 @@ import { useState } from 'react';
 import type { AgentStep } from '@cq/shared';
 
 const ICON: Record<string, string> = {
-  read_file: '📄', list_dir: '📁', search_code: '🔎', grep: '⌕', file_info: 'ℹ', list_symbols: '☰', find_definition: '⌖',
-  find_references: '⇠', go_to_definition: '↦', call_graph: '⇢', call_paths: '⤳', trace_flow: '↯', list_entry_points: '⏵', importer_chain: '⛓', get_architecture: '◇', get_insights: '✎', list_commits: '☷', search_history: '⌕', file_history: '⏱', commit_details: '⎇', fallback: '⚠',
+  read_file: '📄',
+  list_dir: '📁',
+  search_code: '🔎',
+  grep: '⌕',
+  file_info: 'ℹ',
+  list_symbols: '☰',
+  find_definition: '⌖',
+  find_references: '⇠',
+  go_to_definition: '↦',
+  call_graph: '⇢',
+  call_paths: '⤳',
+  trace_flow: '↯',
+  list_entry_points: '⏵',
+  importer_chain: '⛓',
+  get_architecture: '◇',
+  get_insights: '✎',
+  list_commits: '☷',
+  search_history: '⌕',
+  file_history: '⏱',
+  commit_details: '⎇',
+  fallback: '⚠',
 };
 
 /** Upsert a step into a list (steps arrive as running, then done/error). */
@@ -28,10 +47,14 @@ export function AgentTrace({ steps, running, notes, defaultOpen }: { steps: Agen
       </button>
       {shown.length > 0 && (
         <ol className="trace-list">
-          {notes?.map((n, i) => <li key={`n${i}`} className="trace-note">{n}</li>)}
+          {notes?.map((n, i) => (
+            <li key={`n${i}`} className="trace-note">
+              {n}
+            </li>
+          ))}
           {shown.map((s) => (
             <li key={s.id} className={`trace-step ${s.status}`} title={s.summary}>
-              <span className="ti">{s.status === 'running' ? <span className="spinner" /> : ICON[s.tool] ?? '•'}</span>
+              <span className="ti">{s.status === 'running' ? <span className="spinner" /> : (ICON[s.tool] ?? '•')}</span>
               <span className="grow">{s.label}</span>
               {s.status !== 'running' && s.summary && <span className="muted small ts">{s.summary}</span>}
             </li>

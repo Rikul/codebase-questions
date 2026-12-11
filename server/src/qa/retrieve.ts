@@ -13,7 +13,9 @@ export interface RetrievedChunk {
 }
 
 const STOP = new Set(
-  'a an the and or but if then else of to in on at for from by with without how what why where when which who whom does do did is are was were be been being this that these those it its into about can could should would will shall may might must i me my we our you your they them their there here not no yes any all some each every more most other such only own same so than too very just also as please explain show tell code codebase repo repository file files use used using work works'.split(' '),
+  'a an the and or but if then else of to in on at for from by with without how what why where when which who whom does do did is are was were be been being this that these those it its into about can could should would will shall may might must i me my we our you your they them their there here not no yes any all some each every more most other such only own same so than too very just also as please explain show tell code codebase repo repository file files use used using work works'.split(
+    ' ',
+  ),
 );
 
 export function tokenize(q: string): string[] {
@@ -72,7 +74,10 @@ export async function retrieve(db: DB, repoId: string, question: string, opts: R
       const rows = db
         .prepare(`SELECT rowid AS id FROM chunks_fts WHERE chunks_fts MATCH ? AND repo_id = ? ORDER BY bm25(chunks_fts, 1.0, 3.0) LIMIT 40`)
         .all(match, repoId) as { id: number }[];
-      addRanked(rows.map((r) => r.id), 1.0);
+      addRanked(
+        rows.map((r) => r.id),
+        1.0,
+      );
     } catch {
       /* invalid FTS query: ignore */
     }
@@ -82,7 +87,10 @@ export async function retrieve(db: DB, repoId: string, question: string, opts: R
     const rows = db
       .prepare(`SELECT rowid AS id FROM chunks_fts WHERE chunks_fts MATCH ? AND repo_id = ? ORDER BY bm25(chunks_fts, 1.0, 3.0) LIMIT 20`)
       .all(match, repoId) as { id: number }[];
-    addRanked(rows.map((r) => r.id), 0.1);
+    addRanked(
+      rows.map((r) => r.id),
+      0.1,
+    );
   }
 
   // 2. Vector search when embeddings exist.
@@ -109,7 +117,10 @@ export async function retrieve(db: DB, repoId: string, question: string, opts: R
           .filter((x) => x.s > -Infinity)
           .sort((a, b) => b.s - a.s)
           .slice(0, 40);
-        addRanked(scored.map((x) => x.id), 1.2);
+        addRanked(
+          scored.map((x) => x.id),
+          1.2,
+        );
       } catch {
         /* embedding failure: keyword results only */
       }
@@ -141,8 +152,13 @@ export async function retrieve(db: DB, repoId: string, question: string, opts: R
 
   if (!rank.size) {
     // Nothing matched: fall back to README + entry points.
-    const rows = db.prepare(`SELECT id FROM chunks WHERE repo_id=? AND searchable=1 ORDER BY CASE WHEN lower(path) LIKE 'readme%' THEN 0 ELSE 1 END, id LIMIT ?`).all(repoId, limit) as { id: number }[];
-    addRanked(rows.map((r) => r.id), 0.5);
+    const rows = db
+      .prepare(`SELECT id FROM chunks WHERE repo_id=? AND searchable=1 ORDER BY CASE WHEN lower(path) LIKE 'readme%' THEN 0 ELSE 1 END, id LIMIT ?`)
+      .all(repoId, limit) as { id: number }[];
+    addRanked(
+      rows.map((r) => r.id),
+      0.5,
+    );
   }
 
   const ids = [...rank.keys()];
@@ -150,9 +166,7 @@ export async function retrieve(db: DB, repoId: string, question: string, opts: R
   const rows = db
     .prepare(`SELECT id, path, start_line AS startLine, end_line AS endLine, content FROM chunks WHERE id IN (${ids.map(() => '?').join(',')})`)
     .all(...ids) as Omit<RetrievedChunk, 'score'>[];
-  const scored = rows
-    .map((r) => ({ ...r, score: (rank.get(r.id) ?? 0) + (boostFiles.get(r.path) ?? 0) }))
-    .sort((a, b) => b.score - a.score);
+  const scored = rows.map((r) => ({ ...r, score: (rank.get(r.id) ?? 0) + (boostFiles.get(r.path) ?? 0) })).sort((a, b) => b.score - a.score);
   // Diversify: at most 3 chunks per file.
   const perFile = new Map<string, number>();
   const out: RetrievedChunk[] = [];

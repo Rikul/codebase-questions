@@ -28,14 +28,20 @@ export interface SymbolRow {
 
 /** Repo-scoped, read-only data access shared by tools, explainers and diagrams. */
 export class RepoIndex {
-  constructor(readonly db: DB, readonly repoId: string, readonly embeddings: EmbeddingProvider | null = null) {}
+  constructor(
+    readonly db: DB,
+    readonly repoId: string,
+    readonly embeddings: EmbeddingProvider | null = null,
+  ) {}
 
   hasFile(path: string) {
     return Boolean(this.db.prepare('SELECT 1 FROM files WHERE repo_id=? AND path=?').get(this.repoId, path));
   }
 
   normalize(path: string): string {
-    const p = String(path ?? '').replace(/^\.?\//, '').replace(/:(\d+)(-\d+)?$/, '');
+    const p = String(path ?? '')
+      .replace(/^\.?\//, '')
+      .replace(/:(\d+)(-\d+)?$/, '');
     if (p.includes('..')) throw new Error('Paths must be relative to the repository root and may not contain ".."');
     return p;
   }
@@ -43,7 +49,8 @@ export class RepoIndex {
   requireFile(path: string): string {
     const p = this.normalize(path);
     if (this.hasFile(p)) return p;
-    const hit = this.db.prepare(`SELECT path FROM files WHERE repo_id=? AND path LIKE ? ORDER BY length(path) LIMIT 1`).get(this.repoId, `%/${p}`) as { path: string } | undefined;
+    const hit = this.db.prepare(`SELECT path FROM files WHERE repo_id=? AND path LIKE ? ORDER BY length(path) LIMIT 1`).get(this.repoId, `%/${p}`) as
+      { path: string } | undefined;
     if (hit) return hit.path;
     throw new Error(`No such file: ${p}. Use list_dir or search_code to find the right path.`);
   }
@@ -104,32 +111,62 @@ export class RepoIndex {
   references(name: string, targetPath?: string, limit = 60) {
     const base = name.split('.').pop()!;
     const def = targetPath ? this.findSymbol(targetPath, name) : undefined;
-    const rows = (def
-      ? this.db.prepare(`SELECT * FROM refs WHERE repo_id=? AND target_path=? AND target_line=? AND kind != 'import' ORDER BY path, line LIMIT ?`).all(this.repoId, targetPath, def.line, limit)
-      : targetPath
-        ? this.db.prepare(`SELECT * FROM refs WHERE repo_id=? AND name=? AND target_path=? AND kind != 'import' ORDER BY path, line LIMIT ?`).all(this.repoId, base, targetPath, limit)
-        : this.db.prepare(`SELECT * FROM refs WHERE repo_id=? AND name=? AND kind != 'import' ORDER BY path, line LIMIT ?`).all(this.repoId, base, limit)) as any[];
+    const rows = (
+      def
+        ? this.db
+            .prepare(`SELECT * FROM refs WHERE repo_id=? AND target_path=? AND target_line=? AND kind != 'import' ORDER BY path, line LIMIT ?`)
+            .all(this.repoId, targetPath, def.line, limit)
+        : targetPath
+          ? this.db
+              .prepare(`SELECT * FROM refs WHERE repo_id=? AND name=? AND target_path=? AND kind != 'import' ORDER BY path, line LIMIT ?`)
+              .all(this.repoId, base, targetPath, limit)
+          : this.db.prepare(`SELECT * FROM refs WHERE repo_id=? AND name=? AND kind != 'import' ORDER BY path, line LIMIT ?`).all(this.repoId, base, limit)
+    ) as any[];
     return rows
       .filter((r) => !(def && r.path === targetPath && r.line === def.line))
-      .map((r) => ({ path: r.path, line: r.line, kind: r.kind, inSymbol: r.from_symbol, confidence: r.confidence, ...(def ? {} : { target: r.target_symbol ? `${r.target_symbol} (${r.target_path})` : r.target_path }), code: this.lineAt(r.path, r.line) }));
+      .map((r) => ({
+        path: r.path,
+        line: r.line,
+        kind: r.kind,
+        inSymbol: r.from_symbol,
+        confidence: r.confidence,
+        ...(def ? {} : { target: r.target_symbol ? `${r.target_symbol} (${r.target_path})` : r.target_path }),
+        code: this.lineAt(r.path, r.line),
+      }));
   }
 
   /** What the name at a location refers to, from the resolved references. */
   definitionAt(path: string, line: number, name: string) {
     const p = this.requireFile(path);
     const base = name.split('.').pop()!;
-    const r = this.db.prepare(`SELECT * FROM refs WHERE repo_id=? AND path=? AND line=? AND name=? ORDER BY kind='import' LIMIT 1`).get(this.repoId, p, line, base) as any;
+    const r = this.db
+      .prepare(`SELECT * FROM refs WHERE repo_id=? AND path=? AND line=? AND name=? ORDER BY kind='import' LIMIT 1`)
+      .get(this.repoId, p, line, base) as any;
     if (r?.target_path?.startsWith('pkg:')) return { name: base, package: r.target_path.slice(4), member: r.target_symbol, confidence: r.confidence };
     const own = this.findSymbol(p, base);
-    const target = r ? { path: r.target_path as string, line: r.target_line as number, confidence: r.confidence as string } : own && own.line === line ? { path: p, line: own.line, confidence: 'definition' } : null;
+    const target = r
+      ? { path: r.target_path as string, line: r.target_line as number, confidence: r.confidence as string }
+      : own && own.line === line
+        ? { path: p, line: own.line, confidence: 'definition' }
+        : null;
     if (!target) return null;
     const sym = this.findSymbol(target.path, r?.target_symbol ?? base, target.line);
     const end = sym && sym.line === target.line ? Math.min(sym.endLine, target.line + 30) : target.line + 10;
-    return { name: base, definedIn: target.path, line: target.line, symbol: sym && sym.line === target.line ? { ...sym } : undefined, confidence: target.confidence, code: this.read(target.path, target.line, end).text };
+    return {
+      name: base,
+      definedIn: target.path,
+      line: target.line,
+      symbol: sym && sym.line === target.line ? { ...sym } : undefined,
+      confidence: target.confidence,
+      code: this.read(target.path, target.line, end).text,
+    };
   }
 
   importers(path: string) {
-    return this.db.prepare(`SELECT src AS path, line FROM file_edges WHERE repo_id=? AND dst=? AND kind='import' ORDER BY src`).all(this.repoId, path) as { path: string; line: number }[];
+    return this.db.prepare(`SELECT src AS path, line FROM file_edges WHERE repo_id=? AND dst=? AND kind='import' ORDER BY src`).all(this.repoId, path) as {
+      path: string;
+      line: number;
+    }[];
   }
 
   imports(path: string) {
@@ -141,7 +178,11 @@ export class RepoIndex {
   /** Shortest importer chains from the file up to entry points (how it gets loaded). */
   importerChains(path: string, maxChains = 3): string[][] {
     const entries = new Set(
-      (this.db.prepare(`SELECT path FROM files WHERE repo_id=? AND json_extract(meta,'$.isEntry')=1 AND coalesce(json_extract(meta,'$.isTest'),0)=0`).all(this.repoId) as any[]).map((r) => r.path),
+      (
+        this.db
+          .prepare(`SELECT path FROM files WHERE repo_id=? AND json_extract(meta,'$.isEntry')=1 AND coalesce(json_extract(meta,'$.isTest'),0)=0`)
+          .all(this.repoId) as any[]
+      ).map((r) => r.path),
     );
     const edges = this.db.prepare(`SELECT src, dst FROM file_edges WHERE repo_id=? AND kind='import'`).all(this.repoId) as { src: string; dst: string }[];
     const importersOf = new Map<string, string[]>();
@@ -181,9 +222,13 @@ export class RepoIndex {
     } catch (e) {
       throw new Error(`Invalid regex: ${(e as Error).message}`, { cause: e });
     }
-    const rows = (prefix
-      ? this.db.prepare(`SELECT path, start_line, content FROM chunks WHERE repo_id=? AND path LIKE ? ORDER BY path, start_line`).all(this.repoId, `${this.normalize(prefix)}%`)
-      : this.db.prepare(`SELECT path, start_line, content FROM chunks WHERE repo_id=? ORDER BY path, start_line`).all(this.repoId)) as any[];
+    const rows = (
+      prefix
+        ? this.db
+            .prepare(`SELECT path, start_line, content FROM chunks WHERE repo_id=? AND path LIKE ? ORDER BY path, start_line`)
+            .all(this.repoId, `${this.normalize(prefix)}%`)
+        : this.db.prepare(`SELECT path, start_line, content FROM chunks WHERE repo_id=? ORDER BY path, start_line`).all(this.repoId)
+    ) as any[];
     const out: { path: string; line: number; code: string }[] = [];
     const seen = new Set<string>();
     for (const r of rows) {
@@ -204,7 +249,9 @@ export class RepoIndex {
     const p = this.requireFile(path);
     const f = this.fileRow(p);
     const meta = json<any>(f.meta, {});
-    const comp = meta.component ? (this.db.prepare('SELECT id, name, type, description FROM components WHERE repo_id=? AND id=?').get(this.repoId, meta.component) as any) : null;
+    const comp = meta.component
+      ? (this.db.prepare('SELECT id, name, type, description FROM components WHERE repo_id=? AND id=?').get(this.repoId, meta.component) as any)
+      : null;
     return {
       path: p,
       lang: f.lang,
@@ -243,7 +290,9 @@ export function repoTools(ix: RepoIndex): AgentTool[] {
       label: (i) => `Listing ${i.path || '/'}`,
       run: async (i) => {
         const dir = ix.normalize(i.path ?? '').replace(/\/$/, '');
-        const rows = ix.db.prepare(`SELECT path, lines, summary FROM files WHERE repo_id=? AND path LIKE ? ORDER BY path`).all(ix.repoId, dir ? `${dir}/%` : '%') as any[];
+        const rows = ix.db
+          .prepare(`SELECT path, lines, summary FROM files WHERE repo_id=? AND path LIKE ? ORDER BY path`)
+          .all(ix.repoId, dir ? `${dir}/%` : '%') as any[];
         const dirs = new Map<string, number>();
         const files: string[] = [];
         for (const r of rows) {
@@ -262,10 +311,22 @@ export function repoTools(ix: RepoIndex): AgentTool[] {
       schema: z.object({ query: z.string(), path_prefix: z.string().optional(), limit: z.number().int().max(12).optional() }),
       label: (i) => `Searching “${i.query}”`,
       run: async (i) => {
-        const chunks = await retrieve(ix.db, ix.repoId, i.query, { category: 'onboarding', embeddings: ix.embeddings, limit: i.limit ?? 6, focusPaths: i.path_prefix ? [ix.normalize(i.path_prefix)] : undefined });
+        const chunks = await retrieve(ix.db, ix.repoId, i.query, {
+          category: 'onboarding',
+          embeddings: ix.embeddings,
+          limit: i.limit ?? 6,
+          focusPaths: i.path_prefix ? [ix.normalize(i.path_prefix)] : undefined,
+        });
         return chunks
           .filter((c) => !i.path_prefix || c.path.startsWith(ix.normalize(i.path_prefix)))
-          .map((c) => `### ${c.path}:${c.startLine}-${c.endLine}\n${c.content.split('\n').slice(0, 40).map((l, n) => `${String(c.startLine + n).padStart(5)}| ${l}`).join('\n')}`)
+          .map(
+            (c) =>
+              `### ${c.path}:${c.startLine}-${c.endLine}\n${c.content
+                .split('\n')
+                .slice(0, 40)
+                .map((l, n) => `${String(c.startLine + n).padStart(5)}| ${l}`)
+                .join('\n')}`,
+          )
           .join('\n\n');
       },
     },
@@ -297,7 +358,9 @@ export function repoTools(ix: RepoIndex): AgentTool[] {
       label: (i) => `Finding definition of ${i.name}`,
       run: async (i) => {
         const base = i.name.split('.').pop();
-        const rows = ix.db.prepare('SELECT path, name, kind, line, end_line, parent, signature, exported FROM symbols WHERE repo_id=? AND name=? LIMIT 20').all(ix.repoId, base) as any[];
+        const rows = ix.db
+          .prepare('SELECT path, name, kind, line, end_line, parent, signature, exported FROM symbols WHERE repo_id=? AND name=? LIMIT 20')
+          .all(ix.repoId, base) as any[];
         return rows.length ? rows : `No definition of ${i.name} indexed. Try grep.`;
       },
     },
@@ -314,10 +377,12 @@ export function repoTools(ix: RepoIndex): AgentTool[] {
     },
     {
       name: 'go_to_definition',
-      description: 'Jump from a use of a name (file, line, name as written there) to the definition it resolves to, with the definition\'s code. Resolution is static: the TypeScript type checker for JS/TS, import bindings and receivers for other languages.',
+      description:
+        "Jump from a use of a name (file, line, name as written there) to the definition it resolves to, with the definition's code. Resolution is static: the TypeScript type checker for JS/TS, import bindings and receivers for other languages.",
       schema: z.object({ path: z.string(), line: z.number().int(), name: z.string() }),
       label: (i) => `Going to definition of ${i.name}`,
-      run: async (i) => ix.definitionAt(i.path, i.line, i.name) ?? `No resolved definition for ${i.name} at ${i.path}:${i.line}. Try find_definition (by name) or grep.`,
+      run: async (i) =>
+        ix.definitionAt(i.path, i.line, i.name) ?? `No resolved definition for ${i.name} at ${i.path}:${i.line}. Try find_definition (by name) or grep.`,
     },
     {
       name: 'call_graph',
@@ -358,11 +423,13 @@ export function repoTools(ix: RepoIndex): AgentTool[] {
       name: 'trace_flow',
       description:
         'What happens when a route handler, entry point or function runs: its calls followed downstream (depth levels), with the side effects seen along the way: package calls (database, HTTP, queues...), environment variables, security-relevant patterns and static analysis findings. Use it to explain a request/data flow end to end.',
-      schema: z.object({
-        name: z.string().optional().describe('A route ("GET /users/:id"), or a symbol name'),
-        path: z.string().optional().describe('The defining file; with no name, the file\'s top-level code'),
-        depth: z.number().int().min(1).max(6).optional().describe('Levels to follow (default 3)'),
-      }).refine((i) => Boolean(i.name || i.path), { message: 'Give name (a symbol or route), or path for a file\'s top-level code.' }),
+      schema: z
+        .object({
+          name: z.string().optional().describe('A route ("GET /users/:id"), or a symbol name'),
+          path: z.string().optional().describe("The defining file; with no name, the file's top-level code"),
+          depth: z.number().int().min(1).max(6).optional().describe('Levels to follow (default 3)'),
+        })
+        .refine((i) => Boolean(i.name || i.path), { message: "Give name (a symbol or route), or path for a file's top-level code." }),
       label: (i) => `Tracing flow of ${i.name ?? i.path}`,
       run: async (i) => {
         const g = new CallGraph(ix);
@@ -371,7 +438,8 @@ export function repoTools(ix: RepoIndex): AgentTool[] {
     },
     {
       name: 'list_entry_points',
-      description: 'Where execution starts: HTTP routes with the handler each resolves to, and entry-point files (servers, CLIs, workers). Start flows from these.',
+      description:
+        'Where execution starts: HTTP routes with the handler each resolves to, and entry-point files (servers, CLIs, workers). Start flows from these.',
       schema: z.object({}),
       label: () => 'Listing entry points',
       run: async () => new CallGraph(ix).entryPoints(),
@@ -384,7 +452,9 @@ export function repoTools(ix: RepoIndex): AgentTool[] {
       run: async (i) => {
         const p = ix.requireFile(i.path);
         const chains = ix.importerChains(p);
-        return chains.length ? chains.map((c) => c.join(' → ')) : `No import chain from an entry point reaches ${p} (it may be an entry point, a test, loaded dynamically, or unused).`;
+        return chains.length
+          ? chains.map((c) => c.join(' → '))
+          : `No import chain from an entry point reaches ${p} (it may be an entry point, a test, loaded dynamically, or unused).`;
       },
     },
     {
@@ -400,14 +470,27 @@ export function repoTools(ix: RepoIndex): AgentTool[] {
           ...h,
           totalCommits: h.commitCount,
           shownCommits: shown.length,
-          note: shown.length < h.commitCount ? `Showing the ${shown.length} most recent of ${h.commitCount} commits; "created" is computed from all of them.` : undefined,
-          commits: shown.map((c) => ({ sha: c.sha.slice(0, 10), date: c.date.slice(0, 10), author: c.author, status: c.status, path: c.path, subject: c.subject, added: c.added, deleted: c.deleted })),
+          note:
+            shown.length < h.commitCount
+              ? `Showing the ${shown.length} most recent of ${h.commitCount} commits; "created" is computed from all of them.`
+              : undefined,
+          commits: shown.map((c) => ({
+            sha: c.sha.slice(0, 10),
+            date: c.date.slice(0, 10),
+            author: c.author,
+            status: c.status,
+            path: c.path,
+            subject: c.subject,
+            added: c.added,
+            deleted: c.deleted,
+          })),
         };
       },
     },
     {
       name: 'symbol_history',
-      description: 'Git history of a function/class/method (tracks its line range over time) or of lines start_line..end_line. Returns the introducing commit, each change with a diff excerpt, and authors.',
+      description:
+        'Git history of a function/class/method (tracks its line range over time) or of lines start_line..end_line. Returns the introducing commit, each change with a diff excerpt, and authors.',
       schema: z.object({ path: z.string(), name: z.string().optional(), start_line: z.number().int().optional(), end_line: z.number().int().optional() }),
       label: (i) => `Reading history of ${i.name ?? `${i.path}:${i.start_line}-${i.end_line ?? ''}`}`,
       run: async (i) => {
@@ -417,7 +500,10 @@ export function repoTools(ix: RepoIndex): AgentTool[] {
         return {
           ...h,
           shownCommits: shown.length,
-          note: shown.length < h.totalCommits ? `Showing the ${shown.length} most recent of ${h.totalCommits} changes; "introduced" is computed from all of them.` : undefined,
+          note:
+            shown.length < h.totalCommits
+              ? `Showing the ${shown.length} most recent of ${h.totalCommits} changes; "introduced" is computed from all of them.`
+              : undefined,
           commits: shown.map((c) => ({ ...c, sha: c.sha.slice(0, 10), date: c.date.slice(0, 10), excerpt: c.excerpt.slice(0, 1200) })),
         };
       },
@@ -429,7 +515,9 @@ export function repoTools(ix: RepoIndex): AgentTool[] {
       label: (i) => `Blaming ${i.path}:${i.start_line}-${i.end_line}`,
       run: async (i) => {
         const b = await blame(ix.db, ix.repoId, i.path, i.start_line, i.end_line);
-        return b.available ? b.ranges.map((r) => ({ lines: `${r.start}-${r.end}`, sha: r.sha.slice(0, 10), author: r.author, date: r.date.slice(0, 10), summary: r.summary })) : b.reason;
+        return b.available
+          ? b.ranges.map((r) => ({ lines: `${r.start}-${r.end}`, sha: r.sha.slice(0, 10), author: r.author, date: r.date.slice(0, 10), summary: r.summary }))
+          : b.reason;
       },
     },
     {
@@ -454,8 +542,7 @@ export function repoTools(ix: RepoIndex): AgentTool[] {
     },
     {
       name: 'list_commits',
-      description:
-        `List indexed commits, newest first, filtered by type (${COMMIT_TYPES.join(', ')}), size in lines changed (min/max or buckets ${SIZE_BUCKETS.map((b) => `${b.id} ${b.max === Infinity ? `${b.min}+` : `<${b.max}`}`).join(', ')}), author, a file or directory path, ISO date range, or text in the message. Returns the total and each commit with sha, date, author, type, lines added/deleted and files changed. Sort "newest" (default), "oldest" or "largest" (biggest changes first).`,
+      description: `List indexed commits, newest first, filtered by type (${COMMIT_TYPES.join(', ')}), size in lines changed (min/max or buckets ${SIZE_BUCKETS.map((b) => `${b.id} ${b.max === Infinity ? `${b.min}+` : `<${b.max}`}`).join(', ')}), author, a file or directory path, ISO date range, or text in the message. Returns the total and each commit with sha, date, author, type, lines added/deleted and files changed. Sort "newest" (default), "oldest" or "largest" (biggest changes first).`,
       schema: z.object({
         types: z.array(z.enum(COMMIT_TYPES)).optional(),
         sizes: z.array(z.enum(SIZE_BUCKETS.map((b) => b.id) as [SizeBucket, ...SizeBucket[]])).optional(),
@@ -473,22 +560,40 @@ export function repoTools(ix: RepoIndex): AgentTool[] {
       run: async (i) => {
         if (!historyAvailable(ix.db, ix.repoId)) return 'No git history is available for this repository.';
         const r = listCommits(ix.db, ix.repoId, {
-          types: i.types, sizes: i.sizes, minLines: i.min_lines, maxLines: i.max_lines, author: i.author,
-          path: i.path ? safeGitPath(i.path) : undefined, since: i.since, until: i.until, q: i.text,
-          sort: i.sort, limit: Math.min(100, i.limit ?? 40),
+          types: i.types,
+          sizes: i.sizes,
+          minLines: i.min_lines,
+          maxLines: i.max_lines,
+          author: i.author,
+          path: i.path ? safeGitPath(i.path) : undefined,
+          since: i.since,
+          until: i.until,
+          q: i.text,
+          sort: i.sort,
+          limit: Math.min(100, i.limit ?? 40),
         });
         return { total: r.total, commits: r.commits.map((c) => ({ ...c, sha: c.sha.slice(0, 10), date: c.date.slice(0, 10) })) };
       },
     },
     {
       name: 'get_architecture',
-      description: 'The component diagram as first shown (packages opened up to their modules): components with paths, parent and connections. Imports into widely used helper modules and edges implied by longer paths are left out.',
+      description:
+        'The component diagram as first shown (packages opened up to their modules): components with paths, parent and connections. Imports into widely used helper modules and edges implied by longer paths are left out.',
       schema: z.object({}),
       label: () => 'Reading architecture',
       run: async () => {
         const a = defaultView(getArchitecture(ix.db, ix.repoId));
         return {
-          components: a.components.map((c) => ({ id: c.id, name: c.name, label: c.label, type: c.type, paths: c.paths, summary: c.summary, description: c.description, parentId: c.parentId })),
+          components: a.components.map((c) => ({
+            id: c.id,
+            name: c.name,
+            label: c.label,
+            type: c.type,
+            paths: c.paths,
+            summary: c.summary,
+            description: c.description,
+            parentId: c.parentId,
+          })),
           connections: a.connections.map((e) => ({ id: e.id, from: e.from, to: e.to, kind: e.kind, label: e.label, evidence: e.evidence.slice(0, 3) })),
         };
       },
@@ -518,11 +623,27 @@ export function repoTools(ix: RepoIndex): AgentTool[] {
       run: async (i) => {
         const p = i.path ? safeGitPath(i.path) : undefined;
         const dirPrefix = p && (i.path!.endsWith('/') || !ix.hasFile(p)) ? `${p.replace(/\/$/, '')}/` : undefined;
-        const r = staticFindings(ix.db, ix.repoId, { path: dirPrefix ? undefined : p, prefix: dirPrefix, tool: i.tool, kind: i.kind, minSeverity: i.min_severity, limit: i.limit ?? 40 });
+        const r = staticFindings(ix.db, ix.repoId, {
+          path: dirPrefix ? undefined : p,
+          prefix: dirPrefix,
+          tool: i.tool,
+          kind: i.kind,
+          minSeverity: i.min_severity,
+          limit: i.limit ?? 40,
+        });
         return {
           tools: r.runs.map((x) => `${x.tool}: ${x.status}${x.status === 'ran' ? ` (${x.findings} findings)` : x.note ? ` (${x.note})` : ''}`),
           total: r.total,
-          findings: r.findings.map((f) => ({ tool: f.tool, rule: f.ruleId, severity: f.severity, kind: f.kind, path: f.path, startLine: f.startLine, endLine: f.endLine, message: f.message })),
+          findings: r.findings.map((f) => ({
+            tool: f.tool,
+            rule: f.ruleId,
+            severity: f.severity,
+            kind: f.kind,
+            path: f.path,
+            startLine: f.startLine,
+            endLine: f.endLine,
+            message: f.message,
+          })),
         };
       },
     },

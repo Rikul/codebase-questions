@@ -107,14 +107,19 @@ export async function writeEntries(entries: UploadEntry[], dest: string, limits:
   const files = small.length > limits.maxFiles ? [...small].sort((a, b) => (a.rel < b.rel ? -1 : a.rel > b.rel ? 1 : 0)).slice(0, limits.maxFiles) : small;
   if (files.length < small.length) warnings.push(`The upload has ${small.length} files to analyze; only the first ${files.length} (MAX_REPO_FILES) were kept.`);
   const total = files.reduce((n, e) => n + e.size, 0);
-  if (total > limits.maxBytes) throw new Error(`The upload is ${(total / 1024 / 1024).toFixed(0)} MB of source, over the limit of ${(limits.maxBytes / 1024 / 1024).toFixed(0)} MB (MAX_REPO_MB).`);
+  if (total > limits.maxBytes)
+    throw new Error(
+      `The upload is ${(total / 1024 / 1024).toFixed(0)} MB of source, over the limit of ${(limits.maxBytes / 1024 / 1024).toFixed(0)} MB (MAX_REPO_MB).`,
+    );
 
   const maxHistory = limits.maxHistoryBytes ?? 0;
   if (gitEntries.length) {
     const gitTotal = gitEntries.reduce((n, e) => n + e.size, 0);
     if (maxHistory <= 0) gitEntries = [];
     else if (gitTotal > maxHistory) {
-      warnings.push(`The uploaded git history is ${(gitTotal / 1024 / 1024).toFixed(0)} MB (over MAX_HISTORY_MB=${(maxHistory / 1024 / 1024).toFixed(0)}); continuing without history.`);
+      warnings.push(
+        `The uploaded git history is ${(gitTotal / 1024 / 1024).toFixed(0)} MB (over MAX_HISTORY_MB=${(maxHistory / 1024 / 1024).toFixed(0)}); continuing without history.`,
+      );
       gitEntries = [];
     } else if (!gitEntries.some((e) => e.rel === 'HEAD') || !gitEntries.some((e) => e.rel.startsWith('objects/'))) {
       warnings.push('The uploaded .git folder is incomplete (no HEAD or no objects); continuing without history.');
@@ -188,7 +193,8 @@ export function zipEntries(buf: Buffer, warnings: string[] = []): UploadEntry[] 
   const cdSize = buf.readUInt32LE(eocd + 12);
   const cdOffset = buf.readUInt32LE(eocd + 16);
   if (buf.readUInt16LE(eocd + 4) !== 0) throw new Error('Split ZIP archives are not supported.');
-  if (count === 0xffff || cdOffset === 0xffffffff || cdSize === 0xffffffff) throw new Error('ZIP64 archives are not supported; use a smaller archive or upload the folder.');
+  if (count === 0xffff || cdOffset === 0xffffffff || cdSize === 0xffffffff)
+    throw new Error('ZIP64 archives are not supported; use a smaller archive or upload the folder.');
   if (cdOffset + cdSize > eocd) throw new Error('The ZIP file is corrupt (bad central directory).');
 
   const out: UploadEntry[] = [];
@@ -213,7 +219,8 @@ export function zipEntries(buf: Buffer, warnings: string[] = []): UploadEntry[] 
     pos += 46 + nameLen + extraLen + commentLen;
 
     if (name.endsWith('/')) continue; // directory
-    if (compSize === 0xffffffff || size === 0xffffffff || local === 0xffffffff) throw new Error('ZIP64 archives are not supported; use a smaller archive or upload the folder.');
+    if (compSize === 0xffffffff || size === 0xffffffff || local === 0xffffffff)
+      throw new Error('ZIP64 archives are not supported; use a smaller archive or upload the folder.');
     // Unix symlinks (made on Unix, S_IFLNK in the high attribute bits) are skipped.
     if (madeBy === 3 && ((attrs >>> 16) & 0o170000) === 0o120000) {
       symlinks++;

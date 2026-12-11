@@ -76,21 +76,33 @@ const semgrepLike = (name: 'semgrep' | 'opengrep'): ExternalTool => ({
   unconfigured: (cfg) => (cfg.semgrepRules?.length ? null : 'SEMGREP_RULES is none'),
   modes: ({ cfg }) => (canRunLocalOnly(cfg) && recentFallback(name) ? ['local'] : [undefined]),
   startNote: (cfg) =>
-    canRunLocalOnly(cfg) && recentFallback(name) ? 'the registry rules could not be loaded in the last hour, so only the local rules ran (they are tried again after that)' : null,
+    canRunLocalOnly(cfg) && recentFallback(name)
+      ? 'the registry rules could not be loaded in the last hour, so only the local rules ran (they are tried again after that)'
+      : null,
   // 'local' leaves out registry rulesets: used when they could not be downloaded.
   fallback: (mode, cfg) =>
     mode !== 'local' && canRunLocalOnly(cfg) ? { mode: 'local', note: 'the scan with the registry rules failed, so only the local rules ran' } : null,
   args: ({ report, cfg, mode }) => [
     'scan',
     ...(cfg.semgrepRules ?? []).filter((r) => mode !== 'local' || !isRemoteRules(r)).flatMap((r) => ['--config', isRemoteRules(r) ? r : path.resolve(r)]),
-    '--sarif', '--output', report, '--quiet',
+    '--sarif',
+    '--output',
+    report,
+    '--quiet',
     // nosemgrep comments in the analyzed code do not hide findings.
     '--disable-nosem',
     // The checkout is the project: without this, semgrep lists files through an enclosing git repo
     // (DATA_DIR inside another checkout) and applies that repo's ignores, skipping everything.
-    '--project-root', '.',
+    '--project-root',
+    '.',
     ...(name === 'semgrep' ? ['--metrics=off', '--disable-version-check'] : []),
-    '--timeout', '30', '--max-target-bytes', '1000000', '--exclude', '.git', '.',
+    '--timeout',
+    '30',
+    '--max-target-bytes',
+    '1000000',
+    '--exclude',
+    '.git',
+    '.',
   ],
   env: (): Record<string, string> => (name === 'semgrep' ? { SEMGREP_SEND_METRICS: 'off', SEMGREP_ENABLE_VERSION_CHECK: '0' } : {}),
   okCodes: [0, 1],
@@ -126,9 +138,19 @@ export const EXTERNAL_TOOLS: ExternalTool[] = [
     // The working tree always (an upload can hold files that were never committed), plus the history when there is one.
     modes: ({ hasGit }) => (hasGit ? ['dir', 'git'] : ['dir']),
     args: ({ dir, report, scratch, cfg, mode }) => [
-      mode ?? 'dir', '--no-banner', '--ignore-gitleaks-allow', '--redact', '--exit-code', '0', '--report-format', 'sarif', '--report-path', report,
+      mode ?? 'dir',
+      '--no-banner',
+      '--ignore-gitleaks-allow',
+      '--redact',
+      '--exit-code',
+      '0',
+      '--report-format',
+      'sarif',
+      '--report-path',
+      report,
       // An empty ignore file: a .gitleaksignore in the repository does not hide findings.
-      '--gitleaks-ignore-path', path.join(scratch, 'gitleaksignore'),
+      '--gitleaks-ignore-path',
+      path.join(scratch, 'gitleaksignore'),
       ...(cfg.gitleaksConfig ? ['--config', path.resolve(cfg.gitleaksConfig)] : []),
       dir,
     ],
@@ -145,16 +167,29 @@ export const EXTERNAL_TOOLS: ExternalTool[] = [
       const fp = result?.partialFingerprints ?? {};
       const extra: Record<string, unknown> = { ...(f.extra ?? {}) };
       if (typeof fp.commitSha === 'string' && /^[0-9a-f]{7,40}$/i.test(fp.commitSha)) extra.commit = fp.commitSha.toLowerCase();
-      return { ...f, severity: 'high', kind: 'security', message: `Possible secret (${f.ruleId}); the value is redacted.${extra.commit ? ' Found in git history.' : ''}`, extra };
+      return {
+        ...f,
+        severity: 'high',
+        kind: 'security',
+        message: `Possible secret (${f.ruleId}); the value is redacted.${extra.commit ? ' Found in git history.' : ''}`,
+        extra,
+      };
     },
   },
   {
     name: 'osv-scanner',
     unconfigured: (cfg) => (cfg.osvMode === 'off' ? 'OSV_MODE is off' : null),
     args: ({ report, scratch, cfg }) => [
-      'scan', 'source', '--recursive', '--format', 'sarif', '--output', report,
+      'scan',
+      'source',
+      '--recursive',
+      '--format',
+      'sarif',
+      '--output',
+      report,
       // A server-written empty config: osv-scanner.toml files in the repository cannot ignore vulnerabilities.
-      '--config', path.join(scratch, 'osv-scanner.toml'),
+      '--config',
+      path.join(scratch, 'osv-scanner.toml'),
       // Offline: the public databases are downloaded, and no package list leaves the server.
       ...(cfg.osvMode === 'offline' ? ['--offline-vulnerabilities', '--download-offline-databases', '--no-resolve'] : []),
       '.',
@@ -200,7 +235,11 @@ export async function runExternalTool(tool: ExternalTool, dir: string, cfg: Stat
       const mode = queue[i];
       const report = path.join(scratch.dir, `report-${i}.sarif`);
       const label = mode ? `${mode} scan` : 'scan';
-      const res = await runTool(bin, tool.args({ ...ctx, report, hasGit, mode }), { cwd: dir, env, timeoutMs: cfg.timeoutMs }).catch((err: Error) => ({ code: -1, stdout: '', stderr: err.message }));
+      const res = await runTool(bin, tool.args({ ...ctx, report, hasGit, mode }), { cwd: dir, env, timeoutMs: cfg.timeoutMs }).catch((err: Error) => ({
+        code: -1,
+        stdout: '',
+        stderr: err.message,
+      }));
       if (tool.emptyCodes?.includes(res.code)) {
         ran++;
         notes.push('nothing to scan');
@@ -221,7 +260,9 @@ export async function runExternalTool(tool: ExternalTool, dir: string, cfg: Stat
           continue;
         }
         failed++;
-        notes.push(`${label} ${res.code === -1 ? `failed (${res.stderr})` : !tool.okCodes.includes(res.code) ? `exited with code ${res.code}` : 'wrote no report'}`);
+        notes.push(
+          `${label} ${res.code === -1 ? `failed (${res.stderr})` : !tool.okCodes.includes(res.code) ? `exited with code ${res.code}` : 'wrote no report'}`,
+        );
         continue;
       }
       // A report bigger than this would be a large in-memory parse for findings that get capped anyway.

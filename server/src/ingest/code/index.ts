@@ -77,7 +77,11 @@ export class CodeIndex {
  */
 export async function extractCode(files: CodeFile[], facts: Map<string, FileFacts>, opts: CodeOptions): Promise<CodeIndex> {
   let index: CodeIndex | null = null;
-  const tsp = new TsProject({ resolveImport: (from: string, spec: string): string | null => index?.resolveImport(from, spec) ?? null, maxFiles: opts.tsMaxFiles, budgetMs: opts.tsBudgetMs });
+  const tsp = new TsProject({
+    resolveImport: (from: string, spec: string): string | null => index?.resolveImport(from, spec) ?? null,
+    maxFiles: opts.tsMaxFiles,
+    budgetMs: opts.tsBudgetMs,
+  });
   index = new CodeIndex(tsp);
   let lastYield = Date.now();
   let failures = 0;

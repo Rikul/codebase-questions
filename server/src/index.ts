@@ -31,7 +31,9 @@ export function createApp(db: DB, llm: LLMProvider, embeddings: EmbeddingProvide
 
   // Serve the built web app in production.
   const here = path.dirname(fileURLToPath(import.meta.url));
-  const webDist = [process.env.WEB_DIST, path.resolve(here, '../../web/dist'), path.resolve(here, '../web/dist')].find((p) => p && fs.existsSync(path.join(p, 'index.html')));
+  const webDist = [process.env.WEB_DIST, path.resolve(here, '../../web/dist'), path.resolve(here, '../web/dist')].find(
+    (p) => p && fs.existsSync(path.join(p, 'index.html')),
+  );
   if (webDist) {
     app.use(express.static(webDist, { index: false, maxAge: '1h' }));
     app.get(/^(?!\/api\/).*/, (_req, res) => res.sendFile(path.join(webDist, 'index.html')));

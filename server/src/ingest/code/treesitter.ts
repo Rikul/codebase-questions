@@ -61,7 +61,10 @@ interface ImportSink {
 }
 
 const f = (field: string) => (n: SyntaxNode) => n.childForFieldName(field);
-const firstOfType = (...types: string[]) => (n: SyntaxNode) => n.namedChildren.find((c) => c && types.includes(c.type)) ?? null;
+const firstOfType =
+  (...types: string[]) =>
+  (n: SyntaxNode) =>
+    n.namedChildren.find((c) => c && types.includes(c.type)) ?? null;
 const lastSegment = (s: string, sep: RegExp) => s.split(sep).filter(Boolean).pop() ?? s;
 /** Text between a definition's start and its name: where modifiers live. */
 const prefix = (n: SyntaxNode, nameNode: SyntaxNode) => n.text.slice(0, Math.max(0, nameNode.startIndex - n.startIndex));
@@ -75,10 +78,12 @@ function typeName(n: SyntaxNode | null): SyntaxNode | null {
   if (n.type === 'generic_type' || n.type === 'generic_name' || n.type === 'template_type') return typeName(named[0] ?? null);
   return typeName(named[named.length - 1] ?? null);
 }
-const access = (nameField: string, receiverField?: string) => (n: SyntaxNode): Access => ({
-  name: n.childForFieldName(nameField),
-  receiver: receiverField ? n.childForFieldName(receiverField) : null,
-});
+const access =
+  (nameField: string, receiverField?: string) =>
+  (n: SyntaxNode): Access => ({
+    name: n.childForFieldName(nameField),
+    receiver: receiverField ? n.childForFieldName(receiverField) : null,
+  });
 
 const PY: LangSpec = {
   grammar: 'python',
@@ -165,7 +170,8 @@ const GO: LangSpec = {
       const segs = spec.split('/');
       // The package name, as Go names it by default: `example.com/x/v2` → x, `gopkg.in/yaml.v2` → yaml.
       const local = alias ?? (/^v\d+$/.test(segs[segs.length - 1]) && segs.length > 1 ? segs[segs.length - 2] : segs[segs.length - 1]).replace(/\.v\d+$/, '');
-      if (local && local !== '_' && local !== '.') out.bindings.push({ local: local.replace(/^go-|-go$/g, '').replace(/[^\w]/g, '_'), imported: '*', spec, line: out.line });
+      if (local && local !== '_' && local !== '.')
+        out.bindings.push({ local: local.replace(/^go-|-go$/g, '').replace(/[^\w]/g, '_'), imported: '*', spec, line: out.line });
       return true;
     },
   },
@@ -176,7 +182,10 @@ const JAVA: LangSpec = {
   grammar: 'java',
   defs: {
     ...Object.fromEntries(
-      ['class_declaration', 'interface_declaration', 'enum_declaration', 'record_declaration', 'annotation_type_declaration'].map((t) => [t, { kind: 'class', name: f('name'), container: true }]),
+      ['class_declaration', 'interface_declaration', 'enum_declaration', 'record_declaration', 'annotation_type_declaration'].map((t) => [
+        t,
+        { kind: 'class', name: f('name'), container: true },
+      ]),
     ),
     method_declaration: { kind: 'method', name: f('name'), fn: true },
     constructor_declaration: { kind: 'method', name: () => null, fn: true },
@@ -338,7 +347,12 @@ const RUBY: LangSpec = {
 const PHP: LangSpec = {
   grammar: 'php',
   defs: {
-    ...Object.fromEntries(['class_declaration', 'interface_declaration', 'trait_declaration', 'enum_declaration'].map((t) => [t, { kind: 'class', name: f('name'), container: true }])),
+    ...Object.fromEntries(
+      ['class_declaration', 'interface_declaration', 'trait_declaration', 'enum_declaration'].map((t) => [
+        t,
+        { kind: 'class', name: f('name'), container: true },
+      ]),
+    ),
     method_declaration: { kind: 'method', name: f('name'), fn: true },
     function_definition: { kind: 'function', name: f('name'), fn: true },
   },
@@ -347,9 +361,15 @@ const PHP: LangSpec = {
     member_call_expression: access('name', 'object'),
     nullsafe_member_call_expression: access('name', 'object'),
     scoped_call_expression: access('name', 'scope'),
-    object_creation_expression: (n) => ({ name: typeName(n.namedChildren.find((c) => c && (c.type === 'name' || c.type === 'qualified_name')) ?? null), receiver: null }),
+    object_creation_expression: (n) => ({
+      name: typeName(n.namedChildren.find((c) => c && (c.type === 'name' || c.type === 'qualified_name')) ?? null),
+      receiver: null,
+    }),
   },
-  members: { member_access_expression: access('name', 'object'), class_constant_access_expression: (n) => ({ name: n.namedChild(1), receiver: n.namedChild(0) }) },
+  members: {
+    member_access_expression: access('name', 'object'),
+    class_constant_access_expression: (n) => ({ name: n.namedChild(1), receiver: n.namedChild(0) }),
+  },
   identifiers: new Set(['name']),
   skipParents: new Set(['variable_name', 'namespace_name', 'namespace_name_as_prefix']),
   imports: {
@@ -381,7 +401,10 @@ const CSHARP: LangSpec = {
   grammar: 'c_sharp',
   defs: {
     ...Object.fromEntries(
-      ['class_declaration', 'interface_declaration', 'struct_declaration', 'record_declaration', 'record_struct_declaration', 'enum_declaration'].map((t) => [t, { kind: 'class', name: f('name'), container: true }]),
+      ['class_declaration', 'interface_declaration', 'struct_declaration', 'record_declaration', 'record_struct_declaration', 'enum_declaration'].map((t) => [
+        t,
+        { kind: 'class', name: f('name'), container: true },
+      ]),
     ),
     method_declaration: { kind: 'method', name: f('name'), fn: true },
     constructor_declaration: { kind: 'method', name: () => null, fn: true },
@@ -573,10 +596,11 @@ function walk(spec: LangSpec, root: SyntaxNode, lines: string[], known?: (name: 
   const receiverText = (r: SyntaxNode | null) => {
     if (!r) return null;
     const t = r.text;
-    for (let i = frames.length - 1; i >= 0; i--) if (frames[i].selfName) {
-      if (frames[i].selfName === t) return 'self';
-      break;
-    }
+    for (let i = frames.length - 1; i >= 0; i--)
+      if (frames[i].selfName) {
+        if (frames[i].selfName === t) return 'self';
+        break;
+      }
     return t.length <= 80 && !t.includes('\n') ? t : r.type;
   };
 
@@ -647,7 +671,7 @@ function walk(spec: LangSpec, root: SyntaxNode, lines: string[], known?: (name: 
     const use = uses.get(start);
     if (!known(name, use?.receiver)) return;
     if (spec.skipParents && node.parent && spec.skipParents.has(node.parent.type)) return;
-    const occ: Occurrence = { name, line: node.startPosition.row + 1, kind: importDepth ? 'import' : use?.kind ?? 'ref' };
+    const occ: Occurrence = { name, line: node.startPosition.row + 1, kind: importDepth ? 'import' : (use?.kind ?? 'ref') };
     if (use?.receiver) occ.receiver = use.receiver;
     out.occurrences.push(occ);
   };
@@ -682,7 +706,10 @@ function walk(spec: LangSpec, root: SyntaxNode, lines: string[], known?: (name: 
 /** Base classes / interfaces named in a class header (best effort, as written). */
 function superTypes(n: SyntaxNode): string[] {
   const field = n.childForFieldName('superclasses') ?? n.childForFieldName('superclass') ?? n.childForFieldName('bases') ?? n.childForFieldName('interfaces');
-  const holder = field ?? n.namedChildren.find((c) => c && /^(superclass|base_list|base_class_clause|delegation_specifier|class_heritage|super_interfaces)$/.test(c.type)) ?? null;
+  const holder =
+    field ??
+    n.namedChildren.find((c) => c && /^(superclass|base_list|base_class_clause|delegation_specifier|class_heritage|super_interfaces)$/.test(c.type)) ??
+    null;
   if (!holder) return [];
   const names = holder.descendantsOfType(['identifier', 'type_identifier', 'constant', 'name']).map((x) => x?.text ?? '');
   return [...new Set(names.filter((x) => /^[A-Za-z_]\w*$/.test(x)))].slice(0, 6);

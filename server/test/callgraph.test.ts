@@ -25,7 +25,9 @@ describe('static references across languages', () => {
   const { db, ready } = setup('p', POLYGLOT);
   beforeAll(() => ready);
   const ref = (p: string, name: string, line?: number) =>
-    db.prepare(`SELECT * FROM refs WHERE repo_id='p' AND path=? AND name=? ${line ? 'AND line=?' : ''} AND kind != 'import'`).get(p, name, ...(line ? [line] : [])) as any;
+    db
+      .prepare(`SELECT * FROM refs WHERE repo_id='p' AND path=? AND name=? ${line ? 'AND line=?' : ''} AND kind != 'import'`)
+      .get(p, name, ...(line ? [line] : [])) as any;
   const sym = (p: string, name: string) => db.prepare(`SELECT * FROM symbols WHERE repo_id='p' AND path=? AND name=?`).get(p, name) as any;
 
   it('takes definitions from the parsers, with ranges and parents', () => {
@@ -37,7 +39,13 @@ describe('static references across languages', () => {
   });
 
   it('resolves TypeScript calls through the type checker', () => {
-    expect(ref('ts/src/handler.ts', 'charge')).toMatchObject({ kind: 'call', from_symbol: 'POST /charge', target_path: 'ts/src/billing.ts', target_symbol: 'Billing.charge', confidence: 'typed' });
+    expect(ref('ts/src/handler.ts', 'charge')).toMatchObject({
+      kind: 'call',
+      from_symbol: 'POST /charge',
+      target_path: 'ts/src/billing.ts',
+      target_symbol: 'Billing.charge',
+      confidence: 'typed',
+    });
     expect(ref('ts/src/billing.ts', 'audit')).toMatchObject({ target_symbol: 'Billing.audit', confidence: 'typed' });
     // A member of an imported package's export resolves to the package.
     expect(ref('ts/src/billing.ts', 'Stripe')).toMatchObject({ kind: 'call', target_path: 'pkg:stripe', confidence: 'external' });
@@ -45,14 +53,24 @@ describe('static references across languages', () => {
 
   it('resolves self/this calls to the class, including inherited methods', () => {
     expect(ref('py/app/models.py', 'find')).toMatchObject({ target_symbol: 'Repo.find', confidence: 'member' });
-    expect(ref('py/app/service.py', 'find_or_fail')).toMatchObject({ from_symbol: 'Service.profile', target_path: 'py/app/models.py', target_symbol: 'Repo.find_or_fail', confidence: 'member' });
+    expect(ref('py/app/service.py', 'find_or_fail')).toMatchObject({
+      from_symbol: 'Service.profile',
+      target_path: 'py/app/models.py',
+      target_symbol: 'Repo.find_or_fail',
+      confidence: 'member',
+    });
     expect(ref('java/com/acme/Api.java', 'validate')).toMatchObject({ target_symbol: 'Api.validate', confidence: 'member' });
     // A Go method's receiver variable acts like self.
     expect(ref('go/store/store.go', 'Get')).toMatchObject({ target_symbol: 'Store.Get', confidence: 'member' });
   });
 
   it('resolves imports, aliases and package members', () => {
-    expect(ref('py/app/service.py', 'open_db')).toMatchObject({ kind: 'call', target_path: 'py/app/models.py', target_symbol: 'connect', confidence: 'import' });
+    expect(ref('py/app/service.py', 'open_db')).toMatchObject({
+      kind: 'call',
+      target_path: 'py/app/models.py',
+      target_symbol: 'connect',
+      confidence: 'import',
+    });
     expect(ref('py/app/service.py', 'get')).toMatchObject({ target_path: 'pkg:requests', target_symbol: 'requests.get', confidence: 'external' });
     expect(ref('go/cmd/main.go', 'New')).toMatchObject({ target_path: 'go/store/store.go', target_symbol: 'New', confidence: 'import' });
     expect(ref('go/cmd/main.go', 'Println')).toMatchObject({ target_path: 'pkg:fmt', confidence: 'external' });
@@ -64,11 +82,20 @@ describe('static references across languages', () => {
   });
 
   it('keeps calls through an interface, resolved to an implementation by name', () => {
-    expect(ref('ts/src/llm.ts', 'complete', 12)).toMatchObject({ kind: 'call', from_symbol: 'ask', target_symbol: 'EchoProvider.complete', confidence: 'name-only' });
+    expect(ref('ts/src/llm.ts', 'complete', 12)).toMatchObject({
+      kind: 'call',
+      from_symbol: 'ask',
+      target_symbol: 'EchoProvider.complete',
+      confidence: 'name-only',
+    });
   });
 
-  it('resolves Kotlin imports of the repository\'s own top-level functions instead of calling them a package', () => {
-    expect(ref('kt/com/acme/app/App.kt', 'formatName', 6)).toMatchObject({ kind: 'call', target_path: 'kt/com/acme/util/Strings.kt', target_symbol: 'formatName' });
+  it("resolves Kotlin imports of the repository's own top-level functions instead of calling them a package", () => {
+    expect(ref('kt/com/acme/app/App.kt', 'formatName', 6)).toMatchObject({
+      kind: 'call',
+      target_path: 'kt/com/acme/util/Strings.kt',
+      target_symbol: 'formatName',
+    });
   });
 
   it('follows only construction when a flow reaches a class', () => {
@@ -130,7 +157,11 @@ describe('static references across languages', () => {
   });
 
   it('gives an identifier with no indexed definition no callers or callees of its file', () => {
-    const links = staticLinks(new RepoIndex(db, 'p'), { kind: 'symbol', path: 'py/app/service.py', name: 'nowhere', symbolKind: 'identifier', line: 7 }, undefined);
+    const links = staticLinks(
+      new RepoIndex(db, 'p'),
+      { kind: 'symbol', path: 'py/app/service.py', name: 'nowhere', symbolKind: 'identifier', line: 7 },
+      undefined,
+    );
     expect(links).toMatchObject({ callers: [], callees: [] });
   });
 
@@ -152,7 +183,10 @@ describe('call graph tools', () => {
   const { db, ready } = setup('s', SAMPLE);
   beforeAll(() => ready);
   const tools = () => new Map(repoTools(new RepoIndex(db, 's')).map((t) => [t.name, t]));
-  const run = (name: string, input: Record<string, unknown>) => tools().get(name)!.run(input as never);
+  const run = (name: string, input: Record<string, unknown>) =>
+    tools()
+      .get(name)!
+      .run(input as never);
 
   it('lists entry points with the handler each route resolves to', async () => {
     const r = (await run('list_entry_points', {})) as any;
@@ -175,7 +209,11 @@ describe('call graph tools', () => {
   });
 
   it('goes to the definition of a use, and finds exact references', async () => {
-    expect(await run('go_to_definition', { path: 'src/routes/users.ts', line: 7, name: 'getUser' })).toMatchObject({ definedIn: 'src/services/userService.ts', line: 3, confidence: 'typed' });
+    expect(await run('go_to_definition', { path: 'src/routes/users.ts', line: 7, name: 'getUser' })).toMatchObject({
+      definedIn: 'src/services/userService.ts',
+      line: 3,
+      confidence: 'typed',
+    });
     expect(await run('go_to_definition', { path: 'src/db/client.ts', line: 3, name: 'Pool' })).toMatchObject({ package: 'pg' });
     const refs = (await run('find_references', { name: 'getUser', path: 'src/services/userService.ts' })) as any[];
     expect(refs.map((r) => `${r.path}:${r.line}`)).toEqual(['src/routes/users.ts:7', 'tests/users.test.ts:5']);
@@ -189,7 +227,11 @@ describe('call graph tools', () => {
       queries++;
       const callers = Array.from({ length: 60 }, () => {
         const line = next++;
-        return { caller: { path: 'x.ts', name: `f${line}`, kind: 'function', line, endLine: line }, sites: [{ path: 'x.ts', line, kind: 'call', code: '' }], confidence: 'typed' };
+        return {
+          caller: { path: 'x.ts', name: `f${line}`, kind: 'function', line, endLine: line },
+          sites: [{ path: 'x.ts', line, kind: 'call', code: '' }],
+          confidence: 'typed',
+        };
       });
       return { callers, total: callers.length };
     };
@@ -216,7 +258,9 @@ describe('call graph tools', () => {
   it('reads at most a fixed number of caller rows, most certain first', () => {
     const mem = openDb(':memory:');
     mem.prepare(`INSERT INTO repos (id, name, url, status) VALUES ('c', 'c', 'https://x/c', 'ready')`).run();
-    const ins = mem.prepare(`INSERT INTO refs (repo_id, path, line, name, kind, from_symbol, from_line, target_path, target_line, target_symbol, confidence) VALUES ('c', ?, ?, 'log', 'call', ?, ?, 'util.ts', 1, 'log', ?)`);
+    const ins = mem.prepare(
+      `INSERT INTO refs (repo_id, path, line, name, kind, from_symbol, from_line, target_path, target_line, target_symbol, confidence) VALUES ('c', ?, ?, 'log', 'call', ?, ?, 'util.ts', 1, 'log', ?)`,
+    );
     for (let i = 0; i < 1200; i++) ins.run(`a${String(i).padStart(4, '0')}.ts`, 2, `f${i}`, 1, 'name-only');
     ins.run('zz.ts', 5, 'main', 3, 'typed');
     const r = new CallGraph(new RepoIndex(mem, 'c')).callers({ path: 'util.ts', name: 'log', kind: 'function', line: 1, endLine: 3 }, 10);
@@ -241,7 +285,11 @@ describe('import graph aliases', () => {
       { path: 'packages/util/package.json', lang: 'json', content: '{ "name": "@acme/util", "main": "dist/index.js" }' },
       { path: 'packages/util/src/index.ts', lang: 'typescript', content: 'export const u = 1;\n' },
       { path: 'src/lib/x.ts', lang: 'typescript', content: 'export const x = 1;\n' },
-      { path: 'src/main.ts', lang: 'typescript', content: "import type { T } from '@app/lib/x';\nimport { x } from '@app/lib/x';\nimport { u } from '@acme/util';\n" },
+      {
+        path: 'src/main.ts',
+        lang: 'typescript',
+        content: "import type { T } from '@app/lib/x';\nimport { x } from '@app/lib/x';\nimport { u } from '@acme/util';\n",
+      },
     ];
     const facts = new Map(files.map((f) => [f.path, parseFile(f.path, f.lang, f.content)]));
     const manifests = new Map(files.filter((f) => f.path.endsWith('package.json')).map((f) => [f.path, f.content]));
@@ -251,7 +299,7 @@ describe('import graph aliases', () => {
     expect(g.external.get('src/main.ts')).toBeUndefined();
   });
 
-  it('applies a package\'s tsconfig only to files inside that package', () => {
+  it("applies a package's tsconfig only to files inside that package", () => {
     const files = [
       { path: 'web/tsconfig.json', lang: 'jsonc', content: '{ "compilerOptions": { "baseUrl": "src" } }' },
       { path: 'web/src/config.ts', lang: 'typescript', content: 'export const c = 1;\n' },
@@ -267,28 +315,48 @@ describe('import graph aliases', () => {
   it('resolves require() bindings in files without a parser (regex fallback)', async () => {
     const files = [
       { path: 'src/api.js', lang: 'javascript', content: 'export function fetchUsers() {\n  return [];\n}\n' },
-      { path: 'src/App.vue', lang: 'vue', content: "<script>\nconst api = require('./api');\nexport default { created() { api.fetchUsers(); } };\n</script>\n" },
+      {
+        path: 'src/App.vue',
+        lang: 'vue',
+        content: "<script>\nconst api = require('./api');\nexport default { created() { api.fetchUsers(); } };\n</script>\n",
+      },
     ];
     const facts = new Map(files.map((f) => [f.path, parseFile(f.path, f.lang, f.content)]));
     const g = buildImportGraph(files, facts, new Map());
     const rows = await buildRefs(files, facts, g);
-    expect(rows.find((r) => r.path === 'src/App.vue' && r.name === 'fetchUsers')).toMatchObject({ targetPath: 'src/api.js', targetLine: 1, confidence: 'import' });
+    expect(rows.find((r) => r.path === 'src/App.vue' && r.name === 'fetchUsers')).toMatchObject({
+      targetPath: 'src/api.js',
+      targetLine: 1,
+      confidence: 'import',
+    });
   });
 });
 
 describe('tree-sitter extraction', () => {
   it('extracts Rust, C#, PHP, Kotlin and C++ definitions and calls', async () => {
-    const rust = await treeSitterExtract('rust', 'use crate::db::{open, close as shut};\npub struct S;\nimpl S {\n  pub fn m(&self) { self.n(); open(); }\n  fn n(&self) {}\n}\n', () => true);
+    const rust = await treeSitterExtract(
+      'rust',
+      'use crate::db::{open, close as shut};\npub struct S;\nimpl S {\n  pub fn m(&self) { self.n(); open(); }\n  fn n(&self) {}\n}\n',
+      () => true,
+    );
     expect(rust!.symbols.map((s) => `${s.parent ?? ''}.${s.name}:${s.kind}:${s.exported}`)).toEqual(['.S:type:true', 'S.m:method:true', 'S.n:method:false']);
     expect(rust!.imports.map((i) => i.spec)).toEqual(['crate::db::open', 'crate::db::close']);
     expect(rust!.bindings.find((b) => b.local === 'shut')).toMatchObject({ imported: 'close' });
     expect(rust!.occurrences.filter((o) => o.kind === 'call').map((o) => `${o.receiver ?? ''}.${o.name}`)).toEqual(['self.n', '.open']);
 
-    const cs = await treeSitterExtract('csharp', 'using App.Db;\nnamespace N {\n public class A {\n  public void M() { var c = new Conn(); c.Q(); Helper(); }\n  void Helper() {}\n }\n}\n', () => true);
+    const cs = await treeSitterExtract(
+      'csharp',
+      'using App.Db;\nnamespace N {\n public class A {\n  public void M() { var c = new Conn(); c.Q(); Helper(); }\n  void Helper() {}\n }\n}\n',
+      () => true,
+    );
     expect(cs!.symbols.map((s) => `${s.parent ?? ''}.${s.name}:${s.exported}`)).toEqual(['.A:true', 'A.M:true', 'A.Helper:false']);
     expect(cs!.occurrences.filter((o) => o.kind === 'call').map((o) => o.name)).toEqual(['Conn', 'Q', 'Helper']);
 
-    const php = await treeSitterExtract('php', '<?php\nuse App\\Db\\Conn;\nclass A {\n  public function m($a) { $c = new Conn(); $c->q($a); $this->n(); }\n  private function n() {}\n}\n', () => true);
+    const php = await treeSitterExtract(
+      'php',
+      '<?php\nuse App\\Db\\Conn;\nclass A {\n  public function m($a) { $c = new Conn(); $c->q($a); $this->n(); }\n  private function n() {}\n}\n',
+      () => true,
+    );
     expect(php!.bindings).toEqual([expect.objectContaining({ local: 'Conn', spec: 'App\\Db\\Conn' })]);
     expect(php!.occurrences.filter((o) => o.kind === 'call').map((o) => `${o.receiver ?? ''}.${o.name}`)).toEqual(['.Conn', '$c.q', '$this.n']);
     expect(php!.occurrences.some((o) => o.name === 'a')).toBe(false); // $a is a variable, not a reference
@@ -296,8 +364,16 @@ describe('tree-sitter extraction', () => {
     const kt = await treeSitterExtract('kotlin', 'import com.x.Foo\nclass A { fun m() { Foo().bar() } }\n', () => true);
     expect(kt!.symbols.map((s) => `${s.parent ?? ''}.${s.name}:${s.kind}`)).toEqual(['.A:class', 'A.m:method']);
 
-    const cpp = await treeSitterExtract('cpp', '#include "db.h"\nclass A { public: void m(); };\nvoid A::m() { helper(); }\nstatic int helper() { return 1; }\n', () => true);
-    expect(cpp!.symbols.map((s) => `${s.parent ?? ''}.${s.name}:${s.kind}:${s.exported}`)).toEqual(['.A:class:true', 'A.m:method:true', '.helper:function:false']);
+    const cpp = await treeSitterExtract(
+      'cpp',
+      '#include "db.h"\nclass A { public: void m(); };\nvoid A::m() { helper(); }\nstatic int helper() { return 1; }\n',
+      () => true,
+    );
+    expect(cpp!.symbols.map((s) => `${s.parent ?? ''}.${s.name}:${s.kind}:${s.exported}`)).toEqual([
+      '.A:class:true',
+      'A.m:method:true',
+      '.helper:function:false',
+    ]);
     expect(cpp!.imports).toEqual([{ spec: 'db.h', line: 1 }]);
   });
 });
@@ -305,9 +381,9 @@ describe('tree-sitter extraction', () => {
 describe('routes in comments', () => {
   it('skips routes in block comments and after code on the same line, but not URLs in strings', () => {
     const text = [
-      "/*",
+      '/*',
       "app.get('/fake', (req, res) => res.send('x'));",
-      "*/",
+      '*/',
       "const x = 1; // router.get('/inline', h)",
       "app.get('/real', (req, res) => res.send('http://a//b'));",
       "app.post('/after', h);",

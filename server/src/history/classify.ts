@@ -16,10 +16,17 @@ const TypesSchema = z.object({
   types: z.array(z.object({ i: z.number().int(), type: z.enum(COMMIT_TYPES).catch('other') })),
 });
 
-export async function classifyCommits(db: DB, llm: LLMProvider, repoId: string, opts: { concurrency: number; warn?: (m: string) => void; progress?: (done: number, total: number) => void }): Promise<number> {
+export async function classifyCommits(
+  db: DB,
+  llm: LLMProvider,
+  repoId: string,
+  opts: { concurrency: number; warn?: (m: string) => void; progress?: (done: number, total: number) => void },
+): Promise<number> {
   if (llm.name === 'mock') return 0;
   const todo = db
-    .prepare(`SELECT sha, subject, body FROM commits WHERE repo_id=? AND coalesce(type,'other')='other' AND coalesce(type_source,'rule')='rule' ORDER BY seq LIMIT ?`)
+    .prepare(
+      `SELECT sha, subject, body FROM commits WHERE repo_id=? AND coalesce(type,'other')='other' AND coalesce(type_source,'rule')='rule' ORDER BY seq LIMIT ?`,
+    )
     .all(repoId, MAX) as { sha: string; subject: string; body: string | null }[];
   if (!todo.length) return 0;
   const upd = db.prepare(`UPDATE commits SET type=?, type_source='llm' WHERE repo_id=? AND sha=?`);

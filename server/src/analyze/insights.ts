@@ -13,7 +13,9 @@ const InsightsOut = z.object({
     z.object({
       kind: z.string().describe('section kind, e.g. overview, setup, entry-points, attack-surface, finding, public-api, library-usage'),
       title: z.string(),
-      bodyMd: markdownField('GitHub-flavored markdown; cite code as [path/to/file.ts:12-20], or as `path/to/file.ts` when no line numbers are known, always with the full path from the repository root'),
+      bodyMd: markdownField(
+        'GitHub-flavored markdown; cite code as [path/to/file.ts:12-20], or as `path/to/file.ts` when no line numbers are known, always with the full path from the repository root',
+      ),
       severity: z.enum(['info', 'low', 'medium', 'high', 'critical']).optional().catch(undefined).describe('security findings only'),
       refs: z
         .array(z.object({ path: z.string(), startLine: z.number().optional(), endLine: z.number().optional(), note: z.string().optional() }))
@@ -34,13 +36,14 @@ const GUIDES: Record<Category, string> = {
     'Write a practical guide for a new engineer: "What this project is", "Getting set up" (exact commands from scripts/manifests), "Entry points", "Suggested reading order" (6-10 files with why), "Core concepts & vocabulary", "Conventions" (structure, naming, error handling, testing), "Where to make common changes".',
   security:
     'Act as an application security reviewer. Write: "Attack surface" (every externally reachable entry: routes, CLIs, message consumers, file inputs), "Authentication & authorization", "Input handling & injection risks", "Secrets & configuration", "Dependency risk", then one "finding" insight per concrete issue with severity, evidence refs, impact and a recommended fix. Do not invent issues; tie each finding to cited code. Source is included only for the most security-relevant files: a signal you could not confirm from that source may still be reported as a finding titled "To verify: ..." with severity low or info. If a signal is a false positive, say so.',
-  api:
-    'Explain how to integrate with and use this codebase as a library/service: "Public API surface" (exported functions/classes with signatures and usage examples), "HTTP / RPC API" (endpoints table with method, path, handler), then one "library-usage" insight for each of the 4-8 most important third-party libraries: how this code uses it, where, lifecycle/runtime behavior (initialization, async, errors, retries) and gotchas. End with "Integration recipes" showing example code.',
+  api: 'Explain how to integrate with and use this codebase as a library/service: "Public API surface" (exported functions/classes with signatures and usage examples), "HTTP / RPC API" (endpoints table with method, path, handler), then one "library-usage" insight for each of the 4-8 most important third-party libraries: how this code uses it, where, lifecycle/runtime behavior (initialization, async, errors, retries) and gotchas. End with "Integration recipes" showing example code.',
 };
 
 function categoryFacts(ctx: RepoContext, cat: Category, arch: Architecture): string {
   const routes = allRoutes(ctx);
-  const comps = arch.components.map((c) => `- ${componentTitle(c)} [${c.type}] (${c.paths.join(', ') || 'external'}): ${c.summary ?? c.description}`).join('\n');
+  const comps = arch.components
+    .map((c) => `- ${componentTitle(c)} [${c.type}] (${c.paths.join(', ') || 'external'}): ${c.summary ?? c.description}`)
+    .join('\n');
   const conns = arch.connections.map((e) => `- ${e.from} -> ${e.to} [${e.kind}] ${e.label}: ${e.description}`).join('\n');
   const keyFiles = [...ctx.summaries.entries()]
     .filter(([p]) => isCode(ctx.fileByPath.get(p)!))
@@ -56,13 +59,23 @@ function categoryFacts(ctx: RepoContext, cat: Category, arch: Architecture): str
     `# Components\n${comps}`,
     `# Connections\n${conns}`,
   ];
-  const deps = ctx.deps.map((d) => `${d.ecosystem}:${d.name}@${d.version}${d.dev ? ' (dev)' : ''}`).slice(0, 120).join(', ');
-  const routesTxt = routes.slice(0, 80).map((r) => `- ${r.method} ${r.route} → ${r.path}:${r.line}`).join('\n');
+  const deps = ctx.deps
+    .map((d) => `${d.ecosystem}:${d.name}@${d.version}${d.dev ? ' (dev)' : ''}`)
+    .slice(0, 120)
+    .join(', ');
+  const routesTxt = routes
+    .slice(0, 80)
+    .map((r) => `- ${r.method} ${r.route} → ${r.path}:${r.line}`)
+    .join('\n');
 
   if (cat === 'onboarding' || cat === 'architecture') {
     const scripts = packageScripts(ctx);
     const infraFiles = ctx.files
-      .filter((f) => /(^|\/)(Dockerfile[^/]*|docker-compose[^/]*\.ya?ml|compose\.ya?ml|Makefile|Procfile|\.github\/workflows\/[^/]+|k8s\/[^/]+|helm\/[^/]+|[^/]+\.tf)$/.test(f.path))
+      .filter((f) =>
+        /(^|\/)(Dockerfile[^/]*|docker-compose[^/]*\.ya?ml|compose\.ya?ml|Makefile|Procfile|\.github\/workflows\/[^/]+|k8s\/[^/]+|helm\/[^/]+|[^/]+\.tf)$/.test(
+          f.path,
+        ),
+      )
       .slice(0, 8)
       .map((f) => `--- ${f.path}\n${truncate(f.content, 1500)}`)
       .join('\n');
@@ -92,7 +105,9 @@ function categoryFacts(ctx: RepoContext, cat: Category, arch: Architecture): str
     base.push(
       routes.length ? `# HTTP routes\n${routesTxt}` : '# HTTP routes\n(none detected)',
       `# Security-relevant code signals (regex; may include false positives)\n${signals.join('\n') || '(none)'}`,
-      toolLines.length ? `# Static analysis tool findings (semgrep, gitleaks, osv-scanner, ...; more precise than the regex signals)\n${toolLines.join('\n')}` : '',
+      toolLines.length
+        ? `# Static analysis tool findings (semgrep, gitleaks, osv-scanner, ...; more precise than the regex signals)\n${toolLines.join('\n')}`
+        : '',
       env.size ? `# Environment variables / config\n${[...env].map(([k, v]) => `${k} (${v})`).join('\n')}` : '',
       `# Dependencies\n${deps}`,
       `# Key files\n${keyFiles}`,
@@ -112,7 +127,13 @@ function categoryFacts(ctx: RepoContext, cat: Category, arch: Architecture): str
       const fx = ctx.facts.get(f.path);
       if (!fx || fx.isTest) continue;
       const ex = fx.symbols.filter((s) => s.exported);
-      if (ex.length && exported.length < 150) exported.push(`- ${f.path}: ${ex.slice(0, 12).map((s) => `${s.name}:${s.line} (${s.kind})`).join(', ')}`);
+      if (ex.length && exported.length < 150)
+        exported.push(
+          `- ${f.path}: ${ex
+            .slice(0, 12)
+            .map((s) => `${s.name}:${s.line} (${s.kind})`)
+            .join(', ')}`,
+        );
     }
     const usage = externalUsage(ctx)
       .slice(0, 15)
@@ -135,16 +156,26 @@ function repositoryFacts(ctx: RepoContext): string[] {
   const r = ctx.repo;
   const out = [
     ctx.readme ? `# README (intro)\n${readmeIntro(ctx.readme, 1500)}` : '',
-    r ? `# Size\n${fmt(r.stats.files)} files, ${fmt(r.stats.lines)} lines. Languages: ${r.stats.languages.map((l) => `${l.lang} (${l.files} files, ${fmt(l.lines)} lines)`).join(', ')}` : '',
+    r
+      ? `# Size\n${fmt(r.stats.files)} files, ${fmt(r.stats.lines)} lines. Languages: ${r.stats.languages.map((l) => `${l.lang} (${l.files} files, ${fmt(l.lines)} lines)`).join(', ')}`
+      : '',
     `# Dependencies\n${ctx.deps.filter((d) => !d.dev).length} runtime, ${ctx.deps.filter((d) => d.dev).length} dev`,
   ];
   const h = r?.stats.history;
   if (!h) return [...out, '# Git history\n(not available)'];
   out.push(
     historyBlock(ctx),
-    `# Commit types\n${Object.entries(h.types).filter(([, n]) => n).map(([t, n]) => `${t}: ${n}`).join(', ')}`,
-    `# Commit sizes (lines changed)\n${Object.entries(h.sizes).map(([s, n]) => `${s}: ${n}`).join(', ')}`,
-    `# Activity per month (commits, +added/-deleted)\n${h.months.slice(-36).map((m) => `${m.month}: ${m.commits} (+${m.added}/-${m.deleted})`).join('\n')}`,
+    `# Commit types\n${Object.entries(h.types)
+      .filter(([, n]) => n)
+      .map(([t, n]) => `${t}: ${n}`)
+      .join(', ')}`,
+    `# Commit sizes (lines changed)\n${Object.entries(h.sizes)
+      .map(([s, n]) => `${s}: ${n}`)
+      .join(', ')}`,
+    `# Activity per month (commits, +added/-deleted)\n${h.months
+      .slice(-36)
+      .map((m) => `${m.month}: ${m.commits} (+${m.added}/-${m.deleted})`)
+      .join('\n')}`,
     `# Authors (commits, lines added/deleted)\n${h.authors.map((a) => `- ${a.author}: ${a.commits} commits, +${fmt(a.added)}/-${fmt(a.deleted)}`).join('\n')}`,
     `# Biggest commits\n${h.biggest.map((c) => `- ${c.sha.slice(0, 8)} ${c.date.slice(0, 10)} [${c.type}] +${c.added}/-${c.deleted} ${c.author}: ${c.subject}`).join('\n')}`,
     `# Last ${r!.recent.length} commits\n${r!.recent.map((c) => `- ${c.sha.slice(0, 8)} ${c.date.slice(0, 10)} [${c.type}] +${c.added}/-${c.deleted} ${c.author}: ${c.subject}`).join('\n')}`,
@@ -196,7 +227,9 @@ export function heuristicInsights(ctx: RepoContext, cat: Category, arch: Archite
     out.push({
       kind: 'components',
       title: 'Components',
-      bodyMd: arch.components.map((c) => `- **${componentTitle(c)}** (${c.type}) ${c.paths.length ? `— \`${c.paths.join('`, `')}\`` : ''}: ${c.description}`).join('\n'),
+      bodyMd: arch.components
+        .map((c) => `- **${componentTitle(c)}** (${c.type}) ${c.paths.length ? `— \`${c.paths.join('`, `')}\`` : ''}: ${c.description}`)
+        .join('\n'),
       refs: [],
     });
     const top = [...ctx.centrality.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8);
@@ -220,7 +253,12 @@ export function heuristicInsights(ctx: RepoContext, cat: Category, arch: Archite
     out.push({
       kind: 'overview',
       title: 'What this project is',
-      bodyMd: ctx.readme ? `${readmeIntro(ctx.readme, 1200)}\n\nThe codebase has ${ctx.files.length} files; the main components are ${arch.components.filter((c) => c.paths.length).map((c) => `**${componentTitle(c)}**`).join(', ')}.` : `No README found. ${arch.overview}`,
+      bodyMd: ctx.readme
+        ? `${readmeIntro(ctx.readme, 1200)}\n\nThe codebase has ${ctx.files.length} files; the main components are ${arch.components
+            .filter((c) => c.paths.length)
+            .map((c) => `**${componentTitle(c)}**`)
+            .join(', ')}.`
+        : `No README found. ${arch.overview}`,
       refs: ctx.readme ? [ref(ctx.files.find((f) => /^readme/i.test(f.path))?.path ?? 'README.md')] : [],
     });
     const manifests = [...new Set(ctx.deps.map((d) => d.manifest))];
@@ -229,7 +267,11 @@ export function heuristicInsights(ctx: RepoContext, cat: Category, arch: Archite
       title: 'Getting set up',
       bodyMd: [
         manifests.length ? `Dependency manifests: ${manifests.map((m) => `\`${m}\``).join(', ')}.` : 'No dependency manifest detected.',
-        Object.keys(scripts).length ? `\n\nAvailable scripts:\n\n${Object.entries(scripts).map(([k, v]) => `- \`npm run ${k}\` → \`${v}\``).join('\n')}` : '',
+        Object.keys(scripts).length
+          ? `\n\nAvailable scripts:\n\n${Object.entries(scripts)
+              .map(([k, v]) => `- \`npm run ${k}\` → \`${v}\``)
+              .join('\n')}`
+          : '',
       ].join(''),
       refs: manifests.map((m) => ref(m)),
     });
@@ -255,9 +297,18 @@ export function heuristicInsights(ctx: RepoContext, cat: Category, arch: Archite
         title: 'Project history & hotspots',
         bodyMd: [
           `${h.capped ? `The most recent ${h.commitCount} of ${h.totalCommits} commits` : `${h.commitCount} commits`}${h.shallow ? ' (shallow clone: older history was not fetched)' : ''} from ${h.firstCommit?.slice(0, 10)} to ${h.lastCommit?.slice(0, 10)}.`,
-          `\n\n**Top contributors:** ${h.authors.slice(0, 5).map((a: any) => `${a.author} (${a.n})`).join(', ')}.`,
-          `\n\n**Most frequently changed files** (often the core or the riskiest code):\n\n${h.hotspots.slice(0, 8).map((x: any) => `- \`${x.path}\` — ${x.n} commits`).join('\n')}`,
-          `\n\n**Recent changes:**\n\n${h.recent.slice(0, 6).map((c) => `- \`${c.sha.slice(0, 7)}\` ${c.date.slice(0, 10)} · ${c.author}: ${c.subject}`).join('\n')}`,
+          `\n\n**Top contributors:** ${h.authors
+            .slice(0, 5)
+            .map((a: any) => `${a.author} (${a.n})`)
+            .join(', ')}.`,
+          `\n\n**Most frequently changed files** (often the core or the riskiest code):\n\n${h.hotspots
+            .slice(0, 8)
+            .map((x: any) => `- \`${x.path}\` — ${x.n} commits`)
+            .join('\n')}`,
+          `\n\n**Recent changes:**\n\n${h.recent
+            .slice(0, 6)
+            .map((c) => `- \`${c.sha.slice(0, 7)}\` ${c.date.slice(0, 10)} · ${c.author}: ${c.subject}`)
+            .join('\n')}`,
         ].join(''),
         refs: h.hotspots.slice(0, 8).map((x: any) => ref(x.path)),
       });
@@ -266,7 +317,12 @@ export function heuristicInsights(ctx: RepoContext, cat: Category, arch: Archite
     out.push({
       kind: 'testing',
       title: 'Tests',
-      bodyMd: tests.length ? `${tests.length} test files, e.g. ${tests.slice(0, 6).map((t) => `\`${t.path}\``).join(', ')}.` : 'No tests detected.',
+      bodyMd: tests.length
+        ? `${tests.length} test files, e.g. ${tests
+            .slice(0, 6)
+            .map((t) => `\`${t.path}\``)
+            .join(', ')}.`
+        : 'No tests detected.',
       refs: tests.slice(0, 6).map((t) => ref(t.path)),
     });
     q.push(
@@ -283,7 +339,10 @@ export function heuristicInsights(ctx: RepoContext, cat: Category, arch: Archite
       kind: 'attack-surface',
       title: 'Attack surface',
       bodyMd: routes.length
-        ? `${routes.length} HTTP route(s) detected:\n\n| Method | Path | Handler |\n|---|---|---|\n${routes.slice(0, 40).map((r) => `| ${r.method} | \`${r.route}\` | \`${r.path}:${r.line}\` |`).join('\n')}`
+        ? `${routes.length} HTTP route(s) detected:\n\n| Method | Path | Handler |\n|---|---|---|\n${routes
+            .slice(0, 40)
+            .map((r) => `| ${r.method} | \`${r.route}\` | \`${r.path}:${r.line}\` |`)
+            .join('\n')}`
         : `No HTTP routes detected. Entry points: ${eps.map((e) => `\`${e}\``).join(', ') || 'none'}.`,
       refs: routes.slice(0, 20).map((r) => ref(r.path, r.line)),
     });
@@ -297,7 +356,12 @@ export function heuristicInsights(ctx: RepoContext, cat: Category, arch: Archite
     out.push({
       kind: 'authn-authz',
       title: 'Authentication & authorization',
-      bodyMd: auth.length ? `Auth-related code found in ${new Set(auth.map((a) => a.path)).size} files:\n\n${auth.slice(0, 10).map((a) => `- \`${a.path}:${a.line}\` — \`${truncate(a.detail, 100)}\``).join('\n')}` : 'No authentication code detected. If this service is network-facing, verify how access is controlled.',
+      bodyMd: auth.length
+        ? `Auth-related code found in ${new Set(auth.map((a) => a.path)).size} files:\n\n${auth
+            .slice(0, 10)
+            .map((a) => `- \`${a.path}:${a.line}\` — \`${truncate(a.detail, 100)}\``)
+            .join('\n')}`
+        : 'No authentication code detected. If this service is network-facing, verify how access is controlled.',
       refs: auth.slice(0, 10).map((a) => ref(a.path, a.line)),
     });
     for (const [kind, hits] of byKind) {
@@ -306,7 +370,10 @@ export function heuristicInsights(ctx: RepoContext, cat: Category, arch: Archite
         kind: 'finding',
         title: SIGNAL_TITLES[kind] ?? kind,
         severity: SIGNAL_SEVERITY[kind] ?? 'info',
-        bodyMd: `Pattern-based detection (verify manually):\n\n${hits.slice(0, 8).map((h) => `- \`${h.path}:${h.line}\` — \`${truncate(h.detail, 120)}\``).join('\n')}`,
+        bodyMd: `Pattern-based detection (verify manually):\n\n${hits
+          .slice(0, 8)
+          .map((h) => `- \`${h.path}:${h.line}\` — \`${truncate(h.detail, 120)}\``)
+          .join('\n')}`,
         refs: hits.slice(0, 8).map((h) => ref(h.path, h.line)),
       });
     }
@@ -315,7 +382,12 @@ export function heuristicInsights(ctx: RepoContext, cat: Category, arch: Archite
     out.push({
       kind: 'secrets',
       title: 'Secrets & configuration',
-      bodyMd: env.size ? `Environment variables read by the code:\n\n${[...env].slice(0, 40).map((e) => `- \`${e}\``).join('\n')}` : 'No environment variable reads detected.',
+      bodyMd: env.size
+        ? `Environment variables read by the code:\n\n${[...env]
+            .slice(0, 40)
+            .map((e) => `- \`${e}\``)
+            .join('\n')}`
+        : 'No environment variable reads detected.',
       refs: [],
     });
     // Findings from external tools (the regex patterns are already covered above), one insight per tool.
@@ -327,8 +399,14 @@ export function heuristicInsights(ctx: RepoContext, cat: Category, arch: Archite
         kind: 'finding',
         title: tool === 'gitleaks' ? 'Possible secrets (gitleaks)' : `Static analysis findings (${tool})`,
         severity: hits[0].severity,
-        bodyMd: `${hits.length} finding(s) from ${tool}, most severe first:\n\n${hits.slice(0, 12).map((h) => `- **${h.severity}** \`${h.path}${h.startLine ? `:${h.startLine}` : ''}\` — ${truncate(h.message.replace(/\s+/g, ' '), 160)}`).join('\n')}${hits.length > 12 ? `\n\n…and ${hits.length - 12} more in the Static Analysis tab.` : ''}`,
-        refs: hits.filter((h) => h.startLine).slice(0, 12).map((h) => ref(h.path, h.startLine ?? undefined)),
+        bodyMd: `${hits.length} finding(s) from ${tool}, most severe first:\n\n${hits
+          .slice(0, 12)
+          .map((h) => `- **${h.severity}** \`${h.path}${h.startLine ? `:${h.startLine}` : ''}\` — ${truncate(h.message.replace(/\s+/g, ' '), 160)}`)
+          .join('\n')}${hits.length > 12 ? `\n\n…and ${hits.length - 12} more in the Static Analysis tab.` : ''}`,
+        refs: hits
+          .filter((h) => h.startLine)
+          .slice(0, 12)
+          .map((h) => ref(h.path, h.startLine ?? undefined)),
       });
     }
     const vulns = byTool.get('osv-scanner') ?? [];
@@ -338,7 +416,10 @@ export function heuristicInsights(ctx: RepoContext, cat: Category, arch: Archite
       ...(vulns.length ? { severity: vulns[0].severity } : {}),
       bodyMd: `${ctx.deps.filter((d) => !d.dev).length} runtime and ${ctx.deps.filter((d) => d.dev).length} dev dependencies. ${
         vulns.length
-          ? `osv-scanner reported ${vulns.length} known vulnerabilit${vulns.length === 1 ? 'y' : 'ies'}:\n\n${vulns.slice(0, 12).map((v) => `- **${v.severity}** ${truncate(v.message.replace(/\s+/g, ' '), 160)} (\`${v.path}\`)`).join('\n')}`
+          ? `osv-scanner reported ${vulns.length} known vulnerabilit${vulns.length === 1 ? 'y' : 'ies'}:\n\n${vulns
+              .slice(0, 12)
+              .map((v) => `- **${v.severity}** ${truncate(v.message.replace(/\s+/g, ' '), 160)} (\`${v.path}\`)`)
+              .join('\n')}`
           : "Run your ecosystem's audit tool (npm audit, pip-audit, govulncheck, cargo audit) for known CVEs, or enable osv-scanner (OSV_MODE)."
       }`,
       refs: [...new Set([...ctx.deps.map((d) => d.manifest), ...vulns.map((v) => v.path)])].slice(0, 12).map((m) => ref(m)),
@@ -360,7 +441,12 @@ export function heuristicInsights(ctx: RepoContext, cat: Category, arch: Archite
       if (!fx || fx.isTest) continue;
       const ex = fx.symbols.filter((s) => s.exported);
       if (ex.length && exported.length < 30) {
-        exported.push(`- \`${f.path}\`: ${ex.slice(0, 8).map((s) => `\`${s.name}\``).join(', ')}`);
+        exported.push(
+          `- \`${f.path}\`: ${ex
+            .slice(0, 8)
+            .map((s) => `\`${s.name}\``)
+            .join(', ')}`,
+        );
         exRefs.push(ref(f.path, ex[0].line));
       }
     }
@@ -369,7 +455,10 @@ export function heuristicInsights(ctx: RepoContext, cat: Category, arch: Archite
       out.push({
         kind: 'http-api',
         title: 'HTTP API',
-        bodyMd: `| Method | Path | Handler |\n|---|---|---|\n${routes.slice(0, 50).map((r) => `| ${r.method} | \`${r.route}\` | \`${r.path}:${r.line}\` |`).join('\n')}`,
+        bodyMd: `| Method | Path | Handler |\n|---|---|---|\n${routes
+          .slice(0, 50)
+          .map((r) => `| ${r.method} | \`${r.route}\` | \`${r.path}:${r.line}\` |`)
+          .join('\n')}`,
         refs: routes.slice(0, 12).map((r) => ref(r.path, r.line)),
       });
     for (const u of externalUsage(ctx).slice(0, 6)) {
@@ -377,7 +466,10 @@ export function heuristicInsights(ctx: RepoContext, cat: Category, arch: Archite
       out.push({
         kind: 'library-usage',
         title: `Using ${u.pkg}`,
-        bodyMd: `${dep ? `Declared as \`${dep.name}@${dep.version}\` in \`${dep.manifest}\`. ` : ''}Imported by ${u.files.length} file(s):\n\n${u.files.slice(0, 8).map((f) => `- \`${f}\``).join('\n')}`,
+        bodyMd: `${dep ? `Declared as \`${dep.name}@${dep.version}\` in \`${dep.manifest}\`. ` : ''}Imported by ${u.files.length} file(s):\n\n${u.files
+          .slice(0, 8)
+          .map((f) => `- \`${f}\``)
+          .join('\n')}`,
         refs: u.files.slice(0, 6).map((f) => ref(f)),
       });
     }
@@ -393,15 +485,22 @@ export function heuristicInsights(ctx: RepoContext, cat: Category, arch: Archite
   if (cat === 'repository') {
     const r = ctx.repo;
     const h = r?.stats.history;
-    const langs = r?.stats.languages.slice(0, 5).map((l) => `${l.lang} (${fmt(l.lines)} lines)`).join(', ');
+    const langs = r?.stats.languages
+      .slice(0, 5)
+      .map((l) => `${l.lang} (${fmt(l.lines)} lines)`)
+      .join(', ');
     out.push({
       kind: 'overview',
       title: 'At a glance',
       bodyMd: [
         ctx.readme ? readmeIntro(ctx.readme, 600) : '',
         r ? `${fmt(r.stats.files)} files and ${fmt(r.stats.lines)} lines${langs ? `, mostly ${langs}` : ''}.` : '',
-        h ? `${fmt(h.commits)} commits indexed${h.total > h.commits ? ` of ${fmt(h.total)}` : ''} from ${h.first?.slice(0, 10)} to ${h.last?.slice(0, 10)} by ${h.authors.length} author${h.authors.length === 1 ? '' : 's'}${h.shallow ? ' (shallow clone: older history was not fetched)' : ''}.` : 'No git history is available for this repository.',
-      ].filter(Boolean).join('\n\n'),
+        h
+          ? `${fmt(h.commits)} commits indexed${h.total > h.commits ? ` of ${fmt(h.total)}` : ''} from ${h.first?.slice(0, 10)} to ${h.last?.slice(0, 10)} by ${h.authors.length} author${h.authors.length === 1 ? '' : 's'}${h.shallow ? ' (shallow clone: older history was not fetched)' : ''}.`
+          : 'No git history is available for this repository.',
+      ]
+        .filter(Boolean)
+        .join('\n\n'),
       refs: [],
     });
     if (h) {
@@ -409,17 +508,48 @@ export function heuristicInsights(ctx: RepoContext, cat: Category, arch: Archite
       out.push({
         kind: 'activity',
         title: 'Activity over time',
-        bodyMd: `| Month | Commits | Lines +/− |\n|---|---|---|\n${recentMonths.map((m) => `| ${m.month} | ${m.commits} | +${fmt(m.added)} / −${fmt(m.deleted)} |`).join('\n')}\n\nCommit types: ${Object.entries(h.types).filter(([, n]) => n).map(([t, n]) => `${t} ${n}`).join(', ')}.`,
+        bodyMd: `| Month | Commits | Lines +/− |\n|---|---|---|\n${recentMonths.map((m) => `| ${m.month} | ${m.commits} | +${fmt(m.added)} / −${fmt(m.deleted)} |`).join('\n')}\n\nCommit types: ${Object.entries(
+          h.types,
+        )
+          .filter(([, n]) => n)
+          .map(([t, n]) => `${t} ${n}`)
+          .join(', ')}.`,
         refs: [],
       });
-      out.push({ kind: 'contributors', title: 'Contributors', bodyMd: h.authors.map((a) => `- **${a.author}**: ${a.commits} commits, +${fmt(a.added)} / −${fmt(a.deleted)} lines`).join('\n'), refs: [] });
+      out.push({
+        kind: 'contributors',
+        title: 'Contributors',
+        bodyMd: h.authors.map((a) => `- **${a.author}**: ${a.commits} commits, +${fmt(a.added)} / −${fmt(a.deleted)} lines`).join('\n'),
+        refs: [],
+      });
       const hot = ctx.history?.hotspots ?? [];
-      if (hot.length) out.push({ kind: 'hotspots', title: 'Hotspots & churn', bodyMd: hot.map((x: any) => `- \`${x.path}\`: ${x.n} commits, ${fmt(x.churn ?? 0)} lines changed`).join('\n'), refs: hot.slice(0, 6).map((x: any) => ref(x.path)) });
-      out.push({ kind: 'recent', title: 'Recent changes', bodyMd: (r?.recent ?? []).slice(0, 12).map((c) => `- \`${c.sha.slice(0, 8)}\` ${c.date.slice(0, 10)} **${c.type}** ${c.subject} (${c.author})`).join('\n'), refs: [] });
+      if (hot.length)
+        out.push({
+          kind: 'hotspots',
+          title: 'Hotspots & churn',
+          bodyMd: hot.map((x: any) => `- \`${x.path}\`: ${x.n} commits, ${fmt(x.churn ?? 0)} lines changed`).join('\n'),
+          refs: hot.slice(0, 6).map((x: any) => ref(x.path)),
+        });
+      out.push({
+        kind: 'recent',
+        title: 'Recent changes',
+        bodyMd: (r?.recent ?? [])
+          .slice(0, 12)
+          .map((c) => `- \`${c.sha.slice(0, 8)}\` ${c.date.slice(0, 10)} **${c.type}** ${c.subject} (${c.author})`)
+          .join('\n'),
+        refs: [],
+      });
     }
     q.push(
       ...(h
-        ? ['What changed in the last month?', 'Who are the main contributors and what do they work on?', 'What were the biggest refactors?', 'Which files change most often, and why?', 'What bugs were fixed recently?', 'How has the project evolved over time?']
+        ? [
+            'What changed in the last month?',
+            'Who are the main contributors and what do they work on?',
+            'What were the biggest refactors?',
+            'Which files change most often, and why?',
+            'What bugs were fixed recently?',
+            'How has the project evolved over time?',
+          ]
         : ['What is this project and how big is it?', 'Which languages and dependencies does it use?']),
     );
   }

@@ -55,7 +55,10 @@ export class Auth {
   private secret: Buffer;
   private failures = new Map<string, { n: number; first: number }>();
 
-  constructor(private db: DB, secret?: Buffer) {
+  constructor(
+    private db: DB,
+    secret?: Buffer,
+  ) {
     this.secret = secret ?? loadSecret();
   }
 

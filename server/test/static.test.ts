@@ -19,8 +19,16 @@ import { exportProject, importProject } from '../src/export/export.js';
 const FIXTURE = path.join(import.meta.dirname, 'fixtures/sample-app');
 const ROOT = '/work/repo';
 
-const sarif = (results: object[], rules: object[] = [], driver: object = {}) => ({ version: '2.1.0', runs: [{ tool: { driver: { name: 'x', version: '1.2.3', rules, ...driver } }, results }] });
-const result = (uri: string, extra: object = {}) => ({ ruleId: 'r1', message: { text: 'Bad thing' }, locations: [{ physicalLocation: { artifactLocation: { uri }, region: { startLine: 4, endLine: 6 } } }], ...extra });
+const sarif = (results: object[], rules: object[] = [], driver: object = {}) => ({
+  version: '2.1.0',
+  runs: [{ tool: { driver: { name: 'x', version: '1.2.3', rules, ...driver } }, results }],
+});
+const result = (uri: string, extra: object = {}) => ({
+  ruleId: 'r1',
+  message: { text: 'Bad thing' },
+  locations: [{ physicalLocation: { artifactLocation: { uri }, region: { startLine: 4, endLine: 6 } } }],
+  ...extra,
+});
 
 describe('SARIF parsing', () => {
   it('keeps paths inside the checkout and drops the rest', () => {
@@ -41,23 +49,42 @@ describe('SARIF parsing', () => {
 
   it('maps severity, kind, location and rule details', () => {
     const rules = [
-      { id: 'r1', shortDescription: { text: 'SQL injection' }, helpUri: 'https://rules.example/r1', properties: { tags: ['security', 'CWE-89: SQL Injection'], 'security-severity': '9.1' } },
+      {
+        id: 'r1',
+        shortDescription: { text: 'SQL injection' },
+        helpUri: 'https://rules.example/r1',
+        properties: { tags: ['security', 'CWE-89: SQL Injection'], 'security-severity': '9.1' },
+      },
       { id: 'r2', defaultConfiguration: { level: 'note' }, properties: { tags: ['correctness'] } },
     ];
     const { findings, version } = parseSarif(
-      sarif([result('src/a.ts'), result('src/b.ts', { ruleId: 'r2', ruleIndex: 1 }), result('../outside.ts'), result('src/c.ts', { ruleId: 'r3', level: 'error' })], rules),
+      sarif(
+        [result('src/a.ts'), result('src/b.ts', { ruleId: 'r2', ruleIndex: 1 }), result('../outside.ts'), result('src/c.ts', { ruleId: 'r3', level: 'error' })],
+        rules,
+      ),
       { tool: 'semgrep', root: ROOT, maxFindings: 10 },
     );
     expect(version).toBe('1.2.3');
     expect(findings).toHaveLength(3);
-    expect(findings[0]).toMatchObject({ tool: 'semgrep', ruleId: 'r1', severity: 'critical', kind: 'security', path: 'src/a.ts', startLine: 4, endLine: 6, message: 'Bad thing' });
+    expect(findings[0]).toMatchObject({
+      tool: 'semgrep',
+      ruleId: 'r1',
+      severity: 'critical',
+      kind: 'security',
+      path: 'src/a.ts',
+      startLine: 4,
+      endLine: 6,
+      message: 'Bad thing',
+    });
     expect(findings[0].extra).toMatchObject({ helpUri: 'https://rules.example/r1', rule: 'SQL injection', cwe: ['CWE-89'] });
     expect(findings[1]).toMatchObject({ ruleId: 'r2', severity: 'low', kind: 'bug' });
     expect(findings[2]).toMatchObject({ ruleId: 'r3', severity: 'high' });
   });
 
   it('never keeps code snippets, removes duplicates and caps the count', () => {
-    const r = result('src/a.ts', { locations: [{ physicalLocation: { artifactLocation: { uri: 'src/a.ts' }, region: { startLine: 1, snippet: { text: 'AKIASECRETSECRET' } } } }] });
+    const r = result('src/a.ts', {
+      locations: [{ physicalLocation: { artifactLocation: { uri: 'src/a.ts' }, region: { startLine: 1, snippet: { text: 'AKIASECRETSECRET' } } } }],
+    });
     const { findings, truncated } = parseSarif(sarif([r, r, result('src/b.ts'), result('src/c.ts')]), { tool: 't', root: ROOT, maxFindings: 2 });
     expect(JSON.stringify(findings)).not.toContain('AKIASECRET');
     expect(findings.map((f) => f.path)).toEqual(['src/a.ts', 'src/b.ts']);
@@ -106,7 +133,7 @@ describe('tool selection and running', () => {
     expect(selectTools('gitleaks, bogus').map((t) => [t.tool.name, t.requested])).toEqual([['gitleaks', true]]);
   });
 
-  it('gives osv-scanner a server-written config, not the repository\'s', () => {
+  it("gives osv-scanner a server-written config, not the repository's", () => {
     const osv = EXTERNAL_TOOLS.find((t) => t.name === 'osv-scanner')!;
     const args = osv.args({ dir: '/repo', report: '/s/report.sarif', scratch: '/s', hasGit: true, cfg: { timeoutMs: 1, maxFindings: 1, osvMode: 'offline' } });
     expect(args[args.indexOf('--config') + 1]).toBe('/s/osv-scanner.toml');
@@ -131,7 +158,9 @@ describe('tool selection and running', () => {
 
   it('tells a crash from a timeout', async () => {
     const env = toolEnv(os.tmpdir());
-    await expect(runTool(process.execPath, ['-e', 'process.kill(process.pid, "SIGSEGV")'], { cwd: os.tmpdir(), env, timeoutMs: 10_000 })).rejects.toThrow(/killed by signal SIGSEGV/);
+    await expect(runTool(process.execPath, ['-e', 'process.kill(process.pid, "SIGSEGV")'], { cwd: os.tmpdir(), env, timeoutMs: 10_000 })).rejects.toThrow(
+      /killed by signal SIGSEGV/,
+    );
   });
 
   it('kills the whole process tree on timeout', async () => {
@@ -156,7 +185,9 @@ describe('tool selection and running', () => {
 
   it('returns non-zero exits and rejects timeouts', async () => {
     const env = toolEnv(os.tmpdir());
-    await expect(runTool(process.execPath, ['-e', 'process.stdout.write("hi"); process.exit(3)'], { cwd: os.tmpdir(), env, timeoutMs: 10_000 })).resolves.toMatchObject({ code: 3, stdout: 'hi' });
+    await expect(
+      runTool(process.execPath, ['-e', 'process.stdout.write("hi"); process.exit(3)'], { cwd: os.tmpdir(), env, timeoutMs: 10_000 }),
+    ).resolves.toMatchObject({ code: 3, stdout: 'hi' });
     await expect(runTool(process.execPath, ['-e', 'setTimeout(() => {}, 10000)'], { cwd: os.tmpdir(), env, timeoutMs: 200 })).rejects.toThrow(/timed out/);
     await expect(runTool('/nonexistent/tool', [], { cwd: os.tmpdir(), env, timeoutMs: 1000 })).rejects.toThrow(/not installed/);
   });
@@ -185,9 +216,16 @@ process.exit(1);
       { mode: 0o755 },
     );
   };
-  const loc = (uri: string, line: number) => `[{ physicalLocation: { artifactLocation: { uri: ${JSON.stringify(uri)} }, region: { startLine: ${line}, snippet: { text: 'SNIPPET' } } } }]`;
-  stub('semgrep', `[{ ruleId: 'sql-injection', level: 'error', message: { text: 'User input reaches a SQL query' }, locations: ${loc('src/services/userService.ts', 4)} }, { ruleId: 'sql-injection', level: 'error', message: { text: 'outside' }, locations: ${loc('../../etc/passwd', 1)} }]`);
-  stub('gitleaks', `[{ ruleId: 'aws-access-token', message: { text: 'aws-access-token has detected secret AKIAABCDEFGHIJKLMNOP for file' }, partialFingerprints: { commitSha: 'ABCDEF1234567' }, locations: ${loc('src/index.ts', 1)} }]`);
+  const loc = (uri: string, line: number) =>
+    `[{ physicalLocation: { artifactLocation: { uri: ${JSON.stringify(uri)} }, region: { startLine: ${line}, snippet: { text: 'SNIPPET' } } } }]`;
+  stub(
+    'semgrep',
+    `[{ ruleId: 'sql-injection', level: 'error', message: { text: 'User input reaches a SQL query' }, locations: ${loc('src/services/userService.ts', 4)} }, { ruleId: 'sql-injection', level: 'error', message: { text: 'outside' }, locations: ${loc('../../etc/passwd', 1)} }]`,
+  );
+  stub(
+    'gitleaks',
+    `[{ ruleId: 'aws-access-token', message: { text: 'aws-access-token has detected secret AKIAABCDEFGHIJKLMNOP for file' }, partialFingerprints: { commitSha: 'ABCDEF1234567' }, locations: ${loc('src/index.ts', 1)} }]`,
+  );
 }
 
 describe('external tools in the pipeline', () => {
@@ -200,7 +238,12 @@ describe('external tools in the pipeline', () => {
   const saved = { ...config.staticAnalysis };
   const savedPath = process.env.PATH;
   const savedToken = process.env.GITHUB_TOKEN;
-  const calls = () => fs.readFileSync(logFile, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  const calls = () =>
+    fs
+      .readFileSync(logFile, 'utf8')
+      .trim()
+      .split('\n')
+      .map((l) => JSON.parse(l));
 
   beforeAll(async () => {
     fs.mkdirSync(binDir);
@@ -277,15 +320,20 @@ describe('external tools in the pipeline', () => {
     expect(fromTools.find((f) => f.tool === 'semgrep')).toMatchObject({ path: 'src/services/userService.ts', startLine: 4, kind: 'security' });
   });
 
-  it('cleans merged tool findings like the model\'s: no unindexed paths, no lines past the end', async () => {
+  it("cleans merged tool findings like the model's: no unindexed paths, no lines past the end", async () => {
     const id = 'merge-clean';
     db.prepare(`INSERT INTO repos (id, name, url, status) VALUES (?, 'mc', 'upload:mc', 'running')`).run(id);
     await analyzeDirectory(db, new MockProvider(), null, id, FIXTURE, () => undefined);
     const base = { severity: 'critical' as const, kind: 'security' as const, message: 'm' };
-    saveStaticFindings(db, id, [
-      { ...base, tool: 'osv-scanner', ruleId: 'GHSA-aaaa', path: 'package-lock.json' },
-      { ...base, tool: 'semgrep', ruleId: 'r-eof', path: 'src/services/userService.ts', startLine: 9999, endLine: 10000 },
-    ], []);
+    saveStaticFindings(
+      db,
+      id,
+      [
+        { ...base, tool: 'osv-scanner', ruleId: 'GHSA-aaaa', path: 'package-lock.json' },
+        { ...base, tool: 'semgrep', ruleId: 'r-eof', path: 'src/services/userService.ts', startLine: 9999, endLine: 10000 },
+      ],
+      [],
+    );
     await new Promise<void>((resolve, reject) => {
       const run = startReview(db, new MockProvider(), null, id, null);
       run.done.then(resolve, reject);
@@ -300,24 +348,68 @@ describe('external tools in the pipeline', () => {
 
   it('does not repeat a tool finding the review already covers', () => {
     const tool = staticFindings(db, repoId, { tool: 'semgrep' }).findings;
-    const covered = mergeStatic({ summaryMd: '', findings: [{ severity: 'high', kind: 'security', title: 'SQLi', path: 'src/services/userService.ts', startLine: 3, endLine: 5, detail: 'x' }] }, tool);
+    const covered = mergeStatic(
+      {
+        summaryMd: '',
+        findings: [{ severity: 'high', kind: 'security', title: 'SQLi', path: 'src/services/userService.ts', startLine: 3, endLine: 5, detail: 'x' }],
+      },
+      tool,
+    );
     expect(covered.findings).toHaveLength(1);
     // Nearby but not overlapping: a different issue, so the tool finding is kept.
-    expect(mergeStatic({ summaryMd: '', findings: [{ severity: 'high', kind: 'security', title: 'SQLi', path: 'src/services/userService.ts', startLine: 5, detail: 'x' }] }, tool).findings).toHaveLength(2);
+    expect(
+      mergeStatic(
+        { summaryMd: '', findings: [{ severity: 'high', kind: 'security', title: 'SQLi', path: 'src/services/userService.ts', startLine: 5, detail: 'x' }] },
+        tool,
+      ).findings,
+    ).toHaveLength(2);
     // Naming the rule covers it wherever the review put it.
-    expect(mergeStatic({ summaryMd: '', findings: [{ severity: 'low', kind: 'bug', title: 'x', path: 'src/services/userService.ts', detail: 'Semgrep sql-injection is a false positive here' }] }, tool).findings).toHaveLength(1);
+    expect(
+      mergeStatic(
+        {
+          summaryMd: '',
+          findings: [
+            { severity: 'low', kind: 'bug', title: 'x', path: 'src/services/userService.ts', detail: 'Semgrep sql-injection is a false positive here' },
+          ],
+        },
+        tool,
+      ).findings,
+    ).toHaveLength(1);
     // A file-level review finding (no line) does not hide a tool finding at a specific line.
-    const fileLevel = mergeStatic({ summaryMd: '', findings: [{ severity: 'low', kind: 'maintainability', title: 'Large file', path: 'src/services/userService.ts', detail: 'x' }] }, tool);
+    const fileLevel = mergeStatic(
+      { summaryMd: '', findings: [{ severity: 'low', kind: 'maintainability', title: 'Large file', path: 'src/services/userService.ts', detail: 'x' }] },
+      tool,
+    );
     expect(fileLevel.findings.map((f) => f.tool)).toEqual(['semgrep', undefined]);
     // An unrelated or less severe finding nearby does not hide the tool finding either.
-    expect(mergeStatic({ summaryMd: '', findings: [{ severity: 'low', kind: 'security', title: 'x', path: 'src/services/userService.ts', startLine: 4, detail: 'x' }] }, tool).findings).toHaveLength(2);
-    expect(mergeStatic({ summaryMd: '', findings: [{ severity: 'high', kind: 'bug', title: 'x', path: 'src/services/userService.ts', startLine: 4, detail: 'x' }] }, tool).findings).toHaveLength(2);
+    expect(
+      mergeStatic(
+        { summaryMd: '', findings: [{ severity: 'low', kind: 'security', title: 'x', path: 'src/services/userService.ts', startLine: 4, detail: 'x' }] },
+        tool,
+      ).findings,
+    ).toHaveLength(2);
+    expect(
+      mergeStatic(
+        { summaryMd: '', findings: [{ severity: 'high', kind: 'bug', title: 'x', path: 'src/services/userService.ts', startLine: 4, detail: 'x' }] },
+        tool,
+      ).findings,
+    ).toHaveLength(2);
     // A tool finding without a line (e.g. a CVE in a lockfile) is covered only by a finding that names it.
-    const cve = { tool: 'osv-scanner', ruleId: 'GHSA-xxxx-yyyy', severity: 'high' as const, kind: 'security' as const, path: 'package-lock.json', message: 'lodash vulnerable' };
+    const cve = {
+      tool: 'osv-scanner',
+      ruleId: 'GHSA-xxxx-yyyy',
+      severity: 'high' as const,
+      kind: 'security' as const,
+      path: 'package-lock.json',
+      message: 'lodash vulnerable',
+    };
     const lockNote = { severity: 'high' as const, kind: 'security' as const, title: 'Outdated lockfile', path: 'package-lock.json', detail: 'Old packages' };
     expect(mergeStatic({ summaryMd: '', findings: [lockNote] }, [cve]).findings).toHaveLength(2);
     expect(mergeStatic({ summaryMd: '', findings: [{ ...lockNote, detail: 'lodash is affected by GHSA-xxxx-yyyy' }] }, [cve]).findings).toHaveLength(1);
-    const elsewhere = mergeStatic({ summaryMd: '', findings: [{ severity: 'low', kind: 'bug', title: 'x', path: 'src/other.ts', startLine: 10, detail: 'x' }] }, tool);
+    const elsewhere = mergeStatic(
+      { summaryMd: '', findings: [{ severity: 'low', kind: 'bug', title: 'x', path: 'src/other.ts', startLine: 10, detail: 'x' }] },
+      tool,
+    );
     expect(elsewhere.findings.map((f) => f.tool)).toEqual(['semgrep', undefined]);
   });
 
@@ -346,7 +438,9 @@ describe('external tools in the pipeline', () => {
     const [first, ...rest] = exported.staticFindings!;
     const crafted = { ...exported, staticFindings: [{ ...first, extra: { helpUri: 'javascript:alert(document.cookie)', rule: 'x' } }, ...rest] };
     const newId = importProject(db, JSON.parse(JSON.stringify(crafted)));
-    const extras = (db.prepare('SELECT extra FROM static_findings WHERE repo_id=?').all(newId) as { extra: string | null }[]).map((r) => JSON.parse(r.extra ?? '{}'));
+    const extras = (db.prepare('SELECT extra FROM static_findings WHERE repo_id=?').all(newId) as { extra: string | null }[]).map((r) =>
+      JSON.parse(r.extra ?? '{}'),
+    );
     expect(JSON.stringify(extras)).not.toContain('javascript:');
     expect(extras).toContainEqual({ rule: 'x' });
   });
@@ -400,11 +494,24 @@ fs.writeFileSync(out, JSON.stringify({ version: '2.1.0', runs: [{ tool: { driver
     }
   });
 
-  it('keeps semgrep\'s message template, not the message with the matched code filled in', () => {
+  it("keeps semgrep's message template, not the message with the matched code filled in", () => {
     const semgrep = EXTERNAL_TOOLS.find((t) => t.name === 'semgrep')!;
     const log = sarif(
-      [{ ruleId: 'home.user.app.rules.cq.py.leak', message: { text: 'Found token "SECRET123" here' }, locations: [{ physicalLocation: { artifactLocation: { uri: 'a.py' }, region: { startLine: 1 } } }] }],
-      [{ id: 'home.user.app.rules.cq.py.leak', shortDescription: { text: 'Semgrep Finding: home.user.app.rules.cq.py.leak' }, fullDescription: { text: 'Found token $X here' }, properties: { tags: ['security'] } }],
+      [
+        {
+          ruleId: 'home.user.app.rules.cq.py.leak',
+          message: { text: 'Found token "SECRET123" here' },
+          locations: [{ physicalLocation: { artifactLocation: { uri: 'a.py' }, region: { startLine: 1 } } }],
+        },
+      ],
+      [
+        {
+          id: 'home.user.app.rules.cq.py.leak',
+          shortDescription: { text: 'Semgrep Finding: home.user.app.rules.cq.py.leak' },
+          fullDescription: { text: 'Found token $X here' },
+          properties: { tags: ['security'] },
+        },
+      ],
     );
     const [f] = parseSarif(log, { tool: 'semgrep', root: ROOT, maxFindings: 5, map: semgrep.map }).findings;
     expect(f).toMatchObject({ ruleId: 'cq.py.leak', message: 'Found token $X here' });
@@ -414,13 +521,29 @@ fs.writeFileSync(out, JSON.stringify({ version: '2.1.0', runs: [{ tool: { driver
 
   it('turns off nosemgrep comments', () => {
     const semgrep = EXTERNAL_TOOLS.find((t) => t.name === 'semgrep')!;
-    expect(semgrep.args({ dir: '/repo', report: '/s/r', scratch: '/s', hasGit: false, cfg: { timeoutMs: 1, maxFindings: 1, osvMode: 'off', semgrepRules: ['/rules'] } })).toContain('--disable-nosem');
+    expect(
+      semgrep.args({
+        dir: '/repo',
+        report: '/s/r',
+        scratch: '/s',
+        hasGit: false,
+        cfg: { timeoutMs: 1, maxFindings: 1, osvMode: 'off', semgrepRules: ['/rules'] },
+      }),
+    ).toContain('--disable-nosem');
   });
 
   it('exports every finding, and findings without runs', () => {
     const id = 'many-findings';
     db.prepare(`INSERT INTO repos (id, name, url, status) VALUES (?, 'many', 'upload:many', 'ready')`).run(id);
-    const many = Array.from({ length: 5003 }, (_, i) => ({ tool: 'semgrep', ruleId: 'r', severity: 'low' as const, kind: 'bug' as const, path: `f${i}.ts`, startLine: 1, message: 'm' }));
+    const many = Array.from({ length: 5003 }, (_, i) => ({
+      tool: 'semgrep',
+      ruleId: 'r',
+      severity: 'low' as const,
+      kind: 'bug' as const,
+      path: `f${i}.ts`,
+      startLine: 1,
+      message: 'm',
+    }));
     saveStaticFindings(db, id, many, []);
     const exported = exportProject(db, id, false);
     expect(exported.staticFindings).toHaveLength(5003);
@@ -435,7 +558,11 @@ fs.writeFileSync(out, JSON.stringify({ version: '2.1.0', runs: [{ tool: { driver
     const f = (p: string) => ({ tool: 'semgrep', ruleId: 'r', severity: 'low' as const, kind: 'bug' as const, path: p, startLine: 1, message: 'm' });
     saveStaticFindings(db, id, [f('docs/😀/a.ts'), f('docs/😀x/b.ts'), f('docs/😀')], []);
     expect(staticFindings(db, id, { prefix: 'docs/😀/' }).findings.map((x) => x.path)).toEqual(['docs/😀/a.ts']);
-    expect(staticFindings(db, id, { scope: 'docs/😀' }).findings.map((x) => x.path).sort()).toEqual(['docs/😀', 'docs/😀/a.ts']);
+    expect(
+      staticFindings(db, id, { scope: 'docs/😀' })
+        .findings.map((x) => x.path)
+        .sort(),
+    ).toEqual(['docs/😀', 'docs/😀/a.ts']);
   });
 
   it('falls back to the local rules when the registry ruleset cannot be loaded', async () => {
@@ -443,7 +570,9 @@ fs.writeFileSync(out, JSON.stringify({ version: '2.1.0', runs: [{ tool: { driver
     const before = calls().length;
     const [semgrep] = selectTools('semgrep');
     const out = await runExternalTool(semgrep.tool, FIXTURE, { ...config.staticAnalysis, semgrepRules: [rules, 'p/default'] }, { requested: true });
-    const runs = calls().slice(before).filter((c) => c.name === 'semgrep');
+    const runs = calls()
+      .slice(before)
+      .filter((c) => c.name === 'semgrep');
     expect(runs).toHaveLength(1); // the first scan exits before logging (it asked for p/default)
     expect(runs[0].args).not.toContain('p/default');
     expect(out).toMatchObject({ status: 'ran' });
@@ -464,7 +593,9 @@ fs.writeFileSync(out, JSON.stringify({ version: '2.1.0', runs: [{ tool: { driver
     // Within the hour: straight to the local rules, with a note, and no registry attempt at all.
     before = calls().length;
     const second = await runExternalTool(semgrep.tool, FIXTURE, cfg, { requested: true });
-    const run = calls().slice(before).filter((c) => c.name === 'semgrep');
+    const run = calls()
+      .slice(before)
+      .filter((c) => c.name === 'semgrep');
     expect(run).toHaveLength(1);
     expect(run[0].args).not.toContain('p/default');
     expect(second).toMatchObject({ status: 'ran' });
@@ -498,8 +629,17 @@ fs.writeFileSync(args[args.indexOf('--output') + 1], JSON.stringify({ version: '
     process.env.PATH = `${bin3}${path.delimiter}${oldPath}`;
     try {
       const [semgrep] = selectTools('semgrep');
-      const out = await runExternalTool(semgrep.tool, FIXTURE, { ...config.staticAnalysis, semgrepRules: [rules, 'p/default'], timeoutMs: 800 }, { requested: true });
-      const runs = fs.readFileSync(log3, 'utf8').trim().split('\n').map((l) => JSON.parse(l) as string[]);
+      const out = await runExternalTool(
+        semgrep.tool,
+        FIXTURE,
+        { ...config.staticAnalysis, semgrepRules: [rules, 'p/default'], timeoutMs: 800 },
+        { requested: true },
+      );
+      const runs = fs
+        .readFileSync(log3, 'utf8')
+        .trim()
+        .split('\n')
+        .map((l) => JSON.parse(l) as string[]);
       expect(runs).toHaveLength(2);
       expect(runs[0]).toContain('p/default');
       expect(runs[1]).not.toContain('p/default');
@@ -530,7 +670,13 @@ fs.writeFileSync(args[args.indexOf('--output') + 1], JSON.stringify({ version: '
     const oldPath = process.env.PATH;
     process.env.PATH = bin4;
     try {
-      const { runs } = await runStaticAnalysis(FIXTURE, [], new Map(), { ...config.staticAnalysis, tools: 'auto', semgrepRules: [rules], osvMode: 'off' }, () => undefined);
+      const { runs } = await runStaticAnalysis(
+        FIXTURE,
+        [],
+        new Map(),
+        { ...config.staticAnalysis, tools: 'auto', semgrepRules: [rules], osvMode: 'off' },
+        () => undefined,
+      );
       const byTool = new Map(runs.map((r) => [r.tool, r]));
       expect(byTool.get('opengrep')?.status).toBe('ran');
       expect(byTool.get('semgrep')).toMatchObject({ status: 'disabled', note: 'opengrep is used instead' });
@@ -541,8 +687,13 @@ fs.writeFileSync(args[args.indexOf('--output') + 1], JSON.stringify({ version: '
 
   it('reports a tool asked for by name that is not installed, or one without rules', async () => {
     const [osv] = selectTools('osv-scanner');
-    expect(await runExternalTool(osv.tool, FIXTURE, { ...config.staticAnalysis, osvMode: 'online' }, { requested: true })).toMatchObject({ status: 'not-installed' });
+    expect(await runExternalTool(osv.tool, FIXTURE, { ...config.staticAnalysis, osvMode: 'online' }, { requested: true })).toMatchObject({
+      status: 'not-installed',
+    });
     const [semgrep] = selectTools('semgrep');
-    expect(await runExternalTool(semgrep.tool, FIXTURE, { ...config.staticAnalysis, semgrepRules: [] }, { requested: true })).toMatchObject({ status: 'not-configured', note: 'SEMGREP_RULES is none' });
+    expect(await runExternalTool(semgrep.tool, FIXTURE, { ...config.staticAnalysis, semgrepRules: [] }, { requested: true })).toMatchObject({
+      status: 'not-configured',
+      note: 'SEMGREP_RULES is none',
+    });
   });
 });

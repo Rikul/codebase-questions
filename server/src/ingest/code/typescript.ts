@@ -51,7 +51,13 @@ const isClassInit = (e: ts.Expression | undefined) => Boolean(e && ts.isClassExp
 
 /** The node a symbol row is created for, by declaration: lets pass 2 map a declaration back to its row. */
 function symbolNodeOf(decl: ts.Node): ts.Node {
-  if (ts.isVariableDeclaration(decl) && ts.isVariableDeclarationList(decl.parent) && ts.isVariableStatement(decl.parent.parent) && decl.parent.declarations.length === 1) return decl.parent.parent;
+  if (
+    ts.isVariableDeclaration(decl) &&
+    ts.isVariableDeclarationList(decl.parent) &&
+    ts.isVariableStatement(decl.parent.parent) &&
+    decl.parent.declarations.length === 1
+  )
+    return decl.parent.parent;
   return decl;
 }
 
@@ -70,7 +76,14 @@ function extract(p: string, content: string): Extracted {
 
   const add = (node: ts.Node, nameNode: ts.Node, kind: string, parent: string | null, exported: boolean) => {
     const line = lineOf(sf, defStart(node, sf));
-    const s: SymbolRef = { name: nameNode.getText(sf), kind, line, endLine: lineOf(sf, node.end), exported, signature: (lines[line - 1] ?? '').trim().slice(0, 200) };
+    const s: SymbolRef = {
+      name: nameNode.getText(sf),
+      kind,
+      line,
+      endLine: lineOf(sf, node.end),
+      exported,
+      signature: (lines[line - 1] ?? '').trim().slice(0, 200),
+    };
     if (parent) s.parent = parent;
     facts.symbols.push(s);
   };
@@ -80,7 +93,11 @@ function extract(p: string, content: string): Extracted {
 
   const classMembers = (c: ts.ClassLikeDeclaration, cname: string) => {
     for (const m of c.members) {
-      if ((ts.isMethodDeclaration(m) || ts.isGetAccessorDeclaration(m) || ts.isSetAccessorDeclaration(m)) && m.name && (ts.isIdentifier(m.name) || ts.isPrivateIdentifier(m.name) || ts.isStringLiteral(m.name))) {
+      if (
+        (ts.isMethodDeclaration(m) || ts.isGetAccessorDeclaration(m) || ts.isSetAccessorDeclaration(m)) &&
+        m.name &&
+        (ts.isIdentifier(m.name) || ts.isPrivateIdentifier(m.name) || ts.isStringLiteral(m.name))
+      ) {
         add(m, m.name, 'method', cname, !hasModifier(m, ts.SyntaxKind.PrivateKeyword) && !ts.isPrivateIdentifier(m.name));
       } else if (ts.isPropertyDeclaration(m) && m.name && ts.isIdentifier(m.name) && isFunctionInit(m.initializer)) {
         add(m, m.name, 'method', cname, !hasModifier(m, ts.SyntaxKind.PrivateKeyword));
@@ -160,7 +177,8 @@ function extract(p: string, content: string): Extracted {
         if (isRequire && ts.isVariableDeclaration(decl)) {
           if (ts.isIdentifier(decl.name)) bind({ local: decl.name.text, imported: 'default', spec }, n);
           else if (ts.isObjectBindingPattern(decl.name))
-            for (const el of decl.name.elements) if (ts.isIdentifier(el.name)) bind({ local: el.name.text, imported: (el.propertyName ?? el.name).getText(sf), spec }, n);
+            for (const el of decl.name.elements)
+              if (ts.isIdentifier(el.name)) bind({ local: el.name.text, imported: (el.propertyName ?? el.name).getText(sf), spec }, n);
         }
       }
     }
@@ -177,12 +195,31 @@ const isDeclarationName = (id: ts.Node): boolean => {
   if (ts.isJsxAttribute(p) && p.name === id) return true;
   // Intrinsic JSX elements (<div>, <header>) are not references to anything in the repository.
   if ((ts.isJsxOpeningElement(p) || ts.isJsxSelfClosingElement(p) || ts.isJsxClosingElement(p)) && p.tagName === id && /^[a-z]/.test(id.getText())) return true;
-  return Boolean(p && (ts.isDeclarationStatement(p) || ts.isVariableDeclaration(p) || ts.isParameter(p) || ts.isPropertyDeclaration(p) || ts.isMethodDeclaration(p) || ts.isPropertySignature(p) || ts.isMethodSignature(p) || ts.isGetAccessor(p) || ts.isSetAccessor(p) || ts.isEnumMember(p) || ts.isBindingElement(p) || ts.isTypeParameterDeclaration(p) || ts.isPropertyAssignment(p) || ts.isClassExpression(p) || ts.isFunctionExpression(p)) && (p as ts.NamedDeclaration).name === id);
+  return Boolean(
+    p &&
+    (ts.isDeclarationStatement(p) ||
+      ts.isVariableDeclaration(p) ||
+      ts.isParameter(p) ||
+      ts.isPropertyDeclaration(p) ||
+      ts.isMethodDeclaration(p) ||
+      ts.isPropertySignature(p) ||
+      ts.isMethodSignature(p) ||
+      ts.isGetAccessor(p) ||
+      ts.isSetAccessor(p) ||
+      ts.isEnumMember(p) ||
+      ts.isBindingElement(p) ||
+      ts.isTypeParameterDeclaration(p) ||
+      ts.isPropertyAssignment(p) ||
+      ts.isClassExpression(p) ||
+      ts.isFunctionExpression(p)) &&
+    (p as ts.NamedDeclaration).name === id,
+  );
 };
 
 function useKind(id: ts.Node): { kind: Occurrence['kind']; receiver: string | null } {
   let p = id.parent;
-  if (ts.isImportSpecifier(p) || ts.isImportClause(p) || ts.isNamespaceImport(p) || ts.isExportSpecifier(p) || ts.isImportEqualsDeclaration(p)) return { kind: 'import', receiver: null };
+  if (ts.isImportSpecifier(p) || ts.isImportClause(p) || ts.isNamespaceImport(p) || ts.isExportSpecifier(p) || ts.isImportEqualsDeclaration(p))
+    return { kind: 'import', receiver: null };
   let receiver: string | null = null;
   let expr: ts.Node = id;
   if ((ts.isPropertyAccessExpression(p) || ts.isPropertyAccessChain(p)) && p.name === id) {
@@ -287,7 +324,20 @@ export class TsProject {
           const target = from != null ? this.opts.resolveImport(from, lit.text) : null;
           if (!target || !memo.has(target)) return { resolvedModule: undefined };
           const ext = path.posix.extname(target);
-          const extension = target.endsWith('.d.ts') ? ts.Extension.Dts : ({ '.ts': ts.Extension.Ts, '.tsx': ts.Extension.Tsx, '.js': ts.Extension.Js, '.jsx': ts.Extension.Jsx, '.mjs': ts.Extension.Mjs, '.cjs': ts.Extension.Cjs, '.mts': ts.Extension.Mts, '.cts': ts.Extension.Cts } as Record<string, ts.Extension>)[ext] ?? ts.Extension.Ts;
+          const extension = target.endsWith('.d.ts')
+            ? ts.Extension.Dts
+            : ((
+                {
+                  '.ts': ts.Extension.Ts,
+                  '.tsx': ts.Extension.Tsx,
+                  '.js': ts.Extension.Js,
+                  '.jsx': ts.Extension.Jsx,
+                  '.mjs': ts.Extension.Mjs,
+                  '.cjs': ts.Extension.Cjs,
+                  '.mts': ts.Extension.Mts,
+                  '.cts': ts.Extension.Cts,
+                } as Record<string, ts.Extension>
+              )[ext] ?? ts.Extension.Ts);
           return { resolvedModule: { resolvedFileName: ROOT + target, extension, isExternalLibraryImport: false } };
         }),
     };
@@ -311,7 +361,8 @@ export class TsProject {
     const out: Occurrence[] = [];
     let checker = this.checker && Date.now() < this.deadline ? this.checker : null;
     const stopped = () => {
-      if (!this.note) this.note = `Type-checked reference resolution stopped after ${Math.round(this.opts.budgetMs / 1000)}s (TS_CHECKER_BUDGET_MS); the remaining files are resolved by imports and names.`;
+      if (!this.note)
+        this.note = `Type-checked reference resolution stopped after ${Math.round(this.opts.budgetMs / 1000)}s (TS_CHECKER_BUDGET_MS); the remaining files are resolved by imports and names.`;
     };
     if (this.checker && !checker) stopped();
     let lookups = 0;
@@ -372,7 +423,8 @@ export class TsProject {
       const name = nameNode && (ts.isIdentifier(nameNode) || ts.isPrivateIdentifier(nameNode) || ts.isStringLiteral(nameNode)) ? nameNode.text : null;
       const row = name ? this.rows.get(`${target}:${line}:${name}`) : undefined;
       // The declaration itself, or a member of an object literal held by a top-level variable.
-      if (row && (n === decl || ts.isVariableDeclaration(n))) return { path: target, line, symbol: row.parent ? `${row.parent}.${row.name}` : row.name, confidence: 'typed' };
+      if (row && (n === decl || ts.isVariableDeclaration(n)))
+        return { path: target, line, symbol: row.parent ? `${row.parent}.${row.name}` : row.name, confidence: 'typed' };
       // A member of an interface or object type (`p.complete()` with `p: Provider`): the implementation is
       // chosen at run time, so let the name-based resolver pick a method rather than dropping the call.
       if (ts.isInterfaceDeclaration(n) || ts.isTypeLiteralNode(n)) return undefined;
@@ -430,7 +482,8 @@ export class TsProject {
     let spec: string | null = null;
     for (let n: ts.Node | undefined = d; n; n = n.parent) {
       if (ts.isImportDeclaration(n) && ts.isStringLiteral(n.moduleSpecifier)) spec = n.moduleSpecifier.text;
-      else if (ts.isImportEqualsDeclaration(n) && ts.isExternalModuleReference(n.moduleReference) && ts.isStringLiteral(n.moduleReference.expression)) spec = n.moduleReference.expression.text;
+      else if (ts.isImportEqualsDeclaration(n) && ts.isExternalModuleReference(n.moduleReference) && ts.isStringLiteral(n.moduleReference.expression))
+        spec = n.moduleReference.expression.text;
       if (spec) break;
     }
     if (!spec || spec.startsWith('.')) return undefined;

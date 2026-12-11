@@ -35,21 +35,33 @@ function where(repoId: string, f: CommitFilter): { sql: string; args: unknown[] 
     parts.push(`(${buckets.map((b) => (Number.isFinite(b.max) ? `(${LINES} >= ? AND ${LINES} < ?)` : `${LINES} >= ?`)).join(' OR ')})`);
     for (const b of buckets) args.push(b.min, ...(Number.isFinite(b.max) ? [b.max] : []));
   }
-  if (f.minLines != null) parts.push(`${LINES} >= ?`), args.push(f.minLines);
-  if (f.maxLines != null) parts.push(`${LINES} <= ?`), args.push(f.maxLines);
-  if (f.q) parts.push(`(c.subject LIKE ? ESCAPE '\\' OR c.body LIKE ? ESCAPE '\\')`), args.push(...Array(2).fill(`%${f.q.replace(/[\\%_]/g, (m) => '\\' + m)}%`));
-  if (f.author) parts.push('c.author = ?'), args.push(f.author);
-  if (f.since) parts.push('c.date >= ?'), args.push(f.since);
-  if (f.until) parts.push('c.date <= ?'), args.push(f.until);
+  if (f.minLines != null) (parts.push(`${LINES} >= ?`), args.push(f.minLines));
+  if (f.maxLines != null) (parts.push(`${LINES} <= ?`), args.push(f.maxLines));
+  if (f.q)
+    (parts.push(`(c.subject LIKE ? ESCAPE '\\' OR c.body LIKE ? ESCAPE '\\')`), args.push(...Array(2).fill(`%${f.q.replace(/[\\%_]/g, (m) => '\\' + m)}%`)));
+  if (f.author) (parts.push('c.author = ?'), args.push(f.author));
+  if (f.since) (parts.push('c.date >= ?'), args.push(f.since));
+  if (f.until) (parts.push('c.date <= ?'), args.push(f.until));
   if (f.path) {
     const p = f.path.replace(/^\.?\//, '').replace(/\/+$/, '');
-    parts.push(`EXISTS (SELECT 1 FROM file_commits fc WHERE fc.repo_id = c.repo_id AND fc.sha = c.sha AND (fc.path = ? OR fc.path LIKE ? ESCAPE '\\' OR fc.old_path = ?))`);
+    parts.push(
+      `EXISTS (SELECT 1 FROM file_commits fc WHERE fc.repo_id = c.repo_id AND fc.sha = c.sha AND (fc.path = ? OR fc.path LIKE ? ESCAPE '\\' OR fc.old_path = ?))`,
+    );
     args.push(p, `${p.replace(/[\\%_]/g, (m) => '\\' + m)}/%`, p);
   }
   return { sql: parts.join(' AND '), args };
 }
 
-const row = (r: any): CommitListItem => ({ sha: r.sha, author: r.author, date: r.date, subject: r.subject, type: (r.type ?? 'other') as CommitType, added: r.added ?? 0, deleted: r.deleted ?? 0, files: r.files ?? 0 });
+const row = (r: any): CommitListItem => ({
+  sha: r.sha,
+  author: r.author,
+  date: r.date,
+  subject: r.subject,
+  type: (r.type ?? 'other') as CommitType,
+  added: r.added ?? 0,
+  deleted: r.deleted ?? 0,
+  files: r.files ?? 0,
+});
 
 /** Commits matching the filter, newest first. */
 export function listCommits(db: DB, repoId: string, f: CommitFilter = {}): CommitList {
@@ -65,29 +77,60 @@ export function listCommits(db: DB, repoId: string, f: CommitFilter = {}): Commi
 
 /** Size, languages and history statistics for the Repository tab and its insights. */
 export function repoStats(db: DB, repoId: string): RepoStats {
-  const totals = db.prepare('SELECT count(*) AS files, coalesce(sum(lines),0) AS lines FROM files WHERE repo_id=?').get(repoId) as { files: number; lines: number };
-  const languages = (db
-    .prepare(`SELECT lang, count(*) AS files, coalesce(sum(lines),0) AS lines FROM files WHERE repo_id=? AND lang IS NOT NULL GROUP BY lang ORDER BY lines DESC LIMIT 12`)
-    .all(repoId) as { lang: string; files: number; lines: number }[]);
+  const totals = db.prepare('SELECT count(*) AS files, coalesce(sum(lines),0) AS lines FROM files WHERE repo_id=?').get(repoId) as {
+    files: number;
+    lines: number;
+  };
+  const languages = db
+    .prepare(
+      `SELECT lang, count(*) AS files, coalesce(sum(lines),0) AS lines FROM files WHERE repo_id=? AND lang IS NOT NULL GROUP BY lang ORDER BY lines DESC LIMIT 12`,
+    )
+    .all(repoId) as { lang: string; files: number; lines: number }[];
   if (!historyAvailable(db, repoId)) return { ...totals, languages, history: null };
   const meta = historyMeta(db, repoId);
-  const range = db.prepare('SELECT count(*) AS n, min(date) AS first, max(date) AS last FROM commits WHERE repo_id=?').get(repoId) as { n: number; first: string | null; last: string | null };
-  const authors = (db
-    .prepare(`SELECT author, count(*) AS commits, coalesce(sum(added),0) AS added, coalesce(sum(deleted),0) AS deleted FROM commits WHERE repo_id=? GROUP BY author ORDER BY commits DESC LIMIT 12`)
-    .all(repoId) as { author: string; commits: number; added: number; deleted: number }[]);
-  const months = (db
-    .prepare(`SELECT substr(date,1,7) AS month, count(*) AS commits, coalesce(sum(added),0) AS added, coalesce(sum(deleted),0) AS deleted FROM commits WHERE repo_id=? GROUP BY month ORDER BY month`)
-    .all(repoId) as { month: string; commits: number; added: number; deleted: number }[]);
+  const range = db.prepare('SELECT count(*) AS n, min(date) AS first, max(date) AS last FROM commits WHERE repo_id=?').get(repoId) as {
+    n: number;
+    first: string | null;
+    last: string | null;
+  };
+  const authors = db
+    .prepare(
+      `SELECT author, count(*) AS commits, coalesce(sum(added),0) AS added, coalesce(sum(deleted),0) AS deleted FROM commits WHERE repo_id=? GROUP BY author ORDER BY commits DESC LIMIT 12`,
+    )
+    .all(repoId) as { author: string; commits: number; added: number; deleted: number }[];
+  const months = db
+    .prepare(
+      `SELECT substr(date,1,7) AS month, count(*) AS commits, coalesce(sum(added),0) AS added, coalesce(sum(deleted),0) AS deleted FROM commits WHERE repo_id=? GROUP BY month ORDER BY month`,
+    )
+    .all(repoId) as { month: string; commits: number; added: number; deleted: number }[];
   const types = Object.fromEntries(COMMIT_TYPES.map((t) => [t, 0])) as Record<CommitType, number>;
-  for (const r of db.prepare(`SELECT coalesce(type,'other') AS type, count(*) AS n FROM commits WHERE repo_id=? GROUP BY 1`).all(repoId) as { type: CommitType; n: number }[]) types[r.type in types ? r.type : 'other'] += r.n;
+  for (const r of db.prepare(`SELECT coalesce(type,'other') AS type, count(*) AS n FROM commits WHERE repo_id=? GROUP BY 1`).all(repoId) as {
+    type: CommitType;
+    n: number;
+  }[])
+    types[r.type in types ? r.type : 'other'] += r.n;
   const sizes = Object.fromEntries(SIZE_BUCKETS.map((b) => [b.id, 0])) as Record<SizeBucket, number>;
   for (const r of db.prepare(`SELECT coalesce(added,0)+coalesce(deleted,0) AS n FROM commits WHERE repo_id=?`).all(repoId) as { n: number }[]) {
     sizes[SIZE_BUCKETS.find((b) => r.n >= b.min && r.n < b.max)!.id]++;
   }
-  const biggest = (db.prepare(`SELECT * FROM commits WHERE repo_id=? ORDER BY coalesce(added,0)+coalesce(deleted,0) DESC LIMIT 8`).all(repoId) as any[]).map(row);
+  const biggest = (db.prepare(`SELECT * FROM commits WHERE repo_id=? ORDER BY coalesce(added,0)+coalesce(deleted,0) DESC LIMIT 8`).all(repoId) as any[]).map(
+    row,
+  );
   return {
     ...totals,
     languages,
-    history: { commits: range.n, total: meta.total, shallow: meta.shallow, capped: meta.capped || meta.truncated, first: range.first, last: range.last, authors, months, types, sizes, biggest },
+    history: {
+      commits: range.n,
+      total: meta.total,
+      shallow: meta.shallow,
+      capped: meta.capped || meta.truncated,
+      first: range.first,
+      last: range.last,
+      authors,
+      months,
+      types,
+      sizes,
+      biggest,
+    },
   };
 }

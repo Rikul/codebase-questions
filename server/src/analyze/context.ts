@@ -30,22 +30,60 @@ export interface RepoContext {
   staticFindings?: StaticFinding[];
 }
 
-export const NON_CODE = new Set(['markdown', 'mdx', 'text', 'rst', 'json', 'jsonc', 'yaml', 'toml', 'ini', 'xml', 'dotenv', 'html', 'css', 'scss', 'less', 'svg']);
+export const NON_CODE = new Set([
+  'markdown',
+  'mdx',
+  'text',
+  'rst',
+  'json',
+  'jsonc',
+  'yaml',
+  'toml',
+  'ini',
+  'xml',
+  'dotenv',
+  'html',
+  'css',
+  'scss',
+  'less',
+  'svg',
+]);
 
 /**
  * Severity for a static security signal (a regex match, so unconfirmed). Shared by the offline
  * security insights and the offline code review so both report the same level for the same match.
  */
 export const SIGNAL_SEVERITY: Record<string, 'low' | 'medium' | 'high'> = {
-  'code-exec': 'high', 'command-exec': 'medium', 'shell-true': 'high', 'sql-concat': 'high', 'xss-sink': 'medium', deserialization: 'high',
-  'weak-crypto': 'low', 'hardcoded-secret': 'high', 'tls-disabled': 'high', 'cors-wildcard': 'low', 'path-traversal': 'high', ssrf: 'high', redirect: 'medium',
+  'code-exec': 'high',
+  'command-exec': 'medium',
+  'shell-true': 'high',
+  'sql-concat': 'high',
+  'xss-sink': 'medium',
+  deserialization: 'high',
+  'weak-crypto': 'low',
+  'hardcoded-secret': 'high',
+  'tls-disabled': 'high',
+  'cors-wildcard': 'low',
+  'path-traversal': 'high',
+  ssrf: 'high',
+  redirect: 'medium',
 };
 
 /** Readable title for each static security signal kind. */
 export const SIGNAL_TITLES: Record<string, string> = {
-  'code-exec': 'Dynamic code execution', 'command-exec': 'OS command execution', 'shell-true': 'Shell invocation with shell=true', 'sql-concat': 'SQL built by string concatenation',
-  'xss-sink': 'Raw HTML rendering (XSS sink)', deserialization: 'Unsafe deserialization', 'weak-crypto': 'Weak cryptography / non-crypto randomness', 'hardcoded-secret': 'Possible hard-coded secret',
-  'tls-disabled': 'TLS verification disabled', 'cors-wildcard': 'Permissive CORS', 'path-traversal': 'File access from request input', ssrf: 'Outbound request from user input', redirect: 'Open redirect',
+  'code-exec': 'Dynamic code execution',
+  'command-exec': 'OS command execution',
+  'shell-true': 'Shell invocation with shell=true',
+  'sql-concat': 'SQL built by string concatenation',
+  'xss-sink': 'Raw HTML rendering (XSS sink)',
+  deserialization: 'Unsafe deserialization',
+  'weak-crypto': 'Weak cryptography / non-crypto randomness',
+  'hardcoded-secret': 'Possible hard-coded secret',
+  'tls-disabled': 'TLS verification disabled',
+  'cors-wildcard': 'Permissive CORS',
+  'path-traversal': 'File access from request input',
+  ssrf: 'Outbound request from user input',
+  redirect: 'Open redirect',
 };
 
 export function isCode(f: { lang: string | null }): boolean {
@@ -134,7 +172,13 @@ export function cleanRefs<T extends { path: string; startLine?: number; endLine?
 }
 
 export function slug(s: string): string {
-  return s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 48) || 'x';
+  return (
+    s
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '')
+      .slice(0, 48) || 'x'
+  );
 }
 
 /** First prose paragraphs of a README, without badges, headings, HTML or link definitions. */
@@ -151,6 +195,11 @@ export function readmeIntro(md: string, max = 600): string {
     .split(/\n\s*\n/)
     .map((p) => p.trim())
     .filter((p) => p && !p.startsWith('#') && !p.startsWith('```') && !/^[-*|>]/.test(p) && p.replace(/[^A-Za-z]/g, '').length > 30);
-  const text = paras.slice(0, 2).join(' ').replace(/\s+/g, ' ').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/\[([^\]]+)\]\[[^\]]*\]/g, '$1');
+  const text = paras
+    .slice(0, 2)
+    .join(' ')
+    .replace(/\s+/g, ' ')
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/\[([^\]]+)\]\[[^\]]*\]/g, '$1');
   return text.length > max ? text.slice(0, max).replace(/\s\S*$/, '') + '…' : text;
 }

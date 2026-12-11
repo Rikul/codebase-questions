@@ -39,7 +39,10 @@ export function parseRepoUrl(input: string): ParsedRepoUrl {
   if (u.protocol !== 'https:') throw new Error('Only https:// Git URLs are supported');
   if (u.username || u.password) throw new Error('Do not put credentials in the URL; set GITHUB_TOKEN on the server instead');
   // GitHub web URLs like /owner/repo/tree/branch
-  const parts = u.pathname.replace(/\.git$/, '').split('/').filter(Boolean);
+  const parts = u.pathname
+    .replace(/\.git$/, '')
+    .split('/')
+    .filter(Boolean);
   if (u.hostname === 'github.com' && parts.length >= 4 && parts[2] === 'tree') {
     branch ??= parts.slice(3).join('/');
     parts.length = 2;
@@ -108,12 +111,23 @@ export type CheckoutResult = { commit: string; history: HistoryInfo | null; warn
  * a token) is passed on the command line only, never stored; prepareCheckout then scrubs and checks
  * the checkout exactly as after a clone.
  */
-export async function updateCheckout(dest: string, cleanUrl: string, fetchUrl: string, branch: string | undefined, depth: number, secret?: string): Promise<CheckoutResult | null> {
+export async function updateCheckout(
+  dest: string,
+  cleanUrl: string,
+  fetchUrl: string,
+  branch: string | undefined,
+  depth: number,
+  secret?: string,
+): Promise<CheckoutResult | null> {
   if (depth < 0 || !fs.existsSync(path.join(dest, '.git'))) return null;
   const env = gitEnv();
   // Fixed argument lists, no shell, no hooks, no symlinks, no background gc.
   const g = (args: string[]) =>
-    run('git', ['-C', dest, '-c', 'core.symlinks=false', '-c', 'core.hooksPath=/dev/null', '-c', 'gc.auto=0', ...args], { env, timeout: config.ingest.cloneTimeoutMs, maxBuffer: 10 * 1024 * 1024 });
+    run('git', ['-C', dest, '-c', 'core.symlinks=false', '-c', 'core.hooksPath=/dev/null', '-c', 'gc.auto=0', ...args], {
+      env,
+      timeout: config.ingest.cloneTimeoutMs,
+      maxBuffer: 10 * 1024 * 1024,
+    });
   const remote = (await g(['config', '--get', 'remote.origin.url']).catch(() => ({ stdout: '' }))).stdout.trim();
   if (remote !== cleanUrl) return null;
   try {
@@ -153,7 +167,12 @@ export async function syncRepo(p: ParsedRepoUrl, dest: string): Promise<Checkout
  * Post-clone setup: scrub credentials and record history (or drop .git), then enforce size limits.
  * On any failure the checkout is deleted, so a token can never be left on disk.
  */
-export async function prepareCheckout(dest: string, cleanUrl: string, depth: number, secret?: string): Promise<{ commit: string; history: HistoryInfo | null; warnings: string[] }> {
+export async function prepareCheckout(
+  dest: string,
+  cleanUrl: string,
+  depth: number,
+  secret?: string,
+): Promise<{ commit: string; history: HistoryInfo | null; warnings: string[] }> {
   const env = gitEnv();
   const warnings: string[] = [];
   let commit: string;
@@ -170,7 +189,9 @@ export async function prepareCheckout(dest: string, cleanUrl: string, depth: num
       if (gitMb > config.ingest.maxHistoryMb) {
         fs.rmSync(path.join(dest, '.git'), { recursive: true, force: true });
         history = null;
-        warnings.push(`Git history is ${gitMb.toFixed(0)} MB (over MAX_HISTORY_MB=${config.ingest.maxHistoryMb}); continuing without history. Lower HISTORY_DEPTH to keep some.`);
+        warnings.push(
+          `Git history is ${gitMb.toFixed(0)} MB (over MAX_HISTORY_MB=${config.ingest.maxHistoryMb}); continuing without history. Lower HISTORY_DEPTH to keep some.`,
+        );
       }
     }
   } catch (err) {

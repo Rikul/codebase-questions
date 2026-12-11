@@ -31,7 +31,33 @@ const NON_CODE = new Set(['markdown', 'mdx', 'text', 'rst', 'json', 'jsonc', 'ya
 const MAX_NODES = 400;
 const MAX_DIR_DEPTH = 8;
 /** Folders for tooling, docs, examples and assets rather than application code. */
-const META_DIRS = new Set(['scripts', 'script', 'tools', 'tooling', 'bin', 'docs', 'doc', 'dev-docs', 'documentation', 'examples', 'example', 'samples', 'demo', 'demos', 'public', 'static', 'assets', 'config', 'configs', 'deploy', 'infra', 'ci', 'build', 'benchmarks', 'bench']);
+const META_DIRS = new Set([
+  'scripts',
+  'script',
+  'tools',
+  'tooling',
+  'bin',
+  'docs',
+  'doc',
+  'dev-docs',
+  'documentation',
+  'examples',
+  'example',
+  'samples',
+  'demo',
+  'demos',
+  'public',
+  'static',
+  'assets',
+  'config',
+  'configs',
+  'deploy',
+  'infra',
+  'ci',
+  'build',
+  'benchmarks',
+  'bench',
+]);
 /** Most children a node (or the top level) shows; more are bucketed into groups. */
 export const MAX_CHILDREN = 8;
 /** Directories with fewer code files than this are not split into subdirectories. */
@@ -49,10 +75,13 @@ function manifestName(file: string, content: string | undefined): string | null 
     return null;
   }
   const m =
-    (file.endsWith('pyproject.toml') || file.endsWith('Cargo.toml')) ? content.match(/^\s*name\s*=\s*["']([^"']+)["']/m)
-    : file.endsWith('go.mod') ? content.match(/^module\s+(\S+)/m)
-    : file.endsWith('pom.xml') ? content.match(/<artifactId>([^<]+)<\/artifactId>/)
-    : null;
+    file.endsWith('pyproject.toml') || file.endsWith('Cargo.toml')
+      ? content.match(/^\s*name\s*=\s*["']([^"']+)["']/m)
+      : file.endsWith('go.mod')
+        ? content.match(/^module\s+(\S+)/m)
+        : file.endsWith('pom.xml')
+          ? content.match(/<artifactId>([^<]+)<\/artifactId>/)
+          : null;
   return m ? m[1] : null;
 }
 
@@ -84,9 +113,14 @@ function relName(parent: string, p: string): string {
   const segs = rel.split('/');
   const generic = (x: string) => ['src', 'main', 'index', 'source', 'lib'].includes(x);
   // A folded chain like shared/src is named after its first real folder ("Shared").
-  const last = generic(segs[segs.length - 1]) && segs.length > 1 ? [...segs].reverse().find((x) => !generic(x)) ?? segs[0] : segs[segs.length - 1];
+  const last = generic(segs[segs.length - 1]) && segs.length > 1 ? ([...segs].reverse().find((x) => !generic(x)) ?? segs[0]) : segs[segs.length - 1];
   if (generic(last)) return `${rel}/`;
-  return last.replace(/[-_]+/g, ' ').trim().replace(/\b\w/g, (c) => c.toUpperCase()) || last;
+  return (
+    last
+      .replace(/[-_]+/g, ' ')
+      .trim()
+      .replace(/\b\w/g, (c) => c.toUpperCase()) || last
+  );
 }
 
 /** Build the component tree. `files` must include manifest contents for package detection; `edges` (file imports) group related directories. */
@@ -95,7 +129,12 @@ export function buildHierarchy(files: FileIn[], extraWorkspaceRoot = false, edge
   const byPath = new Map(files.map((f) => [f.path, f]));
   const used = new Set<string>();
   const idFor = (p: string) => {
-    const base = (p || 'root').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 48) || 'x';
+    const base =
+      (p || 'root')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '')
+        .slice(0, 48) || 'x';
     let id = base;
     for (let i = 2; used.has(id); i++) id = `${base}-${i}`;
     used.add(id);
@@ -184,7 +223,7 @@ export function buildHierarchy(files: FileIn[], extraWorkspaceRoot = false, edge
         for (const [b, n] of a.links) {
           if (a.first > b.first || a.role !== b.role || a.role === 'test' || a.size + b.size > total / 2) continue;
           const score = n / (a.size * b.size);
-          if (score > bestScore) (best = [a, b]), (bestScore = score);
+          if (score > bestScore) ((best = [a, b]), (bestScore = score));
         }
       }
       if (best) {
@@ -196,7 +235,9 @@ export function buildHierarchy(files: FileIn[], extraWorkspaceRoot = false, edge
       const peers = (c: Cluster) => clusters.filter((o) => o !== c && o.role === c.role);
       const small = clusters.filter((c) => peers(c).length).reduce((m, c) => (c.size < m.size || (c.size === m.size && c.first > m.first) ? c : m));
       // Into the smallest peer, nearest in name order on a tie.
-      const into = peers(small).reduce((m, c) => (c.size < m.size || (c.size === m.size && Math.abs(c.first - small.first) < Math.abs(m.first - small.first)) ? c : m));
+      const into = peers(small).reduce((m, c) =>
+        c.size < m.size || (c.size === m.size && Math.abs(c.first - small.first) < Math.abs(m.first - small.first)) ? c : m,
+      );
       merge(into, small);
     }
     clusters.sort((a, b) => a.first - b.first);
@@ -204,7 +245,10 @@ export function buildHierarchy(files: FileIn[], extraWorkspaceRoot = false, edge
       if (c.members.length === 1) return nodes[c.members[0]];
       const members = c.members.sort((a, b) => a - b).map((i) => nodes[i]);
       const named = [...members].sort((a, b) => codeCount(b) - codeCount(a));
-      const name = `${named.slice(0, 2).map((m) => m.name).join(', ')}${named.length > 2 ? ` +${named.length - 2}` : ''}`;
+      const name = `${named
+        .slice(0, 2)
+        .map((m) => m.name)
+        .join(', ')}${named.length > 2 ? ` +${named.length - 2}` : ''}`;
       count++;
       return {
         id: idFor(`${parent} group ${named[0].path || named[0].name}`),
@@ -245,7 +289,9 @@ export function buildHierarchy(files: FileIn[], extraWorkspaceRoot = false, edge
       for (;;) {
         if (pkgs.has(target) && target !== child) break;
         const direct = targetItems.filter((f) => !f.path.slice(target.length + 1).includes('/'));
-        const next = new Set(targetItems.filter((f) => f.path.slice(target.length + 1).includes('/')).map((f) => `${target}/${f.path.slice(target.length + 1).split('/')[0]}`));
+        const next = new Set(
+          targetItems.filter((f) => f.path.slice(target.length + 1).includes('/')).map((f) => `${target}/${f.path.slice(target.length + 1).split('/')[0]}`),
+        );
         if (direct.some(isCode) || next.size !== 1) break;
         target = [...next][0];
         targetItems = targetItems.filter((f) => f.path.startsWith(target + '/'));
@@ -284,7 +330,10 @@ export function buildHierarchy(files: FileIn[], extraWorkspaceRoot = false, edge
     const rootCode = own.filter((p) => isCode(byPath.get(p)!));
     if (!rootCode.length) return capChildren(modules, '');
     count++;
-    return capChildren([{ id: idFor(''), path: '', name: pkgs.get('') ?? 'Project root', kind: pkgs.has('') ? 'package' : 'module', children: [], ownFiles: own }, ...modules], '');
+    return capChildren(
+      [{ id: idFor(''), path: '', name: pkgs.get('') ?? 'Project root', kind: pkgs.has('') ? 'package' : 'module', children: [], ownFiles: own }, ...modules],
+      '',
+    );
   }
 
   const out: HierNode[] = [];

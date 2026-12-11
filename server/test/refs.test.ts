@@ -24,7 +24,16 @@ describe('symbol ranges and references', () => {
 
   it('finds callers with their enclosing symbol', () => {
     const callers = refs(`target_path='src/services/userService.ts' AND name='getUser' AND kind='call'`);
-    expect(callers).toEqual([expect.objectContaining({ path: 'src/routes/users.ts', line: 7, from_symbol: 'GET /users/:id', from_line: 6, confidence: 'typed', target_symbol: 'getUser' })]);
+    expect(callers).toEqual([
+      expect.objectContaining({
+        path: 'src/routes/users.ts',
+        line: 7,
+        from_symbol: 'GET /users/:id',
+        from_line: 6,
+        confidence: 'typed',
+        target_symbol: 'getUser',
+      }),
+    ]);
   });
 
   it('finds callees inside a function, including external packages', () => {

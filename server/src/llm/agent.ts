@@ -75,7 +75,10 @@ export class AgentSession<T> {
     if (fin && name === submitName(fin)) {
       const parsed = fin.schema.safeParse(input);
       if (!parsed.success) {
-        const msg = parsed.error.issues.slice(0, 5).map((i) => `${i.path.join('.')}: ${i.message}`).join('; ');
+        const msg = parsed.error.issues
+          .slice(0, 5)
+          .map((i) => `${i.path.join('.')}: ${i.message}`)
+          .join('; ');
         this.opts.onEvent?.({ type: 'tool_result', id, name, summary: `Submission rejected: ${msg}`, isError: true });
         return { content: `Invalid submission, fix and resubmit: ${msg}`, isError: true };
       }

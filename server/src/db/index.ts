@@ -326,7 +326,8 @@ function migrate(db: DB) {
   // Keyword search holds searchable chunks only. The triggers keep chunks_fts in step; they are
   // (re)created here so databases from before the searchable column get the conditions too.
   // One transaction, so a stop between dropping and creating never leaves chunks_fts unmaintained.
-  db.transaction(() => db.exec(`
+  db.transaction(() =>
+    db.exec(`
     DROP TRIGGER IF EXISTS chunks_ai;
     DROP TRIGGER IF EXISTS chunks_ad;
     CREATE TRIGGER IF NOT EXISTS chunks_fts_ai AFTER INSERT ON chunks WHEN new.searchable = 1 BEGIN
@@ -335,7 +336,8 @@ function migrate(db: DB) {
     CREATE TRIGGER IF NOT EXISTS chunks_fts_ad AFTER DELETE ON chunks WHEN old.searchable = 1 BEGIN
       INSERT INTO chunks_fts(chunks_fts, rowid, content, path, repo_id) VALUES ('delete', old.id, old.content, old.path, old.repo_id);
     END;
-  `))();
+  `),
+  )();
   // Flows (sequence diagrams) were removed.
   db.exec('DROP TABLE IF EXISTS flows');
   backfillCommitStats(db);
@@ -351,7 +353,9 @@ export function backfillCommitStats(db: DB, repoId?: string) {
     .all(...(repoId ? [repoId] : [])) as { repo_id: string; sha: string; subject: string }[];
   if (!missing.length) return;
   const sums = db.prepare('SELECT coalesce(sum(added),0) AS a, coalesce(sum(deleted),0) AS d, count(*) AS n FROM file_commits WHERE repo_id=? AND sha=?');
-  const upd = db.prepare(`UPDATE commits SET added=?, deleted=?, files=?, type=coalesce(type, ?), type_source=coalesce(type_source, 'rule') WHERE repo_id=? AND sha=?`);
+  const upd = db.prepare(
+    `UPDATE commits SET added=?, deleted=?, files=?, type=coalesce(type, ?), type_source=coalesce(type_source, 'rule') WHERE repo_id=? AND sha=?`,
+  );
   db.transaction(() => {
     for (const c of missing) {
       const s = sums.get(c.repo_id, c.sha) as { a: number; d: number; n: number };
@@ -372,7 +376,22 @@ export function json<T>(v: string | null | undefined, fallback: T): T {
 /** Remove all derived analysis for a repo (keeps the repo row, jobs and conversations). */
 export function clearAnalysis(db: DB, repoId: string) {
   const tx = db.transaction(() => {
-    for (const t of ['file_edges', 'symbols', 'refs', 'chunks', 'components', 'connections', 'insights', 'suggested_questions', 'diagram_answers', 'commits', 'file_commits', 'symbol_history', 'static_findings', 'static_runs']) {
+    for (const t of [
+      'file_edges',
+      'symbols',
+      'refs',
+      'chunks',
+      'components',
+      'connections',
+      'insights',
+      'suggested_questions',
+      'diagram_answers',
+      'commits',
+      'file_commits',
+      'symbol_history',
+      'static_findings',
+      'static_runs',
+    ]) {
       db.prepare(`DELETE FROM ${t} WHERE repo_id = ?`).run(repoId);
     }
   });
@@ -385,10 +404,10 @@ export function clearAnalysis(db: DB, repoId: string) {
  * WAL is checkpointed and truncated. secure_delete has already zeroed the deleted content.
  */
 export async function compactDb(db: DB, pagesPerStep = 1000): Promise<{ beforeMb: number; afterMb: number }> {
-  const size = () => (db.pragma('page_count', { simple: true }) as number) * (db.pragma('page_size', { simple: true }) as number) / 1024 / 1024;
+  const size = () => ((db.pragma('page_count', { simple: true }) as number) * (db.pragma('page_size', { simple: true }) as number)) / 1024 / 1024;
   const beforeMb = size();
   const free = () => db.pragma('freelist_count', { simple: true }) as number;
-  for (let left = free(); left > 0; ) {
+  for (let left = free(); left > 0;) {
     db.pragma(`incremental_vacuum(${Math.max(1, Math.floor(pagesPerStep))})`);
     const now = free();
     // No progress (e.g. a database not in incremental mode): stop rather than spin.

@@ -81,7 +81,10 @@ describe('analysis pipeline (offline provider)', () => {
       if (ev.type === 'token' && ++tokens === 2) break;
     }
     expect(tokens).toBe(2);
-    const msgs = db.prepare('SELECT role, content FROM messages WHERE conversation_id=? ORDER BY id').all(conversationId) as { role: string; content: string }[];
+    const msgs = db.prepare('SELECT role, content FROM messages WHERE conversation_id=? ORDER BY id').all(conversationId) as {
+      role: string;
+      content: string;
+    }[];
     expect(msgs.map((m) => m.role)).toEqual(['user', 'assistant']);
     expect(msgs[1].content).toMatch(/Stopped before the answer finished/);
     db.prepare('DELETE FROM conversations WHERE id=?').run(conversationId); // later tests count conversations
@@ -140,9 +143,13 @@ describe('background code review', () => {
     db.prepare(`INSERT INTO repos (id, name, url, status) VALUES ('background', 'sample', 'https://github.com/acme/sample', 'running')`).run();
     const mock = new MockProvider();
     let release!: () => void;
-    const blocked = new Promise<void>((resolve) => { release = resolve; });
+    const blocked = new Promise<void>((resolve) => {
+      release = resolve;
+    });
     let ready!: () => void;
-    const resultsReady = new Promise<void>((resolve) => { ready = resolve; });
+    const resultsReady = new Promise<void>((resolve) => {
+      ready = resolve;
+    });
     const llm = Object.create(mock) as import('../src/llm/provider.js').LLMProvider;
     Object.defineProperty(llm, 'name', { value: 'test' });
     llm.runAgent = async (opts) => {
@@ -151,7 +158,20 @@ describe('background code review', () => {
     };
     const stages: string[] = [];
     const progress: number[] = [];
-    const analysis = analyzeDirectory(db, llm, null, 'background', FIXTURE, (stage, _message, fraction) => { stages.push(stage); progress.push(fraction); }, () => undefined, null, ready);
+    const analysis = analyzeDirectory(
+      db,
+      llm,
+      null,
+      'background',
+      FIXTURE,
+      (stage, _message, fraction) => {
+        stages.push(stage);
+        progress.push(fraction);
+      },
+      () => undefined,
+      null,
+      ready,
+    );
     await resultsReady;
     const count = (table: string) => (db.prepare(`SELECT count(*) n FROM ${table} WHERE repo_id='background'`).get() as { n: number }).n;
     try {
@@ -178,12 +198,20 @@ describe('insights from a model reply with missing optional fields', () => {
     const mock = new MockProvider();
     const llm = Object.create(mock) as import('../src/llm/provider.js').LLMProvider;
     Object.defineProperty(llm, 'name', { value: 'test' });
-    llm.completeJSON = async <T,>(opts: import('../src/llm/provider.js').JSONOptions<T>): Promise<T> => {
+    llm.completeJSON = async <T>(opts: import('../src/llm/provider.js').JSONOptions<T>): Promise<T> => {
       if (!opts.name.startsWith('insights_')) return mock.completeJSON(opts);
       return opts.schema.parse({ insights: [{ kind: 'finding', title: `Model ${opts.name}`, bodyMd: 'x', severity: 'Medium' }] });
     };
     const warnings: string[] = [];
-    await analyzeDirectory(db, llm, null, 'lenient', FIXTURE, () => undefined, (w) => warnings.push(w));
+    await analyzeDirectory(
+      db,
+      llm,
+      null,
+      'lenient',
+      FIXTURE,
+      () => undefined,
+      (w) => warnings.push(w),
+    );
     expect(warnings.filter((w) => w.startsWith('insights_'))).toEqual([]);
     const rows = db.prepare(`SELECT title, severity, refs FROM insights WHERE repo_id='lenient' AND category='security'`).all() as any[];
     expect(rows).toEqual([{ title: 'Model insights_security', severity: null, refs: '[]' }]);

@@ -39,10 +39,14 @@ class Channel<T> implements AsyncIterable<T> {
 }
 
 const KEYWORDS: Record<Category, RegExp> = {
-  architecture: /\b(architect\w*|design|component|module|layer|structure|interact\w*|flow|depend\w*|coupl\w*|diagram|system|microservice|data ?flow|talks? to|communicat\w*|pattern)\b/gi,
-  onboarding: /\b(start|setup|set up|install|run|build|onboard\w*|new (engineer|developer)|where (do|should) i|read first|getting started|convention|test(s|ing)?|debug|contribut\w*|local(ly)?|overview|what does|explain)\b/gi,
-  security: /\b(secur\w*|vuln\w*|attack|exploit|auth\w*|permission|xss|csrf|sql ?injection|injection|sanitiz\w*|secrets?|tokens?|passwords?|hash\w*|crypt\w*|cve|threat|ssrf|rce|cors|privilege|leak)\b/gi,
-  repository: /\b(history|histories|commit\w*|introduced|who (wrote|added|created|changed)|blame|when (was|were|did)|contributors?|authors?|maintainers?|releases?|changelog|activity|active|churn|evolv\w*|timeline|recent(ly)? changes?|refactors?|bug ?fix\w*|features? added|hotspots?|most changed)\b/gi,
+  architecture:
+    /\b(architect\w*|design|component|module|layer|structure|interact\w*|flow|depend\w*|coupl\w*|diagram|system|microservice|data ?flow|talks? to|communicat\w*|pattern)\b/gi,
+  onboarding:
+    /\b(start|setup|set up|install|run|build|onboard\w*|new (engineer|developer)|where (do|should) i|read first|getting started|convention|test(s|ing)?|debug|contribut\w*|local(ly)?|overview|what does|explain)\b/gi,
+  security:
+    /\b(secur\w*|vuln\w*|attack|exploit|auth\w*|permission|xss|csrf|sql ?injection|injection|sanitiz\w*|secrets?|tokens?|passwords?|hash\w*|crypt\w*|cve|threat|ssrf|rce|cors|privilege|leak)\b/gi,
+  repository:
+    /\b(history|histories|commit\w*|introduced|who (wrote|added|created|changed)|blame|when (was|were|did)|contributors?|authors?|maintainers?|releases?|changelog|activity|active|churn|evolv\w*|timeline|recent(ly)? changes?|refactors?|bug ?fix\w*|features? added|hotspots?|most changed)\b/gi,
   api: /\b(api|sdk|library|libraries|endpoint|interface|integrat\w*|call|client|import|usage|example|parameter|signature|runtime|behaviou?r|retry|async|return|exception|hook)\b/gi,
 };
 
@@ -62,7 +66,10 @@ async function classify(llm: LLMProvider, q: string): Promise<Category> {
       system: `Classify the developer question into exactly one category id: architecture (system structure/interactions), onboarding (getting oriented, running, conventions), security (attack surface, vulnerabilities), api (using interfaces/libraries, runtime behavior), repository (history, commits, contributors, activity, how the code evolved). If a question fits several, pick the one matching what the user wants to do. Examples: "How do the server and worker communicate?" → architecture; "How do I call the client's retry option?" → api; "Who added the cache and why?" → repository. Reply with only the id.`,
       messages: [{ role: 'user', content: q }],
     });
-    const id = out.trim().toLowerCase().replace(/[^a-z]/g, '') as Category;
+    const id = out
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z]/g, '') as Category;
     return CATEGORIES.includes(id) ? id : h.category;
   } catch {
     return h.category;
@@ -70,9 +77,12 @@ async function classify(llm: LLMProvider, q: string): Promise<Category> {
 }
 
 const PERSONAS: Record<Category, string> = {
-  architecture: 'Explain structure and interactions between components. Name the components, the direction of calls/data, and the protocols involved. A short step-by-step flow as bullets helps.',
-  onboarding: 'Answer like a helpful senior teammate onboarding a new engineer: practical, concrete, with exact commands, file paths and a suggested next step.',
-  security: 'Answer as an application security reviewer. Identify attack surfaces, trust boundaries and vulnerable patterns. Distinguish confirmed issues (with cited code) from things to verify. Suggest concrete mitigations.',
+  architecture:
+    'Explain structure and interactions between components. Name the components, the direction of calls/data, and the protocols involved. A short step-by-step flow as bullets helps.',
+  onboarding:
+    'Answer like a helpful senior teammate onboarding a new engineer: practical, concrete, with exact commands, file paths and a suggested next step.',
+  security:
+    'Answer as an application security reviewer. Identify attack surfaces, trust boundaries and vulnerable patterns. Distinguish confirmed issues (with cited code) from things to verify. Suggest concrete mitigations.',
   api: 'Explain how to use the interfaces and libraries: signatures, required setup, a minimal code example based on how this repository actually uses them (say when an example is illustrative rather than taken from the code), runtime behavior (sync/async, errors, retries, side effects) and gotchas.',
   repository:
     'Answer questions about the repository and its history: activity, contributors, how and why the code changed, releases, hotspots. Use list_commits (filter by type feat/fix/refactor/chore/docs/test, size, author, path, dates, text), search_history, file_history and commit_details instead of guessing. Cite commits by short sha with date and author, and say when history is shallow or capped.',
@@ -113,15 +123,21 @@ function resolveFocus(db: DB, repoId: string, focus: AskRequest['focus']): Focus
   }
   if (focus.connectionId) {
     const e = findConnection(getArchitecture(db, repoId), focus.connectionId);
-    if (e) return { paths: [...new Set(e.evidence.map((x) => x.path))], text: `The user is asking about the connection ${e.from} → ${e.to} (${e.kind}, "${e.label}"): ${e.description}` };
+    if (e)
+      return {
+        paths: [...new Set(e.evidence.map((x) => x.path))],
+        text: `The user is asking about the connection ${e.from} → ${e.to} (${e.kind}, "${e.label}"): ${e.description}`,
+      };
   }
   if (focus.path) {
     try {
       const ix = new RepoIndex(db, repoId);
       const { target } = resolveTarget(ix, { path: focus.path, symbol: focus.symbol, snippet: focus.snippet });
       let text = `The user is looking at \`${target.path}\`.`;
-      if (target.kind === 'symbol') text = `The question is about \`${target.name}\` (${target.symbolKind}) in \`${target.path}\`${target.line ? ` lines ${target.line}-${target.endLine}` : ''}. Caller, callee and flow questions are answered from the static call graph: call_graph, call_paths, trace_flow, find_references and go_to_definition.`;
-      if (focus.snippet?.text) text = `The question is about this selected code from \`${target.path}\` (lines ${focus.snippet.startLine ?? '?'}-${focus.snippet.endLine ?? '?'}):\n\`\`\`\n${focus.snippet.text.slice(0, 4000)}\n\`\`\``;
+      if (target.kind === 'symbol')
+        text = `The question is about \`${target.name}\` (${target.symbolKind}) in \`${target.path}\`${target.line ? ` lines ${target.line}-${target.endLine}` : ''}. Caller, callee and flow questions are answered from the static call graph: call_graph, call_paths, trace_flow, find_references and go_to_definition.`;
+      if (focus.snippet?.text)
+        text = `The question is about this selected code from \`${target.path}\` (lines ${focus.snippet.startLine ?? '?'}-${focus.snippet.endLine ?? '?'}):\n\`\`\`\n${focus.snippet.text.slice(0, 4000)}\n\`\`\``;
       return { paths: [target.path], text };
     } catch {
       return { paths: [focus.path], text: `The user is looking at \`${focus.path}\`.` };
@@ -147,7 +163,9 @@ export async function* answerQuestion(
   }
   yield { type: 'meta', conversationId, category };
 
-  const history = (db.prepare('SELECT role, content FROM messages WHERE conversation_id=? ORDER BY id DESC LIMIT 6').all(conversationId) as ChatTurn[]).reverse();
+  const history = (
+    db.prepare('SELECT role, content FROM messages WHERE conversation_id=? ORDER BY id DESC LIMIT 6').all(conversationId) as ChatTurn[]
+  ).reverse();
   db.prepare('INSERT INTO messages (conversation_id, role, content, category) VALUES (?, ?, ?, ?)').run(conversationId, 'user', question, category);
 
   const focus = resolveFocus(db, repoId, req.focus);
@@ -168,9 +186,16 @@ export async function* answerQuestion(
   const context = [
     `# Repository: ${repo.name} (${repo.url}${repo.commit_sha ? ` @ ${repo.commit_sha.slice(0, 10)}` : ''})`,
     repo.overview ? `## Architecture overview\n${String(repo.overview).slice(0, 3000)}` : '',
-    comps.length ? `## Components\n${comps.map((c) => `- ${c.id}: ${componentTitle(c)} [${c.type}] (${c.paths.join(', ') || 'external'}) — ${c.summary ?? c.description}`).join('\n')}` : '',
+    comps.length
+      ? `## Components\n${comps.map((c) => `- ${c.id}: ${componentTitle(c)} [${c.type}] (${c.paths.join(', ') || 'external'}) — ${c.summary ?? c.description}`).join('\n')}`
+      : '',
     conns.length ? `## Connections\n${conns.map((e) => `- ${e.from} → ${e.to} [${e.kind}] ${e.label}`).join('\n')}` : '',
-    insights.length ? `## Knowledge base: ${CATEGORY_LABELS[category]}\n${insights.map((i) => `### ${i.title}${i.severity ? ` (${i.severity})` : ''}\n${String(i.body_md).slice(0, 1500)}`).join('\n\n').slice(0, 9000)}` : '',
+    insights.length
+      ? `## Knowledge base: ${CATEGORY_LABELS[category]}\n${insights
+          .map((i) => `### ${i.title}${i.severity ? ` (${i.severity})` : ''}\n${String(i.body_md).slice(0, 1500)}`)
+          .join('\n\n')
+          .slice(0, 9000)}`
+      : '',
     sums.length ? `## File summaries\n${sums.map((s) => `- ${s.path}: ${s.summary ?? ''}`).join('\n')}` : '',
     `## Retrieved code\n${chunks.map((c) => `### [${c.path}:${c.startLine}-${c.endLine}]\n${numbered(c)}`).join('\n\n')}`,
   ]
@@ -222,7 +247,9 @@ export async function* answerQuestion(
     let citations = extractCitations(text, known);
     if (!citations.length) citations = sources.slice(0, 6);
     const messageId = Number(
-      db.prepare('INSERT INTO messages (conversation_id, role, content, category, citations) VALUES (?, ?, ?, ?, ?)').run(conversationId, 'assistant', text, category, JSON.stringify(citations)).lastInsertRowid,
+      db
+        .prepare('INSERT INTO messages (conversation_id, role, content, category, citations) VALUES (?, ?, ?, ?, ?)')
+        .run(conversationId, 'assistant', text, category, JSON.stringify(citations)).lastInsertRowid,
     );
     return { messageId, citations };
   };
@@ -242,7 +269,13 @@ const ASK_STEPS = 10;
 const HISTORY_Q = /\b(when (was|were|did)|who (wrote|added|created|changed)|introduced|history|first (added|appeared)|created|last changed|blame)\b/i;
 
 /** Offline answer to "when was X added / who changed Y" using the git history tools. */
-async function historyAnswer(db: DB, repoId: string, question: string, focus: AskRequest['focus'], call: (n: string, i: Record<string, unknown>) => Promise<any>): Promise<string | null> {
+async function historyAnswer(
+  db: DB,
+  repoId: string,
+  question: string,
+  focus: AskRequest['focus'],
+  call: (n: string, i: Record<string, unknown>) => Promise<any>,
+): Promise<string | null> {
   const day = (d: string) => String(d).slice(0, 10);
   const short = (s: string) => String(s).slice(0, 7);
   // Which symbol or file is the question about? Prefer the focus, then names mentioned in the question.
@@ -260,7 +293,11 @@ async function historyAnswer(db: DB, repoId: string, question: string, focus: As
     const hit = hits.sort((a, b) => Number(isTest(a.path)) - Number(isTest(b.path)) || (a.kind === 'function' ? -1 : 1))[0];
     if (hit) target = { path: hit.path, name: hit.name };
     else if (!target) {
-      const file = words.length ? (db.prepare(`SELECT path FROM files WHERE repo_id=? AND (${words.map(() => 'path LIKE ?').join(' OR ')}) ORDER BY length(path) LIMIT 1`).get(repoId, ...words.map((w) => `%${w}%`)) as any) : null;
+      const file = words.length
+        ? (db
+            .prepare(`SELECT path FROM files WHERE repo_id=? AND (${words.map(() => 'path LIKE ?').join(' OR ')}) ORDER BY length(path) LIMIT 1`)
+            .get(repoId, ...words.map((w) => `%${w}%`)) as any)
+        : null;
       if (file) target = { path: file.path };
     }
   }
@@ -274,7 +311,11 @@ async function historyAnswer(db: DB, repoId: string, question: string, focus: As
       head +
       `**\`${h.name ?? target.name}\`** in \`${target.path}\` was ${i.how === 'pickaxe' ? 'first added' : 'introduced'} ${i.uncertain ? 'on or before' : 'on'} **${day(i.date)}** by **${i.author}** in \`${short(i.sha)}\` — “${i.subject}”.` +
       (h.commits.length > 1
-        ? `\n\nIt has changed in ${h.commits.length - 1} later commit(s):\n\n${h.commits.slice(0, -1).slice(0, 8).map((c: any) => `- ${day(c.date)} · ${c.author} · \`${short(c.sha)}\` — ${c.subject} (+${c.added}/−${c.deleted})`).join('\n')}`
+        ? `\n\nIt has changed in ${h.commits.length - 1} later commit(s):\n\n${h.commits
+            .slice(0, -1)
+            .slice(0, 8)
+            .map((c: any) => `- ${day(c.date)} · ${c.author} · \`${short(c.sha)}\` — ${c.subject} (+${c.added}/−${c.deleted})`)
+            .join('\n')}`
         : '\n\nIt has not changed since.') +
       (i.uncertain ? '\n\n_History is truncated, so it may be older. Set HISTORY_DEPTH=0 for full history._' : '') +
       (h.range ? `\n\nCode: [${target.path}:${h.range.start}-${h.range.end}]` : '')
@@ -298,7 +339,14 @@ function mockAnswer(category: Category, question: string, chunks: RetrievedChunk
     `**Category:** ${CATEGORY_LABELS[category]}`,
     '',
   ];
-  const rel = insights.filter((i) => question.toLowerCase().split(/\W+/).some((w) => w.length > 3 && `${i.title} ${i.body_md}`.toLowerCase().includes(w))).slice(0, 2);
+  const rel = insights
+    .filter((i) =>
+      question
+        .toLowerCase()
+        .split(/\W+/)
+        .some((w) => w.length > 3 && `${i.title} ${i.body_md}`.toLowerCase().includes(w)),
+    )
+    .slice(0, 2);
   for (const i of rel.length ? rel : insights.slice(0, 1)) lines.push(`### ${i.title}`, String(i.body_md).slice(0, 1200), '');
   if (chunks.length) {
     lines.push('### Most relevant code');

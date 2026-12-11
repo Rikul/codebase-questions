@@ -91,7 +91,13 @@ async function readHistoryInfo(dir: string, depth: number): Promise<HistoryInfo>
   let rootSha: string | null;
   if (shallow) {
     const shallowFile = path.join(dir, '.git', 'shallow');
-    boundaries = fs.existsSync(shallowFile) ? fs.readFileSync(shallowFile, 'utf8').split('\n').map((l) => l.trim()).filter(Boolean) : [];
+    boundaries = fs.existsSync(shallowFile)
+      ? fs
+          .readFileSync(shallowFile, 'utf8')
+          .split('\n')
+          .map((l) => l.trim())
+          .filter(Boolean)
+      : [];
     rootSha = boundaries[0] ?? null;
   } else {
     rootSha = (await git(dir, ['rev-list', '--max-parents=0', 'HEAD'])).trim().split('\n').filter(Boolean)[0] ?? null;
@@ -115,7 +121,8 @@ export async function verifyUploadedHistory(dir: string, limits: { depth: number
   // by HISTORY_INDEX_COMMITS.
   if (limits.depth < 0) return { history: null };
   const mb = dirSizeMb(gitDir);
-  if (mb > limits.maxMb) return { history: null, warning: `The uploaded git history is ${mb.toFixed(0)} MB (over MAX_HISTORY_MB=${limits.maxMb}); continuing without history.` };
+  if (mb > limits.maxMb)
+    return { history: null, warning: `The uploaded git history is ${mb.toFixed(0)} MB (over MAX_HISTORY_MB=${limits.maxMb}); continuing without history.` };
   try {
     await git(dir, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}']);
     // Walks every reachable commit, tree and blob: fails on a missing or corrupt object.
@@ -124,7 +131,8 @@ export async function verifyUploadedHistory(dir: string, limits: { depth: number
   } catch (err) {
     // Only git's own verdict means the history is broken; a timeout or a failure to start git
     // leaves it in place for the next analysis.
-    if (!gitRejected(err)) return { history: null, warning: 'Could not check the uploaded git history (git timed out or did not run); continuing without history this time.' };
+    if (!gitRejected(err))
+      return { history: null, warning: 'Could not check the uploaded git history (git timed out or did not run); continuing without history this time.' };
     fs.rmSync(gitDir, { recursive: true, force: true });
     return { history: null, warning: 'The uploaded git history is incomplete or unreadable; continuing without history.' };
   }

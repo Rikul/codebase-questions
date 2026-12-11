@@ -17,7 +17,8 @@ export function errorDetails(error: unknown): Record<string, unknown> {
     return {
       errorType: 'ResponseValidationError',
       issues: error.issues.map((issue) => ({
-        path: issue.path.join('.'), code: issue.code,
+        path: issue.path.join('.'),
+        code: issue.code,
         ...('expected' in issue ? { expected: issue.expected } : {}),
         // Zod invalid_type uses a type name here, never the actual response value.
         ...(issue.code === 'invalid_type' ? { receivedType: issue.received } : {}),

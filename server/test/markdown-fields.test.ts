@@ -38,7 +38,12 @@ describe('markdown fields filled by a model', () => {
       callees: [],
       history: { created: wrapped('Created in abc123'), evolution: wrapped('Changed'), keyCommits: [] },
     });
-    expect(parsed).toMatchObject({ what: 'What it is', howItFits: 'How it fits', whenUsed: 'When used', history: { created: 'Created in abc123', evolution: 'Changed' } });
+    expect(parsed).toMatchObject({
+      what: 'What it is',
+      howItFits: 'How it fits',
+      whenUsed: 'When used',
+      history: { created: 'Created in abc123', evolution: 'Changed' },
+    });
   });
 
   it('still describes the fields to the model as plain strings', () => {
@@ -65,7 +70,10 @@ describe('citation links in rendered markdown', () => {
 
   it.each([
     // The onboarding text that was left unlinked.
-    ['via [datasette/publish/heroku.py] and [datasette/publish/cloudrun.py]', `via ${L('datasette/publish/heroku.py')} and ${L('datasette/publish/cloudrun.py')}`],
+    [
+      'via [datasette/publish/heroku.py] and [datasette/publish/cloudrun.py]',
+      `via ${L('datasette/publish/heroku.py')} and ${L('datasette/publish/cloudrun.py')}`,
+    ],
     ['see [datasette/__init__.py]', `see ${L('datasette/__init__.py')}`],
     ['[setup.py]', L('setup.py')],
     ['[src/a.ts:12]', L('src/a.ts:12', 'src/a.ts', '12')],
@@ -135,7 +143,9 @@ describe('citation links in rendered markdown', () => {
   });
 
   it('links only citations with line numbers, as written, before the file list is loaded', () => {
-    expect(linkCitations('[datasette/app.py] [Node.js] [GET/POST] [src/a.ts:3]')).toBe(`[datasette/app.py] [Node.js] [GET/POST] ${L('src/a.ts:3', 'src/a.ts', '3')}`);
+    expect(linkCitations('[datasette/app.py] [Node.js] [GET/POST] [src/a.ts:3]')).toBe(
+      `[datasette/app.py] [Node.js] [GET/POST] ${L('src/a.ts:3', 'src/a.ts', '3')}`,
+    );
   });
 
   it('resolves paths for code spans the same way', () => {

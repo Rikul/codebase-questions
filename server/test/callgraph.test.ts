@@ -158,6 +158,23 @@ describe('call graph tools', () => {
     expect(refs.map((r) => `${r.path}:${r.line}`)).toEqual(['src/routes/users.ts:7', 'tests/users.test.ts:5']);
   });
 
+  it('bounds the work of a call path search on a graph whose callers never end', () => {
+    const g = new CallGraph(new RepoIndex(db, 's'));
+    let next = 1000;
+    let queries = 0;
+    (g as any).callers = () => {
+      queries++;
+      const callers = Array.from({ length: 60 }, () => {
+        const line = next++;
+        return { caller: { path: 'x.ts', name: `f${line}`, kind: 'function', line, endLine: line }, sites: [{ path: 'x.ts', line, kind: 'call', code: '' }], confidence: 'typed' };
+      });
+      return { callers, total: callers.length };
+    };
+    const r = g.paths({ path: 'x.ts', name: 'leaf', kind: 'function', line: 1, endLine: 1 });
+    expect(r.paths).toEqual([]);
+    expect(queries).toBeLessThanOrEqual(400);
+  });
+
   it('asks for a name or path when trace_flow gets neither', () => {
     expect(tools().get('trace_flow')!.schema.safeParse({}).success).toBe(false);
     expect(tools().get('trace_flow')!.schema.safeParse({ path: 'src/index.ts' }).success).toBe(true);

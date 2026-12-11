@@ -57,6 +57,7 @@ export const nodeKey = (n: { path: string; line: number }) => `${n.path}:${n.lin
 export class CallGraph {
   private entryFiles: Set<string> | null = null;
   private handlerKeys: Set<string> | null = null;
+  private routeData: { inline: any[]; files: { path: string; routes: any[]; isTest: boolean }[] } | null = null;
   private symCache = new Map<string, SymbolRow[]>();
   private lineCache = new Map<string, string[]>();
 
@@ -111,13 +112,14 @@ export class CallGraph {
     if (!m) return null;
     const method = m[1]?.toUpperCase();
     const want = (r: { method: string; path: string }) => r.path === m[2] && (!method || r.method.toUpperCase() === method);
-    const inline = (this.db.prepare(`SELECT * FROM symbols WHERE repo_id=? AND kind='route'`).all(this.repoId) as any[]).find((s) => {
+    const { inline: inlines, files } = this.routes();
+    const inline = inlines.find((s) => {
       const [meth, ...rest] = String(s.name).split(' ');
       return want({ method: meth, path: rest.join(' ') });
     });
     if (inline) return { path: inline.path, name: inline.name, kind: 'route', line: inline.line, endLine: inline.end_line ?? inline.line };
-    for (const f of this.db.prepare(`SELECT path, meta FROM files WHERE repo_id=? AND meta LIKE '%"routes":[{%'`).all(this.repoId) as any[]) {
-      const r = (json<any>(f.meta, {}).routes ?? []).find(want);
+    for (const f of files) {
+      const r = f.routes.find(want);
       if (!r) continue;
       const syms = this.syms(f.path);
       // A decorated handler (`@app.get(...)` then `def handler`) follows its route line.
@@ -131,6 +133,18 @@ export class CallGraph {
       }
     }
     return null;
+  }
+
+  /** Route symbols and the files that declare routes, read once per CallGraph. */
+  private routes() {
+    this.routeData ??= {
+      inline: this.db.prepare(`SELECT * FROM symbols WHERE repo_id=? AND kind='route'`).all(this.repoId) as any[],
+      files: (this.db.prepare(`SELECT path, meta FROM files WHERE repo_id=? AND meta LIKE '%"routes":[{%' ORDER BY path`).all(this.repoId) as any[]).map((f) => {
+        const meta = json<any>(f.meta, {});
+        return { path: f.path as string, routes: (meta.routes ?? []) as any[], isTest: Boolean(meta.isTest) };
+      }),
+    };
+    return this.routeData;
   }
 
   /** Who calls or uses a symbol, grouped by the calling symbol. */
@@ -279,10 +293,15 @@ export class CallGraph {
     const dangling: Step[] = [];
     const seen = new Set<string>([nodeKey(target)]);
     let frontier: Step[] = [{ node: target, via: null, next: null }];
+    // A hard bound on the work: every expanded node costs one callers() query.
+    const MAX_EXPANDED = 400;
     let visited = 0;
-    for (let d = 0; d < maxDepth && frontier.length && found.length < max && visited < 3000; d++) {
+    let expanded = 0;
+    for (let d = 0; d < maxDepth && frontier.length && found.length < max && visited < 3000 && expanded < MAX_EXPANDED; d++) {
       const nextFrontier: Step[] = [];
       for (const s of frontier) {
+        if (expanded >= MAX_EXPANDED || visited >= 3000) break;
+        expanded++;
         const { callers } = this.callers(s.node, 60);
         if (!callers.length) dangling.push(s);
         for (const c of callers) {
@@ -348,8 +367,8 @@ export class CallGraph {
   /** Entry points: route handlers, entry files, and the decorated/registered handlers they name. */
   entryPoints(limit = 80): { routes: { route: string; handler: string; at: string }[]; entryFiles: string[] } {
     const routes: { route: string; handler: string; at: string }[] = [];
-    for (const f of this.db.prepare(`SELECT path, meta FROM files WHERE repo_id=? AND meta LIKE '%"routes":[{%' AND coalesce(json_extract(meta,'$.isTest'),0)=0 ORDER BY path`).all(this.repoId) as any[]) {
-      for (const r of json<any>(f.meta, {}).routes ?? []) {
+    for (const f of this.routes().files.filter((x) => !x.isTest)) {
+      for (const r of f.routes) {
         if (routes.length >= limit) break;
         if (String(r.method).toUpperCase() === 'USE') continue;
         const spec = `${r.method} ${r.path}`;

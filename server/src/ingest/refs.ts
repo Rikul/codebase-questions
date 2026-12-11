@@ -230,7 +230,7 @@ export async function buildRefs(
     const at = (p: string, s: SymbolRef, confidence: Confidence): ResolvedTarget => ({ path: p, line: s.line, symbol: qualified(s), confidence });
     const findIn = (paths: string[], name: string, parent?: string) => {
       for (const p of paths) {
-        const s = fileSyms.get(p)?.find((x) => x.name === name && (parent === undefined || x.parent === parent)) ?? (parent === undefined ? undefined : fileSyms.get(p)?.find((x) => x.name === name));
+        const s = fileSyms.get(p)?.find((x) => x.name === name && (parent === undefined || x.parent === parent));
         if (s) return { path: p, sym: s };
       }
       return null;
@@ -285,10 +285,10 @@ export async function buildRefs(
         if (b && root === recv) {
           const files = bindingFiles(b);
           if (files) {
-            // `ns.fn()` / `pkg.Fn()` (namespace or module import), or `Foo.bar()` on an imported class.
-            const ns = b.imported === '*' || b.imported === 'default' ? findIn(files, name) : null;
-            const cls = ns ? null : findIn(files, name, b.imported === 'default' ? undefined : b.imported);
-            const hit = ns ?? cls;
+            // `ns.fn()` / `pkg.Fn()` / `from app import models; models.fn()` (the import is the module),
+            // or `Foo.bar()` on an imported definition, which must own `bar`: no other `bar` is guessed.
+            const isDef = b.imported !== '*' && b.imported !== 'default' && files.some((p) => fileSyms.get(p)?.some((x) => x.name === b.imported && !x.parent));
+            const hit = isDef ? findIn(files, name, b.imported) : findIn(files, name);
             if (hit) return at(hit.path, hit.sym, 'import');
           } else {
             const ext = external(b, `${root}.${name}`);

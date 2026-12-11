@@ -163,7 +163,8 @@ const GO: LangSpec = {
       out.imports.push({ spec, line: out.line });
       const alias = n.childForFieldName('name')?.text;
       const segs = spec.split('/');
-      const local = alias ?? (/^v\d+$/.test(segs[segs.length - 1]) && segs.length > 1 ? segs[segs.length - 2] : segs[segs.length - 1]);
+      // The package name, as Go names it by default: `example.com/x/v2` → x, `gopkg.in/yaml.v2` → yaml.
+      const local = alias ?? (/^v\d+$/.test(segs[segs.length - 1]) && segs.length > 1 ? segs[segs.length - 2] : segs[segs.length - 1]).replace(/\.v\d+$/, '');
       if (local && local !== '_' && local !== '.') out.bindings.push({ local: local.replace(/^go-|-go$/g, '').replace(/[^\w]/g, '_'), imported: '*', spec, line: out.line });
       return true;
     },

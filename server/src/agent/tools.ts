@@ -362,7 +362,7 @@ export function repoTools(ix: RepoIndex): AgentTool[] {
         name: z.string().optional().describe('A route ("GET /users/:id"), or a symbol name'),
         path: z.string().optional().describe('The defining file; with no name, the file\'s top-level code'),
         depth: z.number().int().min(1).max(6).optional().describe('Levels to follow (default 3)'),
-      }),
+      }).refine((i) => Boolean(i.name || i.path), { message: 'Give name (a symbol or route), or path for a file\'s top-level code.' }),
       label: (i) => `Tracing flow of ${i.name ?? i.path}`,
       run: async (i) => {
         const g = new CallGraph(ix);

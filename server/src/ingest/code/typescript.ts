@@ -291,10 +291,12 @@ export class TsProject {
           return { resolvedModule: { resolvedFileName: ROOT + target, extension, isExternalLibraryImport: false } };
         }),
     };
+    // The budget covers building the program and binding as well as the lookups. Both are synchronous in
+    // the TypeScript API and cannot be split; the files were already parsed in pass 1 and are reused here.
+    this.deadline = Date.now() + this.opts.budgetMs;
     try {
       this.program = ts.createProgram({ rootNames: files.map((f) => ROOT + f), options, host });
       this.checker = this.program.getTypeChecker();
-      this.deadline = Date.now() + this.opts.budgetMs;
     } catch (err) {
       this.note = `Type-checked reference resolution failed (${(err as Error).message}); references are resolved by imports and names.`;
       this.program = null;

@@ -45,6 +45,10 @@ const CALLABLE = new Set(['function', 'method', 'route', 'class']);
 /** Symbols whose line range holds other symbols' bodies. */
 const CONTAINER = new Set(['class', 'type', 'module', 'enum']);
 /** Confidence order, most certain first. */
+/** Constructors that are ordinary named methods (Python, Ruby, PHP, Kotlin secondary, C++/Java/C# use the class name). */
+const CTOR_NAMES = new Set(['__init__', '__new__', '__post_init__', 'initialize', '__construct', 'constructor', 'init']);
+/** Functions a program starts at. */
+const MAIN_NAMES = new Set(['main', 'Main']);
 const RANK: Record<string, number> = { typed: 0, local: 1, member: 2, import: 3, unique: 4, external: 5, 'name-only': 6 };
 const label = (n: SymbolNode) => (n.topLevel ? `(top level of ${n.path})` : n.name);
 const at = (n: SymbolNode) => (n.topLevel ? n.path : `${n.path}:${n.line}${n.endLine > n.line ? `-${n.endLine}` : ''}`);
@@ -52,6 +56,7 @@ export const nodeKey = (n: { path: string; line: number }) => `${n.path}:${n.lin
 
 export class CallGraph {
   private entryFiles: Set<string> | null = null;
+  private handlerKeys: Set<string> | null = null;
   private symCache = new Map<string, SymbolRow[]>();
   private lineCache = new Map<string, string[]>();
 
@@ -155,16 +160,16 @@ export class CallGraph {
    */
   callees(source: SymbolNode, limit = 60, constructionOnly = false): Callee[] {
     const [start, end] = source.topLevel ? [1, 1e9] : [source.line, source.endLine];
-    const own = source.topLevel ? 'AND r.from_line IS NULL' : constructionOnly ? 'AND r.from_line = ?' : '';
+    const runs = this.runsIn(source, constructionOnly);
     const rows = this.db
       .prepare(
         `SELECT r.name, r.line, r.kind, r.target_path, r.target_line, r.target_symbol, r.confidence, r.from_line FROM refs r
-         WHERE r.repo_id=? AND r.path=? AND r.line BETWEEN ? AND ? AND r.kind != 'import' ${own} ORDER BY r.line`,
+         WHERE r.repo_id=? AND r.path=? AND r.line BETWEEN ? AND ? AND r.kind != 'import' ORDER BY r.line`,
       )
-      .all(this.repoId, source.path, start, end, ...(constructionOnly && !source.topLevel ? [source.line] : [])) as any[];
+      .all(this.repoId, source.path, start, end) as any[];
     const groups = new Map<string, Callee>();
     for (const r of rows) {
-      if (!r.target_path) continue;
+      if (!r.target_path || !runs(r.from_line ?? null)) continue;
       if (r.target_path === source.path && r.target_line === source.line) continue; // its own name
       const isPkg = String(r.target_path).startsWith('pkg:');
       const k = isPkg ? `${r.target_path}|${r.target_symbol ?? r.name}` : `${r.target_path}:${r.target_line}`;
@@ -180,6 +185,30 @@ export class CallGraph {
     const out = [...groups.values()];
     // Calls first, then uses of other things (types, constants); within each, source order.
     return out.sort((a, b) => Number(b.kind === 'call') - Number(a.kind === 'call') || a.lines[0] - b.lines[0]).slice(0, limit);
+  }
+
+  /**
+   * Which code runs when `source` runs, by the definition line of the innermost symbol enclosing it
+   * (null: outside every symbol). Top-level code is what no definition encloses; constructing a class
+   * runs its own body (field initializers; constructors that get no symbol of their own) and its named
+   * constructors (`__init__`, `initialize`, `__construct`, a C++/Java method named after the class),
+   * not its other methods.
+   */
+  private runsIn(source: SymbolNode, constructionOnly: boolean): (fromLine: number | null) => boolean {
+    if (source.topLevel) return (l) => l === null;
+    if (!constructionOnly) return () => true;
+    const cls = source.name.split('.').pop()!;
+    const lines = new Set([source.line]);
+    for (const s of this.syms(source.path))
+      if (s.line > source.line && s.line <= source.endLine && s.parent === cls && (CTOR_NAMES.has(s.name) || s.name === cls)) lines.add(s.line);
+    return (l) => l !== null && lines.has(l);
+  }
+
+  /** The definition line of the innermost symbol enclosing `line` (null if none), as refs record it. */
+  private enclosingLine(path: string, line: number): number | null {
+    let best: SymbolRow | undefined;
+    for (const s of this.syms(path)) if (s.line <= line && s.endLine >= line && (!best || s.line >= best.line)) best = s;
+    return best ? best.line : null;
   }
 
   /** Is this edge part of the call graph (a call, or a function passed as a value)? */
@@ -291,7 +320,22 @@ export class CallGraph {
   private isRoot(n: SymbolNode): boolean {
     if (n.kind === 'route') return true;
     if (n.topLevel) return this.entries().has(n.path);
-    return false;
+    // `main` (Go, Rust, C, Java's static main) and handlers that routes name (decorated or registered).
+    if ((n.kind === 'function' || n.kind === 'method') && MAIN_NAMES.has(n.name.split('.').pop()!) && !this.isTest(n.path)) return true;
+    return this.handlers().has(nodeKey(n));
+  }
+
+  private isTest(path: string): boolean {
+    return Boolean(json<any>(this.ix.fileRow(path)?.meta, {}).isTest);
+  }
+
+  /** Handlers that route declarations resolve to (decorated functions, named handlers). */
+  private handlers(): Set<string> {
+    if (!this.handlerKeys) {
+      this.handlerKeys = new Set();
+      for (const r of this.entryPoints(500).routes) if (r.handler !== '(not resolved)') this.handlerKeys.add(r.at.replace(/-\d+$/, ''));
+    }
+    return this.handlerKeys;
   }
 
   private entries(): Set<string> {
@@ -322,14 +366,20 @@ export class CallGraph {
    */
   flow(root: SymbolNode, depth = 3, maxNodes = 50): string {
     const lines: string[] = [`${label(root)} [${root.kind}] ${at(root)}`];
-    const effects = (n: SymbolNode, pad: string) => {
+    // Effects follow the same rule as callees: only code that runs when `n` runs.
+    const effects = (n: SymbolNode, pad: string, constructionOnly: boolean) => {
       const meta = json<any>(this.ix.fileRow(n.path)?.meta, {});
-      const inRange = (l: number) => n.topLevel || (l >= n.line && l <= n.endLine);
+      const runs = this.runsIn(n, constructionOnly);
+      const inRange = (l: number) => (n.topLevel || (l >= n.line && l <= n.endLine)) && runs(this.enclosingLine(n.path, l));
       const env = [...new Set((meta.env ?? []).filter((e: any) => inRange(e.line)).map((e: any) => e.detail))];
       const sec = (meta.security ?? []).filter((s: any) => inRange(s.line) && s.kind !== 'auth');
-      const findings = this.db
-        .prepare(`SELECT tool, rule_id, severity, start_line, message FROM static_findings WHERE repo_id=? AND path=? AND start_line BETWEEN ? AND ? AND tool != 'patterns' ORDER BY start_line LIMIT 5`)
-        .all(this.repoId, n.path, n.topLevel ? 0 : n.line, n.topLevel ? 1e9 : n.endLine) as any[];
+      const findings = (
+        this.db
+          .prepare(`SELECT tool, rule_id, severity, start_line, message FROM static_findings WHERE repo_id=? AND path=? AND start_line BETWEEN ? AND ? AND tool != 'patterns' ORDER BY start_line`)
+          .all(this.repoId, n.path, n.topLevel ? 0 : n.line, n.topLevel ? 1e9 : n.endLine) as any[]
+      )
+        .filter((f) => inRange(f.start_line))
+        .slice(0, 5);
       if (env.length) lines.push(`${pad}  env: ${env.join(', ')}`);
       for (const s of sec.slice(0, 4)) lines.push(`${pad}  ! ${s.kind} at line ${s.line}: ${String(s.detail).slice(0, 100)}`);
       for (const f of findings) lines.push(`${pad}  ! ${f.tool} ${f.severity} at line ${f.start_line}: ${String(f.message).slice(0, 120)}`);
@@ -338,9 +388,10 @@ export class CallGraph {
     let count = 0;
     const walk = (n: SymbolNode, level: number) => {
       const pad = '  '.repeat(level);
-      effects(n, pad.slice(2));
+      const construction = n !== root && CONTAINER.has(n.kind);
+      effects(n, pad.slice(2), construction);
       if (level > depth) return;
-      const all = this.callees(n, 60, n !== root && CONTAINER.has(n.kind));
+      const all = this.callees(n, 60, construction);
       const cs = all.filter((c) => this.isCallEdge(c) || (c.package && c.kind === 'call'));
       const pkgs = cs.filter((c) => !c.target);
       if (pkgs.length) lines.push(`${pad}uses ${pkgs.map((c) => `${c.qualified ?? c.name} (${c.package}, line ${c.lines[0]})`).slice(0, 10).join('; ')}`);

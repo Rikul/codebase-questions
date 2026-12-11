@@ -57,6 +57,57 @@ function lineOf(text: string, index: number): number {
   return lo + 1;
 }
 
+/** Languages whose comments start with `#` (and, for these, never `//`). */
+const HASH_ONLY = new Set(['python', 'ruby', 'shell', 'bash', 'yaml', 'perl', 'r', 'elixir', 'toml', 'dockerfile', 'makefile']);
+
+/**
+ * Comment spans ([start, end) offsets) in source text, skipping over string literals so that `//`
+ * in a URL or `#` in a string is not a comment. Covers `//`, `/* *\/` and `#` comments.
+ */
+export function commentSpans(text: string, lang: string | null): [number, number][] {
+  const hash = HASH_ONLY.has(lang ?? '') || lang === 'php';
+  const slash = !HASH_ONLY.has(lang ?? '');
+  const spans: [number, number][] = [];
+  let i = 0;
+  const n = text.length;
+  while (i < n) {
+    const c = text[i];
+    if (c === '"' || c === "'" || c === '`') {
+      // Python/Ruby triple-quoted strings end at the matching triple quote.
+      const triple = c !== '`' && text.startsWith(c.repeat(3), i);
+      const close = triple ? c.repeat(3) : c;
+      i += close.length;
+      while (i < n && !text.startsWith(close, i)) {
+        if (text[i] === '\\') i++;
+        else if (text[i] === '\n' && !triple && c !== '`') break; // unterminated: stop at the line end
+        i++;
+      }
+      i += close.length;
+    } else if ((slash && c === '/' && text[i + 1] === '/') || (hash && c === '#')) {
+      const end = text.indexOf('\n', i);
+      spans.push([i, end < 0 ? n : end]);
+      i = end < 0 ? n : end;
+    } else if (slash && c === '/' && text[i + 1] === '*') {
+      const end = text.indexOf('*/', i + 2);
+      spans.push([i, end < 0 ? n : end + 2]);
+      i = end < 0 ? n : end + 2;
+    } else i++;
+  }
+  return spans;
+}
+
+function inSpans(spans: [number, number][], index: number): boolean {
+  let lo = 0;
+  let hi = spans.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (index < spans[mid][0]) hi = mid - 1;
+    else if (index >= spans[mid][1]) lo = mid + 1;
+    else return true;
+  }
+  return false;
+}
+
 function allMatches(text: string, re: RegExp, fn: (m: RegExpExecArray, line: number) => void) {
   const g = new RegExp(re.source, re.flags.includes('g') ? re.flags : re.flags + 'g');
   let m: RegExpExecArray | null;
@@ -258,12 +309,11 @@ export function parseFile(p: string, lang: string | null, content: string): File
     facts.isEntry = false;
     return facts;
   }
-  // Examples in comments are not routes.
-  const srcLines = text.split('\n');
-  const commentLine = (line: number) => /^\s*(\/\/|\/?\*|#)/.test(srcLines[line - 1] ?? '');
+  // Examples in comments are not routes or API calls.
+  const comments = commentSpans(text, lang);
   for (const re of ROUTE_PATTERNS) {
     allMatches(text, re, (m, line) => {
-      if (commentLine(line)) return;
+      if (inSpans(comments, m.index)) return;
       const [method, route] = m[2] !== undefined ? [m[1], m[2]] : ['ANY', m[1]];
       if (method.toLowerCase() === 'use' && !String(route).startsWith('/')) return;
       if (!route && !/^(GET|POST|PUT|PATCH|DELETE)$/.test(method)) return;
@@ -274,7 +324,7 @@ export function parseFile(p: string, lang: string | null, content: string): File
     const routeLines = new Set(facts.routes.map((r) => r.line));
     allMatches(text, HTTP_CALL, (m, line) => {
       if (routeLines.has(line) || NOT_HTTP_CALLEE.test(m[1]) || ASSET_PATH.test(m[3])) return;
-      if (/^\s*(\/\/|\/?\*|#)/.test(srcLines[line - 1] ?? '')) return; // examples in comments
+      if (inSpans(comments, m.index)) return;
       facts.httpCalls.push({ path: m[3].replace(/^(?:\$?\{[^}]*\})/, ''), line });
     });
   }

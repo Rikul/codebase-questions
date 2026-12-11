@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { CallGraph } from '../src/agent/callgraph.js';
+import { staticLinks } from '../src/agent/explain.js';
 import { RepoIndex, repoTools } from '../src/agent/tools.js';
 import { openDb } from '../src/db/index.js';
 import { buildImportGraph } from '../src/ingest/graph.js';
@@ -77,6 +78,39 @@ describe('static references across languages', () => {
     expect(flow).not.toContain('stripe');
   });
 
+  it('runs named constructors (__init__) when a flow constructs a class, and only them', () => {
+    const g = new CallGraph(new RepoIndex(db, 'p'));
+    const flow = g.flow(g.resolve('run_jobs'), 3);
+    expect(flow).toMatch(/→ line 15: Worker py\/app\/jobs\.py/);
+    expect(flow).toMatch(/→ line 7: connect py\/app\/models\.py/);
+    expect(flow).toContain('env: DB_URL');
+    expect(flow).not.toContain('DRAIN_TOKEN');
+  });
+
+  it('ends call paths at main functions and decorated route handlers', () => {
+    const g = new CallGraph(new RepoIndex(db, 'p'));
+    const go = g.paths(g.resolve('Store.Get'));
+    expect(go.note).toBeUndefined();
+    expect(go.paths[0]).toMatch(/^main \[go\/cmd\/main\.go:9-12\]/);
+    const py = g.paths(g.resolve('connect'));
+    expect(py.note).toBeUndefined();
+    expect(py.paths.join('\n')).toMatch(/list_users \[py\/app\/api\.py/);
+  });
+
+  it('does not link a member call on an imported value to an unrelated same-named definition', () => {
+    const r = ref('py/app/client.py', 'get', 5);
+    expect(r?.target_symbol ?? null).not.toBe('get');
+  });
+
+  it('binds versioned gopkg.in imports by package name', () => {
+    expect(ref('go/cmd/conf.go', 'Marshal', 5)).toMatchObject({ confidence: 'external', target_symbol: 'yaml.Marshal' });
+  });
+
+  it('gives an identifier with no indexed definition no callers or callees of its file', () => {
+    const links = staticLinks(new RepoIndex(db, 'p'), { kind: 'symbol', path: 'py/app/service.py', name: 'nowhere', symbolKind: 'identifier', line: 7 }, undefined);
+    expect(links).toMatchObject({ callers: [], callees: [] });
+  });
+
   it('builds call trees, paths and flows from the references', () => {
     const g = new CallGraph(new RepoIndex(db, 'p'));
     const charge = g.resolve('Billing.charge');
@@ -122,6 +156,11 @@ describe('call graph tools', () => {
     expect(await run('go_to_definition', { path: 'src/db/client.ts', line: 3, name: 'Pool' })).toMatchObject({ package: 'pg' });
     const refs = (await run('find_references', { name: 'getUser', path: 'src/services/userService.ts' })) as any[];
     expect(refs.map((r) => `${r.path}:${r.line}`)).toEqual(['src/routes/users.ts:7', 'tests/users.test.ts:5']);
+  });
+
+  it('asks for a name or path when trace_flow gets neither', () => {
+    expect(tools().get('trace_flow')!.schema.safeParse({}).success).toBe(false);
+    expect(tools().get('trace_flow')!.schema.safeParse({ path: 'src/index.ts' }).success).toBe(true);
   });
 
   it('reports ambiguity and missing symbols instead of guessing', async () => {
@@ -194,5 +233,24 @@ describe('tree-sitter extraction', () => {
     const cpp = await treeSitterExtract('cpp', '#include "db.h"\nclass A { public: void m(); };\nvoid A::m() { helper(); }\nstatic int helper() { return 1; }\n', () => true);
     expect(cpp!.symbols.map((s) => `${s.parent ?? ''}.${s.name}:${s.kind}:${s.exported}`)).toEqual(['.A:class:true', 'A.m:method:true', '.helper:function:false']);
     expect(cpp!.imports).toEqual([{ spec: 'db.h', line: 1 }]);
+  });
+});
+
+describe('routes in comments', () => {
+  it('skips routes in block comments and after code on the same line, but not URLs in strings', () => {
+    const text = [
+      "/*",
+      "app.get('/fake', (req, res) => res.send('x'));",
+      "*/",
+      "const x = 1; // router.get('/inline', h)",
+      "app.get('/real', (req, res) => res.send('http://a//b'));",
+      "app.post('/after', h);",
+    ].join('\n');
+    expect(parseFile('src/app.js', 'javascript', text).routes.map((r) => r.path)).toEqual(['/real', '/after']);
+  });
+
+  it('treats # as a comment in Python but not inside strings', () => {
+    const text = ['# @app.get("/old")', '@app.get("/users#x")', 'def users():', '    return []'].join('\n');
+    expect([...new Set(parseFile('app.py', 'python', text).routes.map((r) => r.path))]).toEqual(['/users#x']);
   });
 });

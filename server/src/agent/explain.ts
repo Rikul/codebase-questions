@@ -82,6 +82,8 @@ function targetNode(g: CallGraph, target: ExplainTarget, symbol: SymbolRow | und
 
 /** Callers, callees and entry-point paths from the static call graph: no model involved. */
 export function staticLinks(ix: RepoIndex, target: ExplainTarget, symbol: SymbolRow | undefined): Links {
+  // An identifier with no definition in the index has no call graph of its own; the file's would mislead.
+  if (target.kind === 'symbol' && !symbol) return { callers: [], callees: [], paths: [] };
   const g = new CallGraph(ix);
   const node = targetNode(g, target, symbol);
   const callerLinks = (n: SymbolNode) =>

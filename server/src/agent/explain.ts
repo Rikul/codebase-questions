@@ -125,8 +125,8 @@ export function staticLinks(ix: RepoIndex, target: ExplainTarget, symbol: Symbol
   const callees: Explanation['callees'] = [];
   const outward = new Map<string, { path: string; line?: number; symbol?: string; names: Set<string>; lines: number[]; pkg: boolean }>();
   for (const r of ix.db
-    .prepare(`SELECT name, line, target_path, target_line, target_symbol FROM refs WHERE repo_id=? AND path=? AND target_path IS NOT NULL AND target_path != ? AND kind != 'import' ${range ? 'AND line BETWEEN ? AND ?' : ''} ORDER BY line`)
-    .all(ix.repoId, target.path, target.path, ...(range ?? [])) as any[]) {
+    .prepare(`SELECT name, line, target_path, target_line, target_symbol FROM refs WHERE repo_id=? AND path=? AND target_path IS NOT NULL AND target_path != ? AND kind != 'import' AND (? IS NULL OR line BETWEEN ? AND ?) ORDER BY line`)
+    .all(ix.repoId, target.path, target.path, range?.[0] ?? null, range?.[0] ?? null, range?.[1] ?? null) as any[]) {
     const pkg = String(r.target_path).startsWith('pkg:');
     const k = pkg ? r.target_path : `${r.target_path}:${r.target_line}`;
     const e = outward.get(k) ?? outward.set(k, { path: pkg ? r.target_path.slice(4) : r.target_path, line: pkg ? undefined : r.target_line, symbol: pkg ? undefined : r.target_symbol ?? r.name, names: new Set(), lines: [], pkg }).get(k)!;

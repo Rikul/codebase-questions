@@ -87,9 +87,10 @@ export class CallGraph {
     if (route) return route;
     const base = name.split('.').pop()!;
     const parent = name.includes('.') ? name.split('.').slice(-2, -1)[0] : null;
+    const file = path ? this.ix.requireFile(path) : null;
     const rows = this.db
-      .prepare(`SELECT * FROM symbols WHERE repo_id=? AND name=? ${parent ? 'AND parent=?' : ''} ${path ? 'AND path=?' : ''} ORDER BY exported DESC, length(path) LIMIT 20`)
-      .all(this.repoId, base, ...(parent ? [parent] : []), ...(path ? [this.ix.requireFile(path)] : [])) as any[];
+      .prepare(`SELECT * FROM symbols WHERE repo_id=? AND name=? AND (? IS NULL OR parent=?) AND (? IS NULL OR path=?) ORDER BY exported DESC, length(path) LIMIT 20`)
+      .all(this.repoId, base, parent, parent, file, file) as any[];
     if (!rows.length) throw new Error(`No symbol named ${name}${path ? ` in ${path}` : ''}. Use find_definition or list_symbols.`);
     if (rows.length > 1 && !path) {
       const where = rows.slice(0, 6).map((r) => `${r.path}:${r.line}`).join(', ');

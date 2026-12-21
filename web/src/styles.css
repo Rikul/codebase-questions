@@ -2223,3 +2223,116 @@ code.plain {
 .status.enriching {
   color: var(--accent);
 }
+
+/* ---------- refactoring ---------- */
+.rf-inner {
+  max-width: 1500px;
+}
+.rf-tabs {
+  display: flex;
+  gap: 4px;
+  border-bottom: 1px solid var(--border);
+}
+.rf-scroll {
+  overflow-x: auto;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.rf-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.rf-table th,
+.rf-table td {
+  padding: 5px 6px;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  white-space: nowrap;
+}
+.rf-table th {
+  font-size: 12px;
+  color: var(--text-3);
+}
+.rf-table tr:last-child td {
+  border-bottom: 0;
+}
+.rf-table tbody tr:hover {
+  background: var(--surface-2);
+}
+.rf-table .num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.rf-table .name {
+  font-family: var(--mono);
+  font-size: 12px;
+  /* The one column that wraps: it takes the room the numbers leave. */
+  white-space: normal;
+  overflow-wrap: anywhere;
+  min-width: 180px;
+}
+.rf-loc {
+  color: var(--text-3);
+  font-size: 11px;
+}
+.rf-table td .link {
+  color: var(--accent);
+}
+.rf-over {
+  color: var(--sev-high);
+  font-weight: 700;
+}
+.rf-chart {
+  position: relative;
+  overflow-x: auto;
+  padding: 12px;
+}
+.rf-chart svg {
+  display: block;
+  width: 100%;
+  min-width: 640px;
+}
+.rf-chart text {
+  fill: var(--text-3);
+  font-size: 11px;
+}
+.rf-chart text.mark {
+  fill: var(--text);
+}
+.rf-chart line {
+  stroke: var(--border);
+}
+.rf-chart circle {
+  stroke: var(--surface);
+  stroke-width: 2;
+  cursor: pointer;
+}
+.rf-chart circle.on {
+  stroke: var(--text);
+}
+.rf-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.rf-legend i {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  margin-right: 4px;
+  border-radius: 50%;
+}
+.rf-tip {
+  position: fixed;
+  z-index: 20;
+  max-width: 420px;
+  padding: 6px 10px;
+  pointer-events: none;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  box-shadow: var(--shadow-lg);
+  overflow-wrap: anywhere;
+}

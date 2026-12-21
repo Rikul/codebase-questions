@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import express from 'express';
 import type { Request, Response } from 'express';
 import multer from 'multer';
@@ -12,11 +13,13 @@ import { compactDb, json } from '../db/index.js';
 import { errorDetails, log } from '../logging/index.js';
 import { exportProject, importProject } from '../export/export.js';
 import { createRepo, createUploadRepo, deleteRepo, enqueue, jobEvents, rowToRepo } from '../ingest/pipeline.js';
+import { refreshRefactorReport } from '../ingest/refactor.js';
 import { extractZip, writeEntries } from '../ingest/upload.js';
+import { repoDir } from '../paths.js';
 import type { EmbeddingProvider, LLMProvider } from '../llm/index.js';
 import { answerQuestion } from '../qa/answer.js';
 import { invalidateVectors } from '../qa/retrieve.js';
-import { fileContent, fileTree, getArchitecture, snippet, staticFindings } from './queries.js';
+import { fileContent, fileTree, getArchitecture, refactorReport, snippet, staticFindings } from './queries.js';
 import { clickableIdentifiers, explain } from '../agent/explain.js';
 import { listCommits, repoStats } from '../history/commits.js';
 import { getReview, listReviews, reviewRunning, runningFileReviews, streamReview } from '../agent/review.js';
@@ -461,6 +464,29 @@ export function apiRouter(db: DB, llm: LLMProvider, embeddings: EmbeddingProvide
         scope: q(req.query.scope),
       }),
     );
+  });
+
+  // ---------- refactoring ----------
+  r.get('/repos/:id/refactor', (req, res) => {
+    if (!getRepo(req, res)) return;
+    res.json(refactorReport(db, req.params.id));
+  });
+
+  // snarl alone takes seconds, so the tab can re-run it without a full re-analysis.
+  const refreshing = new Set<string>();
+  r.post('/repos/:id/refactor', async (req, res) => {
+    const row = getRepo(req, res);
+    if (!row) return;
+    if (row.status === 'running' || row.status === 'queued') return void res.status(409).json({ error: 'Analysis is in progress' });
+    const dir = repoDir(row.id);
+    if (!fs.existsSync(dir)) return void res.status(409).json({ error: 'The source code is not on the server; re-analyze the repository first.' });
+    if (refreshing.has(row.id)) return void res.status(409).json({ error: 'Already running' });
+    refreshing.add(row.id);
+    try {
+      res.json(await refreshRefactorReport(db, row.id, dir));
+    } finally {
+      refreshing.delete(row.id);
+    }
   });
 
   // ---------- code review ----------

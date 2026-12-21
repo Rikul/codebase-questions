@@ -91,10 +91,14 @@ export const config = {
   staticAnalysis: {
     /**
      * Which external tools to run: 'auto' (every supported tool found on PATH), 'none', or a comma
-     * list (semgrep, opengrep, gitleaks, osv-scanner). The built-in pattern scan always runs.
+     * list (semgrep, opengrep, gitleaks, osv-scanner, snarl). The built-in pattern scan always runs.
      */
     tools: (process.env.STATIC_TOOLS ?? 'auto').trim().toLowerCase(),
     timeoutMs: num('STATIC_TOOL_TIMEOUT_MS', 3 * 60_000),
+    /** SNARL=off turns off the code health scores (the Refactoring tab). */
+    snarl: (process.env.SNARL ?? '').trim().toLowerCase() !== 'off',
+    /** snarl's parser grammars, downloaded on first use (the Docker image ships them). */
+    snarlCacheDir: process.env.SNARL_CACHE_DIR || path.join(dataDir, 'tool-cache', 'snarl'),
     /** Rule sources for semgrep/opengrep (see parseSemgrepRules). The repo's own config is never used. */
     semgrepRules: parseSemgrepRules(process.env.SEMGREP_RULES),
     /** Rules for gitleaks (a .toml file). Defaults to gitleaks' built-in rules, never the repo's .gitleaks.toml. */

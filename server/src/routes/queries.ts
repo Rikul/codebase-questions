@@ -1,6 +1,6 @@
 import fs from 'node:fs';
-import type { Architecture, FileNode, ReviewSeverity, StaticFinding, StaticFindingList, StaticRun } from '@cq/shared';
-import { REVIEW_SEVERITIES } from '@cq/shared';
+import type { Architecture, FileNode, ReviewSeverity, RefactorReport, StaticFinding, StaticFindingList, StaticRun } from '@cq/shared';
+import { REVIEW_SEVERITIES, RefactorReportSchema } from '@cq/shared';
 import type { DB } from '../db/index.js';
 import { json } from '../db/index.js';
 import { repoDir } from '../paths.js';
@@ -180,4 +180,16 @@ export function saveStaticFindings(db: DB, repoId: string, findings: StaticFindi
     const insR = db.prepare('INSERT OR REPLACE INTO static_runs (repo_id, tool, status, version, findings, note, duration_ms) VALUES (?, ?, ?, ?, ?, ?, ?)');
     for (const r of runs) insR.run(repoId, r.tool, r.status, r.version ?? null, r.findings, r.note ?? null, r.durationMs ?? null);
   })();
+}
+
+// ---------- refactoring ----------
+
+export function refactorReport(db: DB, repoId: string): RefactorReport | null {
+  const row = db.prepare('SELECT report FROM refactor_reports WHERE repo_id=?').get(repoId) as { report: string } | undefined;
+  // A report stored in an older shape reads as none, so the tab asks for a re-analysis.
+  return row ? (RefactorReportSchema.safeParse(json<unknown>(row.report, null)).data ?? null) : null;
+}
+
+export function saveRefactorReport(db: DB, repoId: string, report: RefactorReport) {
+  db.prepare('INSERT OR REPLACE INTO refactor_reports (repo_id, report) VALUES (?, ?)').run(repoId, JSON.stringify(report));
 }

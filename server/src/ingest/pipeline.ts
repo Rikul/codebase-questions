@@ -31,8 +31,9 @@ import { classifyCommits } from '../history/classify.js';
 import { listCommits, repoStats } from '../history/commits.js';
 import { repoDir } from '../paths.js';
 import { scanRepo } from './scan.js';
+import { runRefactorAnalysis } from './refactor.js';
 import { runStaticAnalysis } from './static/index.js';
-import { saveStaticFindings } from '../routes/queries.js';
+import { saveRefactorReport, saveStaticFindings } from '../routes/queries.js';
 import type { UploadResult } from './upload.js';
 
 export const jobEvents = new EventEmitter();
@@ -340,7 +341,11 @@ export async function analyzeDirectory(
 
   // Static analysis: the built-in patterns plus any configured external tools (semgrep, gitleaks, ...).
   progress('static', 'Running static analysis', 0);
-  const staticResult = await runStaticAnalysis(dir, files, facts, config.staticAnalysis, warn, (m, f) => progress('static', m, f));
+  const [staticResult, refactor] = await Promise.all([
+    runStaticAnalysis(dir, files, facts, config.staticAnalysis, warn, (m, f) => progress('static', m, f)),
+    runRefactorAnalysis(dir, config.staticAnalysis, (p) => Boolean(facts.get(p)?.isTest)),
+  ]);
+  if (refactor.status === 'failed') warn(`Refactoring analysis: snarl failed (${refactor.note})`);
   ctx.staticFindings = staticResult.findings;
   const ranTools = staticResult.runs.filter((r) => r.status === 'ran' && r.tool !== 'patterns').map((r) => r.tool);
   log('info', 'analysis.static', { findings: staticResult.findings.length, runs: staticResult.runs.map((r) => `${r.tool}:${r.status}`) });
@@ -430,6 +435,7 @@ export async function analyzeDirectory(
     for (const [f, pkgs] of graph.external) for (const p of pkgs) insEdge.run(repoId, f, `pkg:${p}`, 'package', null);
   })();
   saveStaticFindings(db, repoId, staticResult.findings, staticResult.runs);
+  saveRefactorReport(db, repoId, refactor);
 
   const skippedTotal = [...skipped.values()].reduce((a, b) => a + b, 0);
   log('info', 'analysis.index', {

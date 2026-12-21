@@ -2298,9 +2298,6 @@ code.plain {
   fill: var(--text-3);
   font-size: 11px;
 }
-.rf-chart text.mark {
-  fill: var(--text);
-}
 .rf-chart line {
   stroke: var(--border);
 }

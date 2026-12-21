@@ -4,7 +4,7 @@ import type { RefactorReport } from '@cq/shared';
 import { RefactorReportSchema } from '@cq/shared';
 import { config } from '../config.js';
 import type { DB } from '../db/index.js';
-import { saveRefactorReport } from '../routes/queries.js';
+import { refactorReport, saveRefactorReport } from '../routes/queries.js';
 import { findBinary, runTool, scratchDir, toolEnv } from './static/run.js';
 import { MAX_REPORT_BYTES } from './static/tools.js';
 
@@ -151,13 +151,17 @@ export async function runRefactorAnalysis(dir: string, cfg: RefactorConfig, isTe
   }
 }
 
-/** Re-run only snarl over an already analyzed checkout and store the report. */
-export async function refreshRefactorReport(db: DB, repoId: string, dir: string): Promise<RefactorReport> {
+/**
+ * Re-run only snarl over an already analyzed checkout and store the report. A run that produced no
+ * scores does not replace ones that are already stored; `kept` says when that happened.
+ */
+export async function refreshRefactorReport(db: DB, repoId: string, dir: string): Promise<{ report: RefactorReport; kept: boolean }> {
   const tests = new Set(
     (db.prepare("SELECT path FROM files WHERE repo_id=? AND json_extract(meta, '$.isTest')").all(repoId) as { path: string }[]).map((r) => r.path),
   );
   const report = await runRefactorAnalysis(dir, config.staticAnalysis, (p) => tests.has(p));
+  const kept = report.status !== 'ran' && refactorReport(db, repoId)?.status === 'ran';
   // The repository may have been deleted while the tool ran.
-  if (db.prepare('SELECT 1 FROM repos WHERE id=?').get(repoId)) saveRefactorReport(db, repoId, report);
-  return report;
+  if (!kept && db.prepare('SELECT 1 FROM repos WHERE id=?').get(repoId)) saveRefactorReport(db, repoId, report);
+  return { report, kept };
 }

@@ -95,9 +95,18 @@ else fs.writeFileSync(process.argv[i + 1], ${JSON.stringify(RAW)});
     db.prepare("INSERT INTO files (repo_id, path, lang, size, hash, lines, meta) VALUES ('r', 'src/a.ts', 'ts', 1, 'h', 1, ?)").run('{"isTest":true}');
     process.env.PATH = '';
     // SNARL=off in tests: the outcome is stored all the same.
-    const report = await refreshRefactorReport(db, 'r', '.');
+    const { report, kept } = await refreshRefactorReport(db, 'r', '.');
     expect(refactorReport(db, 'r')).toEqual(report);
-    expect(report.status).toBe('disabled');
+    expect([report.status, kept]).toEqual(['disabled', false]);
+  });
+
+  it('keeps the stored scores when a re-run produces none', async () => {
+    const db = openDb(':memory:');
+    db.prepare("INSERT INTO repos (id, name, url, status) VALUES ('r', 'r', 'upload:r', 'ready')").run();
+    const good = parseSnarl(RAW, () => false, '0.2.0');
+    saveRefactorReport(db, 'r', good);
+    expect((await refreshRefactorReport(db, 'r', '.')).kept).toBe(true);
+    expect(refactorReport(db, 'r')).toEqual(good);
   });
 
   it('keeps files with something to list when the report is capped', () => {

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import type { RefactorFile } from '@cq/shared';
 
 export const GRADE_COLORS: Record<string, string> = {
@@ -19,12 +19,8 @@ const RMIN = 3;
 const RMAX = 10;
 /** How far a dot may be moved sideways to get out from under another. */
 const NUDGE = 45;
-/** Files named on the chart itself; the rest are named on hover. */
-const LABELLED = 6;
-
-/** Churn (square-root scale) against health score: the bottom right is what to refactor first. */
-export function HotspotChart({ files, onPick }: { files: RefactorFile[]; onPick: (f: RefactorFile) => void }) {
-  const [hover, setHover] = useState<{ file: RefactorFile; x: number; y: number } | null>(null);
+/** Where each file's dot goes. */
+function layout(files: RefactorFile[]) {
   const maxChurn = Math.max(1, ...files.map((f) => f.churn ?? 0));
   const maxSloc = Math.max(1, ...files.map((f) => f.sloc));
   const x = (churn: number) => L + RMAX + (W - L - R - 2 * RMAX) * Math.sqrt(churn / maxChurn);
@@ -36,7 +32,13 @@ export function HotspotChart({ files, onPick }: { files: RefactorFile[]; onPick:
   // Files often share a commit count and score. Height (the score) stays exact; a dot that would
   // cover another moves sideways to the nearest free spot, or stays put when there is none close.
   points.forEach((p, i) => {
-    const free = (cx: number) => points.slice(0, i).every((o) => Math.hypot(o.cx - cx, o.cy - p.cy) >= (o.r + p.r) * 0.9);
+    // Only dots close enough to be in the way of some spot it could move to are compared.
+    const near: typeof points = [];
+    for (let j = 0; j < i; j++) {
+      const o = points[j];
+      if (Math.abs(o.cy - p.cy) < o.r + p.r && Math.abs(o.cx - p.cx) < NUDGE + o.r + p.r) near.push(o);
+    }
+    const free = (cx: number) => near.every((o) => Math.hypot(o.cx - cx, o.cy - p.cy) >= (o.r + p.r) * 0.9);
     for (let d = 0; d <= NUDGE; d += 3) {
       const cx = [p.cx + d, p.cx - d].find((c) => c >= L + p.r && c <= W - R - p.r && free(c));
       if (cx !== undefined) {
@@ -46,24 +48,14 @@ export function HotspotChart({ files, onPick }: { files: RefactorFile[]; onPick:
     }
   });
   const ticks = [...new Set([0, 0.05, 0.2, 0.45, 0.7, 1].map((t) => Math.round(t * maxChurn)))];
+  return { points, x, y, ticks };
+}
 
-  const labels: { name: string; x: number; y: number; end: boolean }[] = [];
-  for (const p of [...points].sort((a, b) => (b.f.hotspot ?? 0) - (a.f.hotspot ?? 0))) {
-    if (labels.length >= LABELLED) break;
-    const name = p.f.path.split('/').pop()!;
-    const width = name.length * 7;
-    // Right of the dot, else left of it: whichever does not run over another dot or label. With no
-    // clear side, the file is left to the tooltip.
-    for (const end of [false, true]) {
-      const left = end ? p.cx - p.r - 4 - width : p.cx + p.r + 4;
-      const covered = points.some((o) => o !== p && Math.abs(o.cy - p.cy) < o.r + 6 && o.cx + o.r > left && o.cx - o.r < left + width);
-      const at = { name, x: end ? left + width : left, y: p.cy + 4, end };
-      if (left >= L && left + width <= W - R && !covered && !labels.some((o) => Math.abs(o.y - at.y) < 13 && Math.abs(o.x - at.x) < 130)) {
-        labels.push(at);
-        break;
-      }
-    }
-  }
+/** Churn (square-root scale) against health score: the bottom right is what to refactor first. */
+export function HotspotChart({ files, onPick }: { files: RefactorFile[]; onPick: (f: RefactorFile) => void }) {
+  const [hover, setHover] = useState<{ file: RefactorFile; x: number; y: number } | null>(null);
+  // Hovering must not lay the dots out again.
+  const { points, x, y, ticks } = useMemo(() => layout(files), [files]);
   const hovered = points.find((p) => p.f === hover?.file);
   // The dot under the pointer, then any it still touches: a crowded spot lists them all.
   const here = hovered
@@ -114,11 +106,6 @@ export function HotspotChart({ files, onPick }: { files: RefactorFile[]; onPick:
             onMouseLeave={() => setHover(null)}
             onClick={() => onPick(p.f)}
           />
-        ))}
-        {labels.map((l) => (
-          <text key={`${l.name}:${l.y}`} className="mark" x={l.x} y={l.y} textAnchor={l.end ? 'end' : 'start'} pointerEvents="none">
-            {l.name}
-          </text>
         ))}
       </svg>
       {hover && (

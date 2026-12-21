@@ -487,7 +487,10 @@ export function apiRouter(db: DB, llm: LLMProvider, embeddings: EmbeddingProvide
     if (refreshing.has(row.id)) return void res.status(409).json({ error: 'Already running' });
     refreshing.add(row.id);
     try {
-      res.json(await refreshRefactorReport(db, row.id, dir));
+      const { report, kept } = await refreshRefactorReport(db, row.id, dir);
+      // The tab keeps showing the scores it has, with this message above them.
+      if (kept) return void res.status(502).json({ error: `No new scores (${report.note ?? report.status}); the previous ones are kept.` });
+      res.json(report);
     } catch (err) {
       log('error', 'refactor.refresh', { repoId: row.id, ...errorDetails(err) });
       if (!res.headersSent) res.status(500).json({ error: 'The refactoring analysis failed' });

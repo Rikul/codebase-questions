@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import type { RefactorFile, RefactorReport } from '@cq/shared';
 import { api, post } from '../lib/api';
@@ -196,8 +196,9 @@ export function RefactorView() {
 
   const q = text.trim().toLowerCase();
   const match = (...values: string[]) => !q || values.some((v) => v.toLowerCase().includes(q));
-  const scoped = (report?.files ?? []).filter((f) => tests || !f.test);
-  const files = scoped.filter((f) => match(f.path, ...f.functions.map((fn) => fn.name)));
+  // Memoized so the hotspot chart lays its dots out only when the list changes.
+  const scoped = useMemo(() => (report?.files ?? []).filter((f) => tests || !f.test), [report, tests]);
+  const files = useMemo(() => scoped.filter((f) => [f.path, ...f.functions.map((fn) => fn.name)].some((v) => v.toLowerCase().includes(q))), [scoped, q]);
   const functions: Fn[] = scoped
     .flatMap((f) => f.functions.map((fn) => ({ ...fn, path: f.path, fileGrade: f.grade, fileScore: f.score })))
     .filter((fn) => (!onlyFile || fn.path === onlyFile) && match(fn.path, fn.name));

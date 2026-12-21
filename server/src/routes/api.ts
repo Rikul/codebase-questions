@@ -201,6 +201,9 @@ export function apiRouter(db: DB, llm: LLMProvider, embeddings: EmbeddingProvide
     },
   );
 
+  /** Repos whose refactoring scores are being re-run: re-analysis waits for them. */
+  const refreshing = new Set<string>();
+
   const getRepo = (req: Request, res: Response) => {
     const row = db.prepare(`${repoSelect} WHERE r.id=?`).get(req.params.id);
     if (!row) res.status(404).json({ error: 'Repository not found' });
@@ -235,6 +238,8 @@ export function apiRouter(db: DB, llm: LLMProvider, embeddings: EmbeddingProvide
     // status and registers the run in the same synchronous step, so this check and that one cannot interleave.
     if (reviewRunning(row.id, null) || runningFileReviews(row.id).length)
       return void res.status(409).json({ error: 'A code review is running; re-analyze when it finishes.' });
+    // A re-run reads the checkout that re-analysis rewrites, and would save its older report over the new one.
+    if (refreshing.has(row.id)) return void res.status(409).json({ error: 'The refactoring scores are being re-run; try again in a moment.' });
     invalidateVectors(row.id);
     res.json({ jobId: enqueue(db, row.id) });
   });
@@ -473,7 +478,6 @@ export function apiRouter(db: DB, llm: LLMProvider, embeddings: EmbeddingProvide
   });
 
   // snarl alone takes seconds, so the tab can re-run it without a full re-analysis.
-  const refreshing = new Set<string>();
   r.post('/repos/:id/refactor', async (req, res) => {
     const row = getRepo(req, res);
     if (!row) return;
@@ -484,6 +488,9 @@ export function apiRouter(db: DB, llm: LLMProvider, embeddings: EmbeddingProvide
     refreshing.add(row.id);
     try {
       res.json(await refreshRefactorReport(db, row.id, dir));
+    } catch (err) {
+      log('error', 'refactor.refresh', { repoId: row.id, ...errorDetails(err) });
+      if (!res.headersSent) res.status(500).json({ error: 'The refactoring analysis failed' });
     } finally {
       refreshing.delete(row.id);
     }

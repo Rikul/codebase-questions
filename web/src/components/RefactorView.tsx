@@ -352,7 +352,7 @@ export function RefactorView() {
               className="btn sm"
               style={{ float: 'right' }}
               onClick={rerun}
-              disabled={running || report === undefined}
+              disabled={running || (report === undefined && !error)}
               title="Run snarl again on the code already on the server. Nothing else is re-analyzed, and no new commits are fetched."
             >
               {running ? <span className="spinner" /> : '↻'} Re-run scores
@@ -425,7 +425,16 @@ export function RefactorView() {
               {tab === 'classes' && (
                 <Table columns={classColumns} rows={classes} {...tableProps(['WMC', -1])} rowKey={(c) => `${c.path}:${c.startLine}:${c.name}`} />
               )}
-              {tab === 'hotspots' && <HotspotChart files={files} onPick={(f) => (f.functions.length ? showFunctions(f.path) : openCode(f.path))} />}
+              {tab === 'hotspots' && (
+                <HotspotChart
+                  files={files}
+                  onPick={(f) => {
+                    if (f.functions.length) showFunctions(f.path);
+                    // Files the index leaves out cannot be opened.
+                    else if (paths?.has(f.path)) openCode(f.path);
+                  }}
+                />
+              )}
             </>
           )}
         </div>

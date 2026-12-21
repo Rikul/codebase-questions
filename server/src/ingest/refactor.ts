@@ -18,7 +18,7 @@ export interface RefactorConfig {
   snarlCacheDir?: string;
 }
 
-/** Files kept in a stored report, worst first. */
+/** Files kept in a stored report: those with flagged functions or classes first, then worst first. */
 const MAX_FILES = 5000;
 
 const empty = (status: RefactorReport['status'], note: string | null = null, version: string | null = null): RefactorReport => ({
@@ -31,7 +31,24 @@ const empty = (status: RefactorReport['status'], note: string | null = null, ver
 
 const insideRepo = (p: unknown) => typeof p === 'string' && p !== '' && !path.isAbsolute(p) && !p.split(/[\\/]/).includes('..');
 
+const hasUnits = (f: any) => f.classes.length > 0 || f.functions.some((fn: any) => fn.flagged);
+
 const codeUnit = (x: any) => ({ name: x.name, startLine: x.start_line, endLine: x.end_line, sloc: x.sloc, reasons: x.reasons });
+
+/** STATIC_TOOLS as a list of lower-case names. */
+const toolNames = (tools: string) =>
+  tools
+    .toLowerCase()
+    .split(',')
+    .map((x) => x.trim());
+
+/** The analysis warning for a report: a failure, or snarl asked for by name but missing. */
+export function refactorWarning(report: RefactorReport, tools: string): string | null {
+  if (report.status === 'failed') return `Refactoring analysis: snarl failed (${report.note})`;
+  if (report.status === 'not-installed' && toolNames(tools).includes('snarl'))
+    return 'Refactoring analysis: snarl did not run (it was requested but is not on PATH)';
+  return null;
+}
 
 /** snarl's JSON (schema version 2) as the stored report: per file, the flagged functions and all classes. */
 export function parseSnarl(text: string, isTest: (path: string) => boolean, version: string | null): RefactorReport {
@@ -40,7 +57,8 @@ export function parseSnarl(text: string, isTest: (path: string) => boolean, vers
   const s = raw.summary;
   const files = (raw.files as any[])
     .filter((f) => insideRepo(f.path))
-    .sort((a, b) => a.score - b.score)
+    // The cap must not drop anything the functions and classes tables list.
+    .sort((a, b) => Number(hasUnits(b)) - Number(hasUnits(a)) || a.score - b.score)
     .slice(0, MAX_FILES)
     .map((f) => ({
       path: f.path,
@@ -101,10 +119,7 @@ export function parseSnarl(text: string, isTest: (path: string) => boolean, vers
  */
 export async function runRefactorAnalysis(dir: string, cfg: RefactorConfig, isTest: (path: string) => boolean): Promise<RefactorReport> {
   if (cfg.snarl === false) return empty('disabled', 'SNARL is off');
-  const names = cfg.tools
-    .toLowerCase()
-    .split(',')
-    .map((x) => x.trim());
+  const names = toolNames(cfg.tools);
   if (cfg.tools && !names.includes('auto') && !names.includes('snarl')) return empty('disabled', 'snarl is not in STATIC_TOOLS');
   const bin = findBinary('snarl');
   if (!bin) return empty('not-installed');

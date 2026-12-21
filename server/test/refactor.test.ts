@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { openDb } from '../src/db/index.js';
 import { exportProject, importProject } from '../src/export/export.js';
-import { parseSnarl, refreshRefactorReport, runRefactorAnalysis } from '../src/ingest/refactor.js';
+import { parseSnarl, refactorWarning, refreshRefactorReport, runRefactorAnalysis } from '../src/ingest/refactor.js';
 import { refactorReport, saveRefactorReport } from '../src/routes/queries.js';
 
 const fn = (name: string, flagged: boolean, score: number) => ({
@@ -98,6 +98,21 @@ else fs.writeFileSync(process.argv[i + 1], ${JSON.stringify(RAW)});
     const report = await refreshRefactorReport(db, 'r', '.');
     expect(refactorReport(db, 'r')).toEqual(report);
     expect(report.status).toBe('disabled');
+  });
+
+  it('keeps files with something to list when the report is capped', () => {
+    const clean = (i: number) => ({ ...file(`clean/${i}.ts`, 1), functions: [fn('small', false, 100)], classes: [] });
+    const files = [...Array.from({ length: 5000 }, (_, i) => clean(i)), file('src/healthy.ts', 99)];
+    const report = parseSnarl(JSON.stringify({ ...JSON.parse(RAW), files }), () => false, null);
+    expect(report.files).toHaveLength(5000);
+    expect(report.files[0].path).toBe('src/healthy.ts');
+  });
+
+  it('warns about a failure, and about snarl asked for by name but missing', () => {
+    const report = (status: 'failed' | 'not-installed') => ({ status, version: null, note: 'x', summary: null, files: [] });
+    expect(refactorWarning(report('failed'), 'auto')).toContain('failed');
+    expect(refactorWarning(report('not-installed'), 'gitleaks, Snarl')).toContain('not on PATH');
+    expect(refactorWarning(report('not-installed'), 'auto')).toBeNull();
   });
 
   it('survives export and import', () => {

@@ -480,6 +480,82 @@ export interface ReviewList {
   running: { full: boolean; files: string[] };
 }
 
+// ---------- Refactoring (code health, from snarl) ----------
+
+const CodeUnitSchema = z.object({
+  name: z.string(),
+  startLine: z.number(),
+  endLine: z.number(),
+  sloc: z.number(),
+  reasons: z.array(z.string()),
+});
+
+export const RefactorFileSchema = z.object({
+  path: z.string(),
+  lang: z.string(),
+  test: z.boolean(),
+  sloc: z.number(),
+  /** 0-100, higher is healthier. */
+  score: z.number(),
+  grade: z.string(),
+  reasons: z.array(z.string()),
+  /** Commits in the churn window; null without git history. */
+  churn: z.number().nullable(),
+  /** churn x (100 - score): frequently changed, unhealthy files rank highest. */
+  hotspot: z.number().nullable(),
+  /** Percent of duplicated lines. */
+  duplication: z.number(),
+  /** All functions, not only the flagged ones. */
+  functionCount: z.number(),
+  maxCcn: z.number(),
+  imports: z.number(),
+  todos: z.number(),
+  /** Comment lines as a fraction (0-1) of comment plus source lines. */
+  commentRatio: z.number(),
+  /** Unix time of the last commit in the churn window. */
+  lastModified: z.number().nullable(),
+  /** Flagged functions only, worst first. */
+  functions: z.array(
+    CodeUnitSchema.extend({
+      score: z.number(),
+      grade: z.string(),
+      ccn: z.number(),
+      cognitive: z.number(),
+      nesting: z.number(),
+      params: z.number(),
+      exits: z.number(),
+      /** Most boolean operators in any one condition. */
+      conditionOps: z.number(),
+      fanOut: z.number(),
+      unreachable: z.number(),
+    }),
+  ),
+  /** Every class. `wmc` is the cyclomatic complexity summed over its methods. */
+  classes: z.array(CodeUnitSchema.extend({ methods: z.number(), wmc: z.number(), god: z.boolean() })),
+});
+export type RefactorFile = z.infer<typeof RefactorFileSchema>;
+
+export const RefactorReportSchema = z.object({
+  status: z.enum(['ran', 'not-installed', 'disabled', 'failed']),
+  version: z.string().nullable(),
+  note: z.string().nullable(),
+  summary: z
+    .object({
+      score: z.number().nullable(),
+      grade: z.string().nullable(),
+      files: z.number(),
+      functions: z.number(),
+      flaggedFunctions: z.number(),
+      godClasses: z.number(),
+      sloc: z.number(),
+      /** The churn window, or null without git history. */
+      since: z.string().nullable(),
+    })
+    .nullable(),
+  files: z.array(RefactorFileSchema),
+});
+export type RefactorReport = z.infer<typeof RefactorReportSchema>;
+
 // ---------- Static analysis ----------
 
 /**
@@ -625,6 +701,7 @@ export const ExportSchema = z.object({
   reviews: z.array(z.object({ key: z.string(), version: z.string(), content: z.string(), createdAt: z.string() })).optional(),
   staticFindings: z.array(StaticFindingSchema).optional(),
   staticRuns: z.array(StaticRunSchema).optional(),
+  refactor: RefactorReportSchema.optional(),
   history: z
     .object({
       commits: z.array(

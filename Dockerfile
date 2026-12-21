@@ -42,17 +42,37 @@ RUN set -eu; \
       --certificate-oidc-issuer https://token.actions.githubusercontent.com /tmp/opengrep; \
     install -m 755 /tmp/opengrep /out/opengrep
 
+# ---- snarl (the Refactoring tab) ----
+# A Python tool: installed into a virtualenv from hash-pinned requirements, on the same base as the
+# runtime so the interpreter matches. To bump it, edit docker/snarl.in and recompile (see the
+# header of docker/snarl-requirements.txt).
+FROM node:22-slim AS snarl
+RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates python3 python3-venv && rm -rf /var/lib/apt/lists/*
+COPY docker/snarl-requirements.txt /tmp/
+RUN python3 -m venv /opt/snarl \
+ && /opt/snarl/bin/pip install --no-cache-dir --require-hashes --only-binary=:all: -r /tmp/snarl-requirements.txt
+# snarl downloads a grammar the first time it sees a language: fetch them all now, so the container
+# needs no network for it. One file per grammar.
+RUN mkdir /tmp/warm && cd /tmp/warm \
+ && for e in py js ts tsx go java c cpp cs rs rb php kt; do echo > "a.$e"; done \
+ && XDG_CACHE_HOME=/opt/snarl-cache /opt/snarl/bin/snarl --json -o /tmp/warm.json .
+
 # ---- runtime ----
 FROM node:22-slim
-RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates tini && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates tini python3 && rm -rf /var/lib/apt/lists/*
 # Static analysis tools: found on PATH by the app (STATIC_TOOLS=auto). opengrep runs the semgrep
-# rules (SEMGREP_RULES), without semgrep's Python install. STATIC_TOOLS=none, SEMGREP_RULES=none or
-# OSV_MODE=off turn them off.
+# rules (SEMGREP_RULES), without semgrep's Python install. STATIC_TOOLS=none, SEMGREP_RULES=none,
+# OSV_MODE=off or SNARL=off turn them off.
 COPY --from=tools /out/gitleaks /out/osv-scanner /out/opengrep /usr/local/bin/
-RUN gitleaks version && osv-scanner --version && opengrep --version
+COPY --from=snarl /opt/snarl /opt/snarl
+# Writable by the app user: the grammar loader takes a lock file in its cache.
+COPY --from=snarl --chown=node:node /opt/snarl-cache /opt/snarl-cache
+RUN ln -s /opt/snarl/bin/snarl /usr/local/bin/snarl
+RUN gitleaks version && osv-scanner --version && opengrep --version && snarl --version
 WORKDIR /app
 ENV NODE_ENV=production \
     DATA_DIR=/data \
+    SNARL_CACHE_DIR=/opt/snarl-cache \
     PORT=3000 \
     HOST=0.0.0.0
 COPY --from=build /app/package.json ./

@@ -209,6 +209,12 @@ CREATE TABLE IF NOT EXISTS static_runs (
   PRIMARY KEY (repo_id, tool)
 );
 
+-- Code health report for the Refactoring tab (RefactorReport JSON).
+CREATE TABLE IF NOT EXISTS refactor_reports (
+  repo_id TEXT PRIMARY KEY REFERENCES repos(id) ON DELETE CASCADE,
+  report TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS diagram_answers (
   repo_id TEXT NOT NULL REFERENCES repos(id) ON DELETE CASCADE,
   question TEXT NOT NULL,
@@ -391,6 +397,7 @@ export function clearAnalysis(db: DB, repoId: string) {
       'symbol_history',
       'static_findings',
       'static_runs',
+      'refactor_reports',
     ]) {
       db.prepare(`DELETE FROM ${t} WHERE repo_id = ?`).run(repoId);
     }

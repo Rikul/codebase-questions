@@ -13,6 +13,7 @@ import { Chat } from '../components/Chat';
 import { CommitModal } from '../components/CommitModal';
 import { FilesView, type FileTarget } from '../components/FilesView';
 import { InsightsView } from '../components/InsightsView';
+import { RefactorView } from '../components/RefactorView';
 import { RepositoryView } from '../components/RepositoryView';
 import { ReviewView } from '../components/ReviewView';
 import { StaticAnalysisView } from '../components/StaticAnalysisView';
@@ -27,6 +28,7 @@ const TABS = [
   { id: 'ask', label: '✦ Ask' },
   { id: 'review', label: '✓ Review' },
   { id: 'static', label: '⚑ Static Analysis' },
+  { id: 'refactor', label: '♻ Refactoring' },
   { id: 'files', label: '▤ Files' },
 ] as const;
 type TabId = (typeof TABS)[number]['id'];
@@ -290,6 +292,7 @@ export function Repo() {
               {tab === 'ask' && <Chat intent={intent} onIntentConsumed={() => setIntent(null)} />}
               {tab === 'review' && <ReviewView path={reviewPath} />}
               {tab === 'static' && <StaticAnalysisView path={staticPath} onPath={openStatic} />}
+              {tab === 'refactor' && <RefactorView />}
               {tab === 'files' && <FilesView target={fileTarget} />}
             </div>
           </>

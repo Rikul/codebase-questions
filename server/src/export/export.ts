@@ -3,7 +3,7 @@ import type { Architecture, ProjectExport } from '@cq/shared';
 import { EXPORT_FORMAT, ExportSchema } from '@cq/shared';
 import type { DB } from '../db/index.js';
 import { backfillCommitStats, json } from '../db/index.js';
-import { getArchitecture, saveStaticFindings, staticFindings, staticRuns } from '../routes/queries.js';
+import { getArchitecture, refactorReport, saveRefactorReport, saveStaticFindings, staticFindings, staticRuns } from '../routes/queries.js';
 import { saveAnalysis } from '../ingest/pipeline.js';
 import { storeFileHistorySummaries } from '../history/index.js';
 import { indexLevel, translationFolders } from '../ingest/indexing.js';
@@ -79,6 +79,8 @@ export function exportProject(db: DB, repoId: string, includeSource: boolean): P
   const runs = staticRuns(db, repoId);
   if (found.length) out.staticFindings = found;
   if (runs.length) out.staticRuns = runs;
+  const refactor = refactorReport(db, repoId);
+  if (refactor) out.refactor = refactor;
   out.symbols = (db.prepare('SELECT path, name, kind, line, end_line, exported, parent, signature FROM symbols WHERE repo_id=?').all(repoId) as any[]).map(
     (s) => ({
       path: s.path,
@@ -180,6 +182,7 @@ export function importProject(db: DB, data: unknown): string {
     const insRv = db.prepare('INSERT OR REPLACE INTO reviews (repo_id, key, version, content, created_at) VALUES (?, ?, ?, ?, ?)');
     for (const x of p.reviews ?? []) insRv.run(repoId, x.key, x.version, x.content, x.createdAt);
     if (p.staticRuns?.length || p.staticFindings?.length) saveStaticFindings(db, repoId, p.staticFindings ?? [], p.staticRuns ?? []);
+    if (p.refactor) saveRefactorReport(db, repoId, p.refactor);
     const insS = db.prepare('INSERT INTO symbols (repo_id, path, name, kind, line, exported, end_line, parent, signature) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
     for (const s of p.symbols ?? []) insS.run(repoId, s.path, s.name, s.kind, s.line, s.exported ? 1 : 0, s.endLine, s.parent, s.signature);
     if (p.history) {

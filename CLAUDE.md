@@ -28,7 +28,7 @@ npm test -w server -- test/pipeline.test.ts
 npm test -w server -- test/pipeline.test.ts -t "stores files"
 ```
 
-Docker: `docker compose up -d --build`, then `docker compose logs app | grep "Access code"`. The image includes the static analysis tools (opengrep, gitleaks, osv-scanner), pinned by version in the `Dockerfile`: the Go tools are built from source (checksums verified by the Go module system), and the opengrep binary is checked with cosign against its release workflow's identity. semgrep is not in the image (it needs Python and makes the image much larger); opengrep runs the same rules, and is preferred when both are installed.
+Docker: `docker compose up -d --build`, then `docker compose logs app | grep "Access code"`. The image includes the static analysis tools (opengrep, gitleaks, osv-scanner, and snarl for the Refactoring tab), pinned by version in the `Dockerfile`: the Go tools are built from source (checksums verified by the Go module system), and the opengrep binary is checked with cosign against its release workflow's identity. semgrep is not in the image (it needs Python and makes the image much larger); opengrep runs the same rules, and is preferred when both are installed.
 
 Config is all env vars (see `.env.example`, parsed in `server/src/config.ts`). Data lives under `DATA_DIR` (default `./data`): `codebase.db` and `repos/<id>` checkouts. `AUTH_DISABLED=true` skips the access-code login.
 
@@ -44,6 +44,8 @@ Config is all env vars (see `.env.example`, parsed in `server/src/config.ts`). D
 When adding an LLM feature, provide the heuristic/scripted path so offline mode and failure cases keep working.
 
 **Static analysis**: findings feed the security insights, the review prompts, and the `static_findings` agent tool. The full and per-file reviews also add uncovered tool findings to their results: high and above for the full review, medium and above for a file review. These are tagged `source: 'static'` and `tool`, which are server-set; `clean()` strips them from model output. They are shown in the Static Analysis tab (`web/src/components/StaticAnalysisView.tsx`, served by `GET /repos/:id/static-findings`), with badges on the Review and Files tabs.
+
+**Refactoring tab**: `ingest/refactor.ts` runs `snarl --json` (code health scores, `uv tool install snarl-code`) alongside static analysis when it is on PATH and `STATIC_TOOLS` is `auto` or lists `snarl` (`SNARL=off` turns just this off, as the tests do). It runs from a scratch directory with the same minimal environment as the other tools, so Python never imports from the checkout. snarl downloads its parser grammars on first use; they are cached in `SNARL_CACHE_DIR` (default `DATA_DIR/tool-cache/snarl`). Only flagged functions (per file) and all classes are kept, as one JSON report per repo (`refactor_reports`), served at `/repos/:id/refactor` (POST re-runs just snarl on the existing checkout, the tab's “Re-run scores” button), shown by `web/src/components/RefactorView.tsx` (Files, Flagged functions and Classes tables, plus the churn × health `HotspotChart.tsx`) and included in export/import. The Docker image installs it from hash-pinned `docker/snarl-requirements.txt` with its grammars already downloaded.
 
 **Repository tab**: `history/commits.ts` has `listCommits()` (filters by type, size bucket, lines, author, path, dates, text) and `repoStats()`, served at `/repos/:id/commits` and `/repos/:id/repository/stats`; the `repository` insight category and Ask persona cover history questions.
 

@@ -63,6 +63,22 @@ describe('refactoring analysis', () => {
     expect(report.summary).toMatchObject({ score: 44, flaggedFunctions: 2, since: null });
   });
 
+  it.skipIf(process.platform === 'win32')('says when the report version is one it cannot read', async () => {
+    const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'cq-snarl-'));
+    const script = `#!${process.execPath}
+const i = process.argv.indexOf('--output');
+if (i >= 0) require('fs').writeFileSync(process.argv[i + 1], '{"schema_version":"3"}');
+`;
+    fs.writeFileSync(path.join(bin, 'snarl'), script, { mode: 0o755 });
+    process.env.PATH = bin;
+    try {
+      const report = await runRefactorAnalysis(bin, { tools: 'snarl', timeoutMs: 10_000 }, () => false);
+      expect(report).toMatchObject({ status: 'failed', note: 'unsupported report version' });
+    } finally {
+      fs.rmSync(bin, { recursive: true, force: true });
+    }
+  });
+
   it('records a missing or disabled tool instead of failing', async () => {
     process.env.PATH = '';
     expect((await runRefactorAnalysis('.', { tools: 'auto', timeoutMs: 1000 }, () => false)).status).toBe('not-installed');

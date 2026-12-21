@@ -4,6 +4,7 @@ import type { RefactorReport } from '@cq/shared';
 import { RefactorReportSchema } from '@cq/shared';
 import { config } from '../config.js';
 import type { DB } from '../db/index.js';
+import { errorDetails, log } from '../logging/index.js';
 import { refactorReport, saveRefactorReport } from '../routes/queries.js';
 import { findBinary, runTool, scratchDir, toolEnv } from './static/run.js';
 import { MAX_REPORT_BYTES } from './static/tools.js';
@@ -143,9 +144,13 @@ export async function runRefactorAnalysis(dir: string, cfg: RefactorConfig, isTe
     if (fs.statSync(report).size > MAX_REPORT_BYTES) return empty('failed', 'the report was too large', version);
     return parseSnarl(fs.readFileSync(report, 'utf8'), isTest, version);
   } catch (err) {
-    // Parse errors can quote the report, so only runTool's own messages are kept.
+    log('warn', 'refactor.failed', errorDetails(err));
+    // Parse errors can quote the report, so the stored note keeps only our own and runTool's messages.
     const msg = (err as Error).message;
-    return empty('failed', /^(timed out|killed by|output too large|could not be started|not installed)/.test(msg) ? msg : 'unreadable report');
+    return empty(
+      'failed',
+      /^(timed out|killed by|output too large|could not be started|not installed|unsupported report version)/.test(msg) ? msg : 'unreadable report',
+    );
   } finally {
     scratch?.dispose();
   }

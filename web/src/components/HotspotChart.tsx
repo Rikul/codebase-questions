@@ -51,6 +51,16 @@ function layout(files: RefactorFile[]) {
   return { points, x, y, ticks };
 }
 
+/** Beside the pointer, opening towards the middle of the window so it never runs off an edge. */
+function tipPosition(px: number, py: number) {
+  const { innerWidth: w, innerHeight: h } = window;
+  return {
+    ...(px < w / 2 ? { left: px + 14 } : { right: w - px + 14 }),
+    ...(py < h / 2 ? { top: py + 14 } : { bottom: h - py + 14 }),
+    maxWidth: Math.min(420, w / 2 - 20),
+  };
+}
+
 /** Churn (square-root scale) against health score: the bottom right is what to refactor first. */
 export function HotspotChart({ files, onPick }: { files: RefactorFile[]; onPick: (f: RefactorFile) => void }) {
   const [hover, setHover] = useState<{ file: RefactorFile; x: number; y: number } | null>(null);
@@ -109,7 +119,7 @@ export function HotspotChart({ files, onPick }: { files: RefactorFile[]; onPick:
         ))}
       </svg>
       {hover && (
-        <div className="rf-tip small" style={{ left: Math.min(hover.x + 14, window.innerWidth - 440), top: hover.y + 14 }}>
+        <div className="rf-tip small" style={tipPosition(hover.x, hover.y)}>
           {here.slice(0, 8).map((f) => (
             <div key={f.path}>
               <b>{f.path}</b> · {f.grade} {f.score} · {f.churn ?? 0} commits · {f.sloc} lines

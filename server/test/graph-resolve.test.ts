@@ -273,3 +273,81 @@ describe('buildImportGraph: other languages', () => {
     expect(importKey('a', 'b')).toBe('a\0b');
   });
 });
+
+describe('buildImportGraph: tsconfig aliases', () => {
+  const resolveWith = (tsconfigs: Record<string, string>, files: string[], from: string, specs: string[]) =>
+    graph([...files.map((f) => file(f)), { path: from, lang: 'typescript', imports: specs.map((s) => [s] as [string]) }], {}, tsconfigs).resolved;
+  const cfg = (compilerOptions: unknown) => JSON.stringify({ compilerOptions });
+
+  it('maps exact patterns, wildcards with a suffix, and tries each target in order', () => {
+    const r = resolveWith(
+      {
+        'web/tsconfig.json': cfg({
+          baseUrl: '.',
+          paths: { config: ['src/config.ts'], '@x/*/api': ['src/*/api.ts'], '@m/*': ['gen/*', 'src/*'], '@lib/*': ['lib/*'] },
+        }),
+      },
+      ['web/src/config.ts', 'web/src/user/api.ts', 'web/src/m1.ts', 'web/lib/deep/index.ts'],
+      'web/src/app.ts',
+      ['config', '@x/user/api', '@m/m1', '@lib/deep', '@lib/none'],
+    );
+    expect(r).toEqual({
+      'web/src/app.ts | config': 'web/src/config.ts',
+      'web/src/app.ts | @x/user/api': 'web/src/user/api.ts',
+      'web/src/app.ts | @m/m1': 'web/src/m1.ts',
+      'web/src/app.ts | @lib/deep': 'web/lib/deep/index.ts',
+    });
+  });
+
+  it('uses baseUrl alone, and also when no path pattern matches', () => {
+    const files = ['web/src/utils/helper.ts', 'web/src/other.ts'];
+    expect(resolveWith({ 'web/tsconfig.json': cfg({ baseUrl: './src' }) }, files, 'web/src/app.ts', ['utils/helper'])).toEqual({
+      'web/src/app.ts | utils/helper': 'web/src/utils/helper.ts',
+    });
+    expect(resolveWith({ 'web/tsconfig.json': cfg({ baseUrl: 'src', paths: { '@z/*': ['zz/*'] } }) }, files, 'web/src/app.ts', ['other', '@z/q'])).toEqual({
+      'web/src/app.ts | other': 'web/src/other.ts',
+    });
+  });
+
+  it('prefers the config nearest the importing file, falls back to a farther one, and ignores configs of other directories', () => {
+    const tsconfigs = {
+      'tsconfig.json': cfg({ baseUrl: '.', paths: { '#a/*': ['root-src/*'], '#only-root/*': ['root-src/*'] } }),
+      'web/tsconfig.json': cfg({ baseUrl: '.', paths: { '#a/*': ['web-src/*'] } }),
+      'api/tsconfig.json': cfg({ baseUrl: '.', paths: { '#api/*': ['src/*'] } }),
+    };
+    const files = ['root-src/x.ts', 'web/web-src/x.ts', 'api/src/x.ts'];
+    // web's own config wins for `#a`; `#only-root` is not in it, so the root config answers; api's config does not govern web/.
+    expect(resolveWith(tsconfigs, files, 'web/app.ts', ['#a/x', '#only-root/x', '#api/x'])).toEqual({
+      'web/app.ts | #a/x': 'web/web-src/x.ts',
+      'web/app.ts | #only-root/x': 'root-src/x.ts',
+    });
+    // From outside web/ only the root config applies.
+    expect(resolveWith(tsconfigs, files, 'other/app.ts', ['#a/x', '#api/x'])).toEqual({ 'other/app.ts | #a/x': 'root-src/x.ts' });
+    // Files under api/ use api's config, then the root's.
+    expect(resolveWith(tsconfigs, files, 'api/app.ts', ['#api/x', '#a/x'])).toEqual({
+      'api/app.ts | #api/x': 'api/src/x.ts',
+      'api/app.ts | #a/x': 'root-src/x.ts',
+    });
+  });
+
+  it('skips malformed, option-less and path-less configs, ignores `extends`, and tolerates comments and trailing commas', () => {
+    const files = ['src/x.ts'];
+    const specs = ['#a/x'];
+    const base = { baseUrl: '.', paths: { '#a/*': ['src/*'] } };
+    expect(resolveWith({ 'tsconfig.json': '{ not json' }, files, 'a.ts', specs)).toEqual({});
+    expect(resolveWith({ 'tsconfig.json': '{}' }, files, 'a.ts', specs)).toEqual({});
+    expect(resolveWith({ 'tsconfig.json': cfg({ strict: true }) }, files, 'a.ts', specs)).toEqual({});
+    expect(resolveWith({ 'tsconfig.json': JSON.stringify({ extends: './base.json' }) }, files, 'a.ts', specs)).toEqual({});
+    expect(resolveWith({ 'tsconfig.json': cfg({ baseUrl: '.', paths: { '#a/*': 'src/*', '#b': [1, 2] } }) }, files, 'a.ts', specs)).toEqual({});
+    expect(
+      resolveWith({ 'tsconfig.json': `{\n // comment\n "compilerOptions": { "baseUrl": ".", "paths": { "#a/*": ["src/*",], }, },\n}` }, files, 'a.ts', specs),
+    ).toEqual({
+      'a.ts | #a/x': 'src/x.ts',
+    });
+    expect(resolveWith({ 'tsconfig.json': cfg(base) }, files, 'a.ts', specs)).toEqual({ 'a.ts | #a/x': 'src/x.ts' });
+    // A target that is not a string is skipped; the next one is still tried.
+    expect(resolveWith({ 'tsconfig.json': cfg({ baseUrl: '.', paths: { '#b': [1, 'src/x.ts'] } }) }, files, 'a.ts', ['#b'])).toEqual({
+      'a.ts | #b': 'src/x.ts',
+    });
+  });
+});

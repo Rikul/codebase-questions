@@ -224,52 +224,64 @@ export function buildImportGraph(
   return { edges, external, resolved };
 }
 
+interface AliasConfig {
+  dir: string;
+  /** What `paths` targets and `baseUrl` imports are relative to. */
+  base: string;
+  paths: [string, string[]][];
+  hasBaseUrl: boolean;
+}
+
+/** One tsconfig/jsconfig as data; null when it sets neither `paths` nor `baseUrl`. */
+function readAliasConfig(p: string, text: string): AliasConfig | null {
+  const { config } = ts.parseConfigFileTextToJson(p, text);
+  const co = config?.compilerOptions;
+  if (!co || typeof co !== 'object') return null;
+  const dir = path.posix.dirname(p) === '.' ? '' : path.posix.dirname(p);
+  const baseUrl = typeof co.baseUrl === 'string' ? co.baseUrl : null;
+  const paths = co.paths && typeof co.paths === 'object' ? Object.entries(co.paths).filter((e): e is [string, string[]] => Array.isArray(e[1])) : [];
+  if (!paths.length && !baseUrl) return null;
+  return { dir, base: path.posix.normalize(path.posix.join(dir || '.', baseUrl ?? '.')), paths, hasBaseUrl: Boolean(baseUrl) };
+}
+
+/** What `*` stood for when `spec` matches a `paths` pattern ('' for a pattern without `*`), or null when it does not match. */
+function captureWildcard(pattern: string, spec: string): string | null {
+  const star = pattern.indexOf('*');
+  if (star < 0) return pattern === spec ? '' : null;
+  const matches = spec.startsWith(pattern.slice(0, star)) && spec.endsWith(pattern.slice(star + 1)) && spec.length >= pattern.length - 1;
+  return matches ? spec.slice(star, spec.length - (pattern.length - star - 1)) : null;
+}
+
+const cleanPath = (p: string) => path.posix.normalize(p).replace(/^\.\//, '');
+
+/** The `paths` patterns first (each pattern's targets in order), then `baseUrl`. */
+function resolveWithConfig(c: AliasConfig, spec: string, tryJs: (p: string) => string | null): string | null {
+  for (const [pattern, targets] of c.paths) {
+    const captured = captureWildcard(pattern, spec);
+    if (captured == null) continue;
+    for (const t of targets) {
+      if (typeof t !== 'string') continue;
+      const hit = tryJs(cleanPath(path.posix.join(c.base, t.replace('*', captured))));
+      if (hit) return hit;
+    }
+  }
+  return c.hasBaseUrl ? tryJs(cleanPath(path.posix.join(c.base, spec))) : null;
+}
+
 /**
  * Aliased imports from tsconfig/jsconfig `compilerOptions.paths` and `baseUrl`. Config files are
  * parsed as data; `extends` is not followed. The config nearest to the importing file wins.
  */
 function jsAliasResolver(tsconfigs: Map<string, string>, tryJs: (p: string) => string | null) {
-  interface Cfg {
-    dir: string;
-    base: string;
-    paths: [string, string[]][];
-    hasBaseUrl: boolean;
-  }
-  const cfgs: Cfg[] = [];
-  for (const [p, text] of tsconfigs) {
-    const { config } = ts.parseConfigFileTextToJson(p, text);
-    const co = config?.compilerOptions;
-    if (!co || typeof co !== 'object') continue;
-    const dir = path.posix.dirname(p) === '.' ? '' : path.posix.dirname(p);
-    const baseUrl = typeof co.baseUrl === 'string' ? co.baseUrl : null;
-    const paths = co.paths && typeof co.paths === 'object' ? Object.entries(co.paths).filter((e): e is [string, string[]] => Array.isArray(e[1])) : [];
-    if (!paths.length && !baseUrl) continue;
-    cfgs.push({ dir, base: path.posix.normalize(path.posix.join(dir || '.', baseUrl ?? '.')), paths, hasBaseUrl: Boolean(baseUrl) });
-  }
+  const cfgs = [...tsconfigs].flatMap(([p, text]) => readAliasConfig(p, text) ?? []);
   if (!cfgs.length) return () => null;
   const inside = (file: string, dir: string) => !dir || file.startsWith(`${dir}/`);
-  const clean = (p: string) => path.posix.normalize(p).replace(/^\.\//, '');
   return (from: string, spec: string): string | null => {
     // Only configs that govern the importing file (a package's tsconfig does not apply to its siblings), nearest first.
     const ordered = cfgs.filter((c) => inside(from, c.dir)).sort((a, b) => b.dir.length - a.dir.length);
     for (const c of ordered) {
-      for (const [pattern, targets] of c.paths) {
-        const star = pattern.indexOf('*');
-        let captured: string | null = null;
-        if (star < 0) captured = pattern === spec ? '' : null;
-        else if (spec.startsWith(pattern.slice(0, star)) && spec.endsWith(pattern.slice(star + 1)) && spec.length >= pattern.length - 1)
-          captured = spec.slice(star, spec.length - (pattern.length - star - 1));
-        if (captured == null) continue;
-        for (const t of targets) {
-          if (typeof t !== 'string') continue;
-          const hit = tryJs(clean(path.posix.join(c.base, t.replace('*', captured))));
-          if (hit) return hit;
-        }
-      }
-      if (c.hasBaseUrl) {
-        const hit = tryJs(clean(path.posix.join(c.base, spec)));
-        if (hit) return hit;
-      }
+      const hit = resolveWithConfig(c, spec, tryJs);
+      if (hit) return hit;
     }
     return null;
   };
@@ -340,60 +352,80 @@ export interface ModuleGroup {
   codeFiles: number;
 }
 
-/**
- * Group files into ~8-16 modules by recursively splitting the largest directories.
- * Produces a structure granular enough to diagram but small enough to reason about.
- */
-export function groupModules(files: { path: string; lang: string | null }[], target = 14): ModuleGroup[] {
-  type G = { prefix: string; files: { path: string; lang: string | null }[] };
-  const groupAt = (items: G['files'], prefix: string): G[] => {
-    const map = new Map<string, G['files']>();
-    for (const f of items) {
-      const rest = prefix ? f.path.slice(prefix.length + 1) : f.path;
-      const seg = rest.includes('/') ? rest.split('/')[0] : '';
-      const key = seg ? (prefix ? `${prefix}/${seg}` : seg) : prefix || '(root)';
-      (map.get(key) ?? map.set(key, []).get(key)!).push(f);
-    }
-    return [...map.entries()].map(([k, v]) => ({ prefix: k, files: v }));
-  };
-  const code = (g: G) => g.files.filter((f) => f.lang && !NON_CODE_LANGS.has(f.lang) && !/(^|\/)(tests?|__tests__|spec)\//.test(f.path)).length;
-  const anyCode = (g: G) => g.files.filter((f) => f.lang && !NON_CODE_LANGS.has(f.lang)).length;
+interface FileEntry {
+  path: string;
+  lang: string | null;
+}
 
-  const groups = groupAt(files, '');
-  // Descend through container directories like src/ or packages/.
-  let changed = true;
-  while (changed) {
-    changed = false;
-    groups.sort((a, b) => code(b) - code(a));
-    for (let i = 0; i < groups.length; i++) {
-      const g = groups[i];
-      const leaf = g.prefix.split('/').pop()!;
-      const canSplit = g.prefix !== '(root)' && g.files.some((f) => f.path.slice(g.prefix.length + 1).includes('/'));
-      const sub = canSplit ? groupAt(g.files, g.prefix) : [];
-      const subCode = sub.filter((s) => code(s) > 0).length;
-      const isContainer = CONTAINER_DIRS.has(leaf) && subCode >= 1;
-      const tooBig = groups.length < target && subCode >= 2 && code(g) > 3;
-      if (canSplit && (isContainer || tooBig) && groups.length - 1 + sub.length <= target + 6) {
-        groups.splice(i, 1, ...sub);
-        changed = true;
-        break;
-      }
-    }
+/** Files under one directory prefix. */
+interface PathGroup {
+  prefix: string;
+  files: FileEntry[];
+}
+
+const TEST_DIR = /(^|\/)(tests?|__tests__|spec)\//;
+const isCodeFile = (f: FileEntry) => Boolean(f.lang && !NON_CODE_LANGS.has(f.lang));
+/** Code files outside test directories. */
+const codeCount = (g: PathGroup) => g.files.filter((f) => isCodeFile(f) && !TEST_DIR.test(f.path)).length;
+const anyCodeCount = (g: PathGroup) => g.files.filter(isCodeFile).length;
+
+/** Split files by their next path segment below `prefix`; files directly in it stay under the prefix (or "(root)"). */
+function groupAt(items: FileEntry[], prefix: string): PathGroup[] {
+  const map = new Map<string, FileEntry[]>();
+  for (const f of items) {
+    const rest = prefix ? f.path.slice(prefix.length + 1) : f.path;
+    const seg = rest.includes('/') ? rest.split('/')[0] : '';
+    const key = seg ? (prefix ? `${prefix}/${seg}` : seg) : prefix || '(root)';
+    (map.get(key) ?? map.set(key, []).get(key)!).push(f);
   }
-  // Fold groups with no code into "(root)"-adjacent config/docs buckets.
+  return [...map.entries()].map(([k, v]) => ({ prefix: k, files: v }));
+}
+
+/** The subgroups a group should be replaced by, or null: container directories (src/, packages/) always split; big ones when there is room. */
+function splitCandidate(g: PathGroup, groupCount: number, target: number): PathGroup[] | null {
+  const canSplit = g.prefix !== '(root)' && g.files.some((f) => f.path.slice(g.prefix.length + 1).includes('/'));
+  if (!canSplit) return null;
+  const sub = groupAt(g.files, g.prefix);
+  const subCode = sub.filter((s) => codeCount(s) > 0).length;
+  const isContainer = CONTAINER_DIRS.has(g.prefix.split('/').pop()!) && subCode >= 1;
+  const tooBig = groupCount < target && subCode >= 2 && codeCount(g) > 3;
+  return (isContainer || tooBig) && groupCount - 1 + sub.length <= target + 6 ? sub : null;
+}
+
+/** Fold groups without code into the root group (created if needed). */
+function foldCodeless(groups: PathGroup[]): ModuleGroup[] {
   const result: ModuleGroup[] = [];
   const misc: string[] = [];
   for (const g of groups) {
-    const c = code(g);
-    if (anyCode(g) === 0 && g.prefix !== '(root)') misc.push(...g.files.map((f) => f.path));
-    else result.push({ id: g.prefix, files: g.files.map((f) => f.path), codeFiles: c || anyCode(g) });
+    if (anyCodeCount(g) === 0 && g.prefix !== '(root)') misc.push(...g.files.map((f) => f.path));
+    else result.push({ id: g.prefix, files: g.files.map((f) => f.path), codeFiles: codeCount(g) || anyCodeCount(g) });
   }
   if (misc.length) {
     const root = result.find((r) => r.id === '(root)');
     if (root) root.files.push(...misc);
     else result.push({ id: '(root)', files: misc, codeFiles: 0 });
   }
-  return result.sort((a, b) => b.codeFiles - a.codeFiles);
+  return result;
+}
+
+/**
+ * Group files into ~8-16 modules by recursively splitting the largest directories.
+ * Produces a structure granular enough to diagram but small enough to reason about.
+ */
+export function groupModules(files: FileEntry[], target = 14): ModuleGroup[] {
+  const groups = groupAt(files, '');
+  // Descend through container directories like src/ or packages/, largest groups first.
+  for (;;) {
+    groups.sort((a, b) => codeCount(b) - codeCount(a));
+    let split: { index: number; sub: PathGroup[] } | null = null;
+    for (let i = 0; i < groups.length && !split; i++) {
+      const sub = splitCandidate(groups[i], groups.length, target);
+      if (sub) split = { index: i, sub };
+    }
+    if (!split) break;
+    groups.splice(split.index, 1, ...split.sub);
+  }
+  return foldCodeless(groups).sort((a, b) => b.codeFiles - a.codeFiles);
 }
 
 export function moduleOf(groups: ModuleGroup[]): Map<string, string> {

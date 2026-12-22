@@ -66,125 +66,207 @@ interface Extracted {
   facts: CodeFacts;
 }
 
+/** The name of a method or accessor with a plain, private (`#x`) or string-literal name. */
+function methodName(m: ts.ClassElement): ts.Identifier | ts.PrivateIdentifier | ts.StringLiteral | null {
+  if (!ts.isMethodDeclaration(m) && !ts.isGetAccessorDeclaration(m) && !ts.isSetAccessorDeclaration(m)) return null;
+  return m.name && (ts.isIdentifier(m.name) || ts.isPrivateIdentifier(m.name) || ts.isStringLiteral(m.name)) ? m.name : null;
+}
+
+/** A property holding a function (`handler = () => 1`), which is a method for our purposes. */
+const isFunctionProperty = (m: ts.ClassElement): m is ts.PropertyDeclaration & { name: ts.Identifier } =>
+  ts.isPropertyDeclaration(m) && Boolean(m.name) && ts.isIdentifier(m.name) && isFunctionInit(m.initializer);
+
+/** Definitions (with exact ranges, parents and export flags) from a file's top-level and namespace-level statements. */
+class DefinitionCollector {
+  readonly symbols: SymbolRef[] = [];
+  /** Base classes and interfaces by class or interface name. */
+  readonly supers: Record<string, string[]> = {};
+  private readonly exportedNames = new Set<string>();
+
+  constructor(
+    private readonly sf: ts.SourceFile,
+    private readonly lines: string[],
+  ) {}
+
+  collect(): void {
+    this.visitStatements(this.sf.statements, null);
+    // `export { a }` / `export default a` mark an earlier top-level definition as exported.
+    for (const s of this.symbols) if (this.exportedNames.has(s.name) && !s.parent) s.exported = true;
+  }
+
+  private add(node: ts.Node, nameNode: ts.Node, kind: string, parent: string | null, exported: boolean) {
+    const line = lineOf(this.sf, defStart(node, this.sf));
+    const s: SymbolRef = {
+      name: nameNode.getText(this.sf),
+      kind,
+      line,
+      endLine: lineOf(this.sf, node.end),
+      exported,
+      signature: (this.lines[line - 1] ?? '').trim().slice(0, 200),
+    };
+    if (parent) s.parent = parent;
+    this.symbols.push(s);
+  }
+
+  private noteSupers(name: string, n: ts.ClassLikeDeclaration | ts.InterfaceDeclaration) {
+    const supers = (n.heritageClauses ?? []).flatMap((h) => h.types.map((t) => t.expression.getText(this.sf))).filter((x) => x.length < 80);
+    if (supers.length) this.supers[name] = supers;
+  }
+
+  private visitStatements(stmts: ts.NodeArray<ts.Statement>, parent: string | null) {
+    for (const st of stmts) this.visitStatement(st, parent);
+  }
+
+  private visitStatement(st: ts.Statement, parent: string | null) {
+    const exported = hasModifier(st, ts.SyntaxKind.ExportKeyword);
+    if (ts.isFunctionDeclaration(st)) {
+      if (st.name) this.add(st, st.name, 'function', parent, exported);
+    } else if (ts.isClassDeclaration(st)) {
+      if (st.name) this.visitClass(st, st.name, parent, exported);
+    } else if (ts.isInterfaceDeclaration(st)) {
+      this.add(st, st.name, 'type', parent, exported);
+      this.noteSupers(st.name.text, st);
+    } else if (ts.isTypeAliasDeclaration(st)) this.add(st, st.name, 'type', parent, exported);
+    else if (ts.isEnumDeclaration(st)) this.add(st, st.name, 'enum', parent, exported);
+    else if (ts.isModuleDeclaration(st)) {
+      if (ts.isIdentifier(st.name)) this.visitNamespace(st, st.name, parent, exported);
+    } else if (ts.isVariableStatement(st)) this.visitVariables(st, parent, exported);
+    else if (ts.isExportAssignment(st)) this.visitExportAssignment(st, parent);
+    else if (ts.isExportDeclaration(st)) this.noteExportList(st);
+  }
+
+  private visitClass(st: ts.ClassDeclaration, name: ts.Identifier, parent: string | null, exported: boolean) {
+    this.add(st, name, 'class', parent, exported);
+    this.noteSupers(name.text, st);
+    this.classMembers(st, name.text);
+  }
+
+  private visitNamespace(st: ts.ModuleDeclaration, name: ts.Identifier, parent: string | null, exported: boolean) {
+    this.add(st, name, 'module', parent, exported);
+    if (st.body && ts.isModuleBlock(st.body)) this.visitStatements(st.body.statements, name.text);
+  }
+
+  private visitVariables(st: ts.VariableStatement, parent: string | null, exported: boolean) {
+    const single = st.declarationList.declarations.length === 1;
+    for (const d of st.declarationList.declarations) {
+      if (!ts.isIdentifier(d.name)) continue;
+      const kind = isFunctionInit(d.initializer) ? 'function' : isClassInit(d.initializer) ? 'class' : 'variable';
+      this.add(single ? st : d, d.name, kind, parent, exported);
+      if (kind === 'class') this.classMembers(d.initializer as ts.ClassExpression, d.name.text);
+    }
+  }
+
+  /** `export default name` refers to an earlier definition; `export default function foo() {}` defines one. */
+  private visitExportAssignment(st: ts.ExportAssignment, parent: string | null) {
+    const e = st.expression;
+    if (ts.isIdentifier(e)) this.exportedNames.add(e.text);
+    else if ((ts.isFunctionExpression(e) || ts.isClassExpression(e)) && e.name)
+      this.add(st, e.name, ts.isClassExpression(e) ? 'class' : 'function', parent, true);
+  }
+
+  /** `export { a, b as c }` (without `from`) */
+  private noteExportList(st: ts.ExportDeclaration) {
+    if (st.moduleSpecifier || !st.exportClause || !ts.isNamedExports(st.exportClause)) return;
+    for (const e of st.exportClause.elements) this.exportedNames.add((e.propertyName ?? e.name).getText(this.sf));
+  }
+
+  private classMembers(c: ts.ClassLikeDeclaration, cname: string) {
+    for (const m of c.members) {
+      const name = methodName(m);
+      if (name) this.add(m, name, 'method', cname, !hasModifier(m, ts.SyntaxKind.PrivateKeyword) && !ts.isPrivateIdentifier(name));
+      else if (isFunctionProperty(m)) this.add(m, m.name, 'method', cname, !hasModifier(m, ts.SyntaxKind.PrivateKeyword));
+    }
+  }
+}
+
+/** Imports and import bindings, anywhere in the file (require() and import() can be nested). */
+class ImportCollector {
+  readonly imports: CodeFacts['imports'] = [];
+  readonly bindings: Binding[] = [];
+
+  constructor(private readonly sf: ts.SourceFile) {}
+
+  collect(): void {
+    this.visit(this.sf);
+  }
+
+  private addImport(spec: string, at: ts.Node) {
+    this.imports.push({ spec, line: lineOf(this.sf, at.getStart(this.sf)) });
+  }
+
+  private bind(b: Omit<Binding, 'line'>, at: ts.Node) {
+    this.bindings.push({ ...b, line: lineOf(this.sf, at.getStart(this.sf)) });
+  }
+
+  private visit(n: ts.Node) {
+    if (this.importDeclaration(n) || this.exportFrom(n) || this.importEquals(n)) return;
+    this.requireOrDynamicImport(n);
+    ts.forEachChild(n, (child) => {
+      this.visit(child);
+    });
+  }
+
+  /** `import a, * as b, { c, d as e } from 'x'` */
+  private importDeclaration(n: ts.Node): boolean {
+    if (!ts.isImportDeclaration(n) || !ts.isStringLiteral(n.moduleSpecifier)) return false;
+    const spec = n.moduleSpecifier.text;
+    this.addImport(spec, n);
+    const c = n.importClause;
+    if (c?.name) this.bind({ local: c.name.text, imported: 'default', spec }, n);
+    if (c?.namedBindings && ts.isNamespaceImport(c.namedBindings)) this.bind({ local: c.namedBindings.name.text, imported: '*', spec }, n);
+    if (c?.namedBindings && ts.isNamedImports(c.namedBindings))
+      for (const e of c.namedBindings.elements) this.bind({ local: e.name.text, imported: (e.propertyName ?? e.name).getText(this.sf), spec }, n);
+    return true;
+  }
+
+  /** `export * from 'x'` / `export { a } from 'x'` */
+  private exportFrom(n: ts.Node): boolean {
+    if (!ts.isExportDeclaration(n) || !n.moduleSpecifier || !ts.isStringLiteral(n.moduleSpecifier)) return false;
+    this.addImport(n.moduleSpecifier.text, n);
+    return true;
+  }
+
+  /** `import x = require('y')` */
+  private importEquals(n: ts.Node): boolean {
+    if (!ts.isImportEqualsDeclaration(n) || !ts.isExternalModuleReference(n.moduleReference) || !ts.isStringLiteral(n.moduleReference.expression)) return false;
+    this.addImport(n.moduleReference.expression.text, n);
+    this.bind({ local: n.name.text, imported: '*', spec: n.moduleReference.expression.text }, n);
+    return true;
+  }
+
+  /** `require('x')` (bound when assigned to a name or destructured) and `import('x')` */
+  private requireOrDynamicImport(n: ts.Node) {
+    if (!ts.isCallExpression(n) || n.arguments.length < 1 || !ts.isStringLiteralLike(n.arguments[0])) return;
+    const isRequire = ts.isIdentifier(n.expression) && n.expression.text === 'require';
+    const isDynamic = n.expression.kind === ts.SyntaxKind.ImportKeyword;
+    if (!isRequire && !isDynamic) return;
+    const spec = n.arguments[0].text;
+    this.addImport(spec, n);
+    const decl = n.parent;
+    if (!isRequire || !ts.isVariableDeclaration(decl)) return;
+    if (ts.isIdentifier(decl.name)) this.bind({ local: decl.name.text, imported: 'default', spec }, n);
+    else if (ts.isObjectBindingPattern(decl.name))
+      for (const el of decl.name.elements)
+        if (ts.isIdentifier(el.name)) this.bind({ local: el.name.text, imported: (el.propertyName ?? el.name).getText(this.sf), spec }, n);
+  }
+}
+
 /** Pass 1: definitions, imports and bindings from the syntax tree. */
 function extract(p: string, content: string): Extracted {
   const text = content.length > MAX_CHARS ? content.slice(0, MAX_CHARS) : content;
   const sf = ts.createSourceFile(ROOT + p, text, ts.ScriptTarget.ES2022, true, scriptKind(p));
-  const lines = text.split('\n');
-  const facts: CodeFacts = { parser: 'typescript', symbols: [], imports: [], bindings: [], occurrences: [], supers: {} };
-  const exportedNames = new Set<string>();
-
-  const add = (node: ts.Node, nameNode: ts.Node, kind: string, parent: string | null, exported: boolean) => {
-    const line = lineOf(sf, defStart(node, sf));
-    const s: SymbolRef = {
-      name: nameNode.getText(sf),
-      kind,
-      line,
-      endLine: lineOf(sf, node.end),
-      exported,
-      signature: (lines[line - 1] ?? '').trim().slice(0, 200),
-    };
-    if (parent) s.parent = parent;
-    facts.symbols.push(s);
+  const defs = new DefinitionCollector(sf, text.split('\n'));
+  defs.collect();
+  const imports = new ImportCollector(sf);
+  imports.collect();
+  const facts: CodeFacts = {
+    parser: 'typescript',
+    symbols: defs.symbols,
+    imports: imports.imports,
+    bindings: imports.bindings,
+    occurrences: [],
+    supers: defs.supers,
   };
-  const exportedDecl = (n: ts.Node) => hasModifier(n, ts.SyntaxKind.ExportKeyword);
-  const heritage = (n: ts.ClassLikeDeclaration | ts.InterfaceDeclaration) =>
-    (n.heritageClauses ?? []).flatMap((h) => h.types.map((t) => t.expression.getText(sf))).filter((x) => x.length < 80);
-
-  const classMembers = (c: ts.ClassLikeDeclaration, cname: string) => {
-    for (const m of c.members) {
-      if (
-        (ts.isMethodDeclaration(m) || ts.isGetAccessorDeclaration(m) || ts.isSetAccessorDeclaration(m)) &&
-        m.name &&
-        (ts.isIdentifier(m.name) || ts.isPrivateIdentifier(m.name) || ts.isStringLiteral(m.name))
-      ) {
-        add(m, m.name, 'method', cname, !hasModifier(m, ts.SyntaxKind.PrivateKeyword) && !ts.isPrivateIdentifier(m.name));
-      } else if (ts.isPropertyDeclaration(m) && m.name && ts.isIdentifier(m.name) && isFunctionInit(m.initializer)) {
-        add(m, m.name, 'method', cname, !hasModifier(m, ts.SyntaxKind.PrivateKeyword));
-      }
-    }
-  };
-
-  /** Top-level (or namespace-level) statements. */
-  const visitStatements = (stmts: ts.NodeArray<ts.Statement>, parent: string | null) => {
-    for (const st of stmts) {
-      if (ts.isFunctionDeclaration(st) && st.name) add(st, st.name, 'function', parent, exportedDecl(st));
-      else if (ts.isClassDeclaration(st) && st.name) {
-        add(st, st.name, 'class', parent, exportedDecl(st));
-        const supers = heritage(st);
-        if (supers.length) facts.supers![st.name.text] = supers;
-        classMembers(st, st.name.text);
-      } else if (ts.isInterfaceDeclaration(st)) {
-        add(st, st.name, 'type', parent, exportedDecl(st));
-        const supers = heritage(st);
-        if (supers.length) facts.supers![st.name.text] = supers;
-      } else if (ts.isTypeAliasDeclaration(st)) add(st, st.name, 'type', parent, exportedDecl(st));
-      else if (ts.isEnumDeclaration(st)) add(st, st.name, 'enum', parent, exportedDecl(st));
-      else if (ts.isModuleDeclaration(st) && ts.isIdentifier(st.name)) {
-        add(st, st.name, 'module', parent, exportedDecl(st));
-        if (st.body && ts.isModuleBlock(st.body)) visitStatements(st.body.statements, st.name.text);
-      } else if (ts.isVariableStatement(st)) {
-        const exported = exportedDecl(st);
-        const single = st.declarationList.declarations.length === 1;
-        for (const d of st.declarationList.declarations) {
-          if (!ts.isIdentifier(d.name)) continue;
-          const kind = isFunctionInit(d.initializer) ? 'function' : isClassInit(d.initializer) ? 'class' : 'variable';
-          add(single ? st : d, d.name, kind, parent, exported);
-          if (kind === 'class') classMembers(d.initializer as ts.ClassExpression, d.name.text);
-        }
-      } else if (ts.isExportAssignment(st) && ts.isIdentifier(st.expression)) exportedNames.add(st.expression.text);
-      else if (ts.isExportDeclaration(st) && !st.moduleSpecifier && st.exportClause && ts.isNamedExports(st.exportClause)) {
-        for (const e of st.exportClause.elements) exportedNames.add((e.propertyName ?? e.name).getText(sf));
-      }
-      if (ts.isExportAssignment(st) && st.expression && (ts.isFunctionExpression(st.expression) || ts.isClassExpression(st.expression)) && st.expression.name) {
-        add(st, st.expression.name, ts.isClassExpression(st.expression) ? 'class' : 'function', parent, true);
-      }
-    }
-  };
-  visitStatements(sf.statements, null);
-  for (const s of facts.symbols) if (exportedNames.has(s.name) && !s.parent) s.exported = true;
-
-  // Imports and bindings, anywhere in the file (require() and import() can be nested).
-  const addImport = (spec: string, at: ts.Node) => facts.imports.push({ spec, line: lineOf(sf, at.getStart(sf)) });
-  const bind = (b: Omit<Binding, 'line'>, at: ts.Node) => facts.bindings.push({ ...b, line: lineOf(sf, at.getStart(sf)) });
-  const visit = (n: ts.Node) => {
-    if (ts.isImportDeclaration(n) && ts.isStringLiteral(n.moduleSpecifier)) {
-      const spec = n.moduleSpecifier.text;
-      addImport(spec, n);
-      const c = n.importClause;
-      if (c?.name) bind({ local: c.name.text, imported: 'default', spec }, n);
-      if (c?.namedBindings && ts.isNamespaceImport(c.namedBindings)) bind({ local: c.namedBindings.name.text, imported: '*', spec }, n);
-      if (c?.namedBindings && ts.isNamedImports(c.namedBindings))
-        for (const e of c.namedBindings.elements) bind({ local: e.name.text, imported: (e.propertyName ?? e.name).getText(sf), spec }, n);
-      return;
-    }
-    if (ts.isExportDeclaration(n) && n.moduleSpecifier && ts.isStringLiteral(n.moduleSpecifier)) {
-      addImport(n.moduleSpecifier.text, n);
-      return;
-    }
-    if (ts.isImportEqualsDeclaration(n) && ts.isExternalModuleReference(n.moduleReference) && ts.isStringLiteral(n.moduleReference.expression)) {
-      addImport(n.moduleReference.expression.text, n);
-      bind({ local: n.name.text, imported: '*', spec: n.moduleReference.expression.text }, n);
-      return;
-    }
-    if (ts.isCallExpression(n) && n.arguments.length >= 1 && ts.isStringLiteralLike(n.arguments[0])) {
-      const isRequire = ts.isIdentifier(n.expression) && n.expression.text === 'require';
-      const isDynamic = n.expression.kind === ts.SyntaxKind.ImportKeyword;
-      if (isRequire || isDynamic) {
-        const spec = (n.arguments[0] as ts.StringLiteralLike).text;
-        addImport(spec, n);
-        const decl = n.parent;
-        if (isRequire && ts.isVariableDeclaration(decl)) {
-          if (ts.isIdentifier(decl.name)) bind({ local: decl.name.text, imported: 'default', spec }, n);
-          else if (ts.isObjectBindingPattern(decl.name))
-            for (const el of decl.name.elements)
-              if (ts.isIdentifier(el.name)) bind({ local: el.name.text, imported: (el.propertyName ?? el.name).getText(sf), spec }, n);
-        }
-      }
-    }
-    ts.forEachChild(n, visit);
-  };
-  visit(sf);
   return { sf, facts };
 }
 

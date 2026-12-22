@@ -54,47 +54,87 @@ function packageName(spec: string): string {
   return spec.startsWith('@') ? parts.slice(0, 2).join('/') : parts[0];
 }
 
-export function buildImportGraph(
-  files: { path: string; lang: string | null }[],
-  facts: Map<string, FileFacts>,
-  manifests: Map<string, string>,
-  /** tsconfig/jsconfig files by path: their `paths` and `baseUrl` resolve aliased imports. */
-  tsconfigs: Map<string, string> = new Map(),
-): ImportGraph {
-  const all = new Set(files.map((f) => f.path));
-  const byBase = new Map<string, string[]>();
-  for (const p of all) {
-    const b = path.posix.basename(p);
-    (byBase.get(b) ?? byBase.set(b, []).get(b)!).push(p);
-  }
+const JS_LANGS = new Set(['typescript', 'tsx', 'javascript', 'jsx', 'vue', 'svelte', 'astro']);
 
-  // Go module path (from go.mod) lets us resolve in-repo package imports.
-  const goModules: { prefix: string; dir: string }[] = [];
-  for (const [p, content] of manifests) {
-    if (p.endsWith('go.mod')) {
+/** Where an import points: a repository file, and/or an external package it implies. */
+interface Resolution {
+  target: string | null;
+  external?: string;
+}
+
+const lastExisting = (cands: string[], has: (p: string) => boolean) => cands.filter(has).pop() ?? null;
+
+/** Resolves import specifiers to repository files, by the importing file's language. */
+class ImportResolver {
+  private readonly all: Set<string>;
+  private readonly byBase = new Map<string, string[]>();
+  /** Go modules (from go.mod): their module path lets us resolve in-repo package imports. */
+  private readonly goModules: { prefix: string; dir: string }[] = [];
+  private readonly goDirFiles = new Map<string, string[]>();
+  /** Common JS path aliases: "@/x", "~/x", "src/x". */
+  private readonly jsRoots: string[];
+  private readonly viaAlias: (from: string, spec: string) => string | null;
+  private readonly viaWorkspace: (spec: string) => string | null;
+
+  constructor(files: { path: string }[], manifests: Map<string, string>, tsconfigs: Map<string, string>) {
+    this.all = new Set(files.map((f) => f.path));
+    for (const p of this.all) {
+      const b = path.posix.basename(p);
+      (this.byBase.get(b) ?? this.byBase.set(b, []).get(b)!).push(p);
+      if (p.endsWith('.go') && !p.endsWith('_test.go')) {
+        const d = path.posix.dirname(p);
+        (this.goDirFiles.get(d) ?? this.goDirFiles.set(d, []).get(d)!).push(p);
+      }
+    }
+    for (const [p, content] of manifests) {
+      if (!p.endsWith('go.mod')) continue;
       const m = content.match(/^module\s+(\S+)/m);
-      if (m) goModules.push({ prefix: m[1], dir: path.posix.dirname(p) === '.' ? '' : path.posix.dirname(p) });
+      if (m) this.goModules.push({ prefix: m[1], dir: path.posix.dirname(p) === '.' ? '' : path.posix.dirname(p) });
     }
-  }
-  const goDirFiles = new Map<string, string[]>();
-  for (const p of all) {
-    if (p.endsWith('.go') && !p.endsWith('_test.go')) {
-      const d = path.posix.dirname(p);
-      (goDirFiles.get(d) ?? goDirFiles.set(d, []).get(d)!).push(p);
-    }
+    this.jsRoots = ['', 'src/', 'app/', 'lib/'].filter((r) => r === '' || [...this.all].some((p) => p.startsWith(r)));
+    this.viaAlias = jsAliasResolver(tsconfigs, this.tryJs);
+    this.viaWorkspace = workspaceResolver(manifests, this.tryJs);
   }
 
-  // Common JS path aliases: "@/x", "~/x", "src/x".
-  const jsRoots = ['', 'src/', 'app/', 'lib/'].filter((r) => r === '' || [...all].some((p) => p.startsWith(r)));
+  resolve(from: string, lang: string, spec: string): Resolution {
+    const dir = path.posix.dirname(from);
+    if (JS_LANGS.has(lang)) return this.resolveJs(from, dir, spec);
+    if (lang === 'python') return this.resolvePython(dir, spec);
+    if (lang === 'go') return this.resolveGo(spec);
+    if (lang === 'rust') return this.resolveRust(from, dir, spec);
+    if (lang === 'java' || lang === 'kotlin' || lang === 'scala') return this.resolveJvm(spec);
+    if (lang === 'ruby' || lang === 'php' || lang === 'c' || lang === 'cpp') return this.resolveByPath(dir, spec);
+    return { target: null }; // C# namespaces do not map to files reliably; other languages are not resolved
+  }
 
-  const tryJs = (base: string): string | null => {
+  private readonly tryJs = (base: string): string | null => {
     const stripped = base.replace(/\.(js|jsx|mjs|cjs)$/, '');
     const cands = [base, ...JS_EXTS.map((e) => stripped + e), ...JS_EXTS.map((e) => `${base}/index${e}`)];
-    for (const c of cands) if (all.has(c)) return c;
+    for (const c of cands) if (this.all.has(c)) return c;
     return null;
   };
 
-  const tryPy = (mod: string, fromDir: string): string | null => {
+  private firstInRoots(roots: string[], rest: string): string | null {
+    for (const r of roots) {
+      const hit = this.tryJs(r + rest);
+      if (hit) return hit;
+    }
+    return null;
+  }
+
+  private resolveJs(from: string, dir: string, spec: string): Resolution {
+    if (spec.startsWith('.')) return { target: this.tryJs(path.posix.normalize(path.posix.join(dir, spec))) };
+    // tsconfig paths or a workspace package
+    const aliased = this.viaAlias(from, spec) ?? this.viaWorkspace(spec);
+    if (aliased) return { target: aliased };
+    if (/^[@~]\//.test(spec)) return { target: this.firstInRoots(this.jsRoots, spec.slice(2)) };
+    const target = this.firstInRoots(this.jsRoots.filter(Boolean), spec);
+    if (target) return { target };
+    const pkg = packageName(spec);
+    return { target: null, external: NODE_BUILTINS.has(pkg) || pkg.startsWith('node:') ? undefined : pkg };
+  }
+
+  private tryPy(mod: string, fromDir: string): string | null {
     let rel: string;
     if (mod.startsWith('.')) {
       const dots = mod.match(/^\.+/)![0].length;
@@ -104,81 +144,81 @@ export function buildImportGraph(
     } else rel = mod.replace(/\./g, '/');
     const roots = mod.startsWith('.') ? [''] : ['', 'src/', 'lib/', 'app/'];
     for (const r of roots) {
-      for (const c of [`${r}${rel}.py`, `${r}${rel}/__init__.py`]) if (all.has(c.replace(/^\//, ''))) return c.replace(/^\//, '');
+      for (const c of [`${r}${rel}.py`, `${r}${rel}/__init__.py`]) if (this.all.has(c.replace(/^\//, ''))) return c.replace(/^\//, '');
     }
-    // `from pkg.mod import name` where name is a submodule is handled by the caller; also try parent.
     return null;
-  };
+  }
 
-  const viaAlias = jsAliasResolver(tsconfigs, tryJs);
-  const viaWorkspace = workspaceResolver(manifests, tryJs);
+  private resolvePython(dir: string, spec: string): Resolution {
+    const target = this.tryPy(spec, dir);
+    return !target && !spec.startsWith('.') ? { target, external: spec.split('.')[0] } : { target };
+  }
 
+  private resolveGo(spec: string): Resolution {
+    const mod = this.goModules.find((g) => spec === g.prefix || spec.startsWith(g.prefix + '/'));
+    if (mod) return { target: this.goDirFiles.get(path.posix.join(mod.dir, spec.slice(mod.prefix.length + 1)))?.[0] ?? null };
+    return { target: null, external: spec.includes('.') ? spec.split('/').slice(0, 3).join('/') : undefined };
+  }
+
+  private resolveRust(from: string, dir: string, spec: string): Resolution {
+    const has = (p: string) => this.all.has(p);
+    if (/^\w+$/.test(spec)) return { target: lastExisting([`${dir}/${spec}.rs`, `${dir}/${spec}/mod.rs`], has) }; // `mod foo;`
+    if (spec.startsWith('crate::') || spec.startsWith('super::')) {
+      const segs = spec.split('::').slice(1);
+      const srcRoot = from.includes('/src/') ? from.slice(0, from.indexOf('/src/') + 5) : from.startsWith('src/') ? 'src/' : '';
+      // The longest module path that exists: `crate::a::b::f` may be a function in a/b.rs.
+      for (let n = segs.length; n > 0; n--) {
+        const rel = segs.slice(0, n).join('/');
+        const hit = lastExisting([`${srcRoot}${rel}.rs`, `${srcRoot}${rel}/mod.rs`], has);
+        if (hit) return { target: hit };
+      }
+      return { target: null };
+    }
+    const crate = spec.split('::')[0];
+    return { target: null, external: ['std', 'core', 'alloc', 'self'].includes(crate) ? undefined : crate };
+  }
+
+  private resolveJvm(spec: string): Resolution {
+    const rel = spec.replace(/\./g, '/');
+    const base = rel.split('/').pop()!;
+    const hit = [...(this.byBase.get(`${base}.java`) ?? []), ...(this.byBase.get(`${base}.kt`) ?? [])].find((p) => p.includes(rel));
+    if (hit) return { target: hit };
+    const stdlib = spec.startsWith('java.') || spec.startsWith('javax.') || spec.startsWith('kotlin.');
+    return { target: null, external: stdlib ? undefined : spec.split('.').slice(0, 2).join('.') };
+  }
+
+  /** Ruby, PHP, C and C++: a path relative to the importing file (with common extensions), else any file of that name. */
+  private resolveByPath(dir: string, spec: string): Resolution {
+    const rel = path.posix.normalize(path.posix.join(dir, spec));
+    const target = [rel, `${rel}.rb`, `${rel}.php`].find((c) => this.all.has(c)) ?? this.byBase.get(path.posix.basename(spec))?.[0] ?? null;
+    return { target };
+  }
+}
+
+export function buildImportGraph(
+  files: { path: string; lang: string | null }[],
+  facts: Map<string, FileFacts>,
+  manifests: Map<string, string>,
+  /** tsconfig/jsconfig files by path: their `paths` and `baseUrl` resolve aliased imports. */
+  tsconfigs: Map<string, string> = new Map(),
+): ImportGraph {
+  const resolver = new ImportResolver(files, manifests, tsconfigs);
   const edges: ResolvedEdge[] = [];
   const external = new Map<string, Set<string>>();
   const resolved = new Map<string, string>();
-  const addExt = (f: string, pkg: string) => (external.get(f) ?? external.set(f, new Set()).get(f)!).add(pkg);
 
   for (const f of files) {
     const fx = facts.get(f.path);
     if (!fx) continue;
-    const dir = path.posix.dirname(f.path);
     const seen = new Set<string>();
     for (const imp of fx.imports) {
-      let target: string | null = null;
-      const spec = imp.spec;
-      const lang = f.lang ?? '';
-      if (['typescript', 'tsx', 'javascript', 'jsx', 'vue', 'svelte', 'astro'].includes(lang)) {
-        if (spec.startsWith('.')) target = tryJs(path.posix.normalize(path.posix.join(dir, spec)));
-        else if ((target = viaAlias(f.path, spec) ?? viaWorkspace(spec))) {
-          // tsconfig paths or a workspace package
-        } else if (/^[@~]\//.test(spec)) {
-          for (const r of jsRoots) if ((target = tryJs(r + spec.slice(2)))) break;
-        } else {
-          for (const r of jsRoots.filter(Boolean)) if ((target = tryJs(r + spec))) break;
-          if (!target) {
-            const pkg = packageName(spec);
-            if (!NODE_BUILTINS.has(pkg) && !pkg.startsWith('node:')) addExt(f.path, pkg);
-          }
-        }
-      } else if (lang === 'python') {
-        target = tryPy(spec, dir);
-        if (!target && !spec.startsWith('.')) addExt(f.path, spec.split('.')[0]);
-      } else if (lang === 'go') {
-        const mod = goModules.find((g) => spec === g.prefix || spec.startsWith(g.prefix + '/'));
-        if (mod) {
-          const d = path.posix.join(mod.dir, spec.slice(mod.prefix.length + 1));
-          target = goDirFiles.get(d)?.[0] ?? null;
-        } else if (spec.includes('.')) addExt(f.path, spec.split('/').slice(0, 3).join('/'));
-      } else if (lang === 'rust') {
-        if (/^\w+$/.test(spec)) {
-          // `mod foo;`
-          for (const c of [`${dir}/${spec}.rs`, `${dir}/${spec}/mod.rs`]) if (all.has(c)) target = c;
-        } else if (spec.startsWith('crate::') || spec.startsWith('super::')) {
-          const segs = spec.split('::').slice(1);
-          const srcRoot = f.path.includes('/src/') ? f.path.slice(0, f.path.indexOf('/src/') + 5) : f.path.startsWith('src/') ? 'src/' : '';
-          for (let n = segs.length; n > 0 && !target; n--) {
-            const rel = segs.slice(0, n).join('/');
-            for (const c of [`${srcRoot}${rel}.rs`, `${srcRoot}${rel}/mod.rs`]) if (all.has(c)) target = c;
-          }
-        } else if (!['std', 'core', 'alloc', 'self'].includes(spec.split('::')[0])) addExt(f.path, spec.split('::')[0]);
-      } else if (lang === 'java' || lang === 'kotlin' || lang === 'scala') {
-        const rel = spec.replace(/\./g, '/');
-        const base = rel.split('/').pop()!;
-        const hit = [...(byBase.get(`${base}.java`) ?? []), ...(byBase.get(`${base}.kt`) ?? [])].find((p) => p.includes(rel));
-        if (hit) target = hit;
-        else if (!spec.startsWith('java.') && !spec.startsWith('javax.') && !spec.startsWith('kotlin.')) addExt(f.path, spec.split('.').slice(0, 2).join('.'));
-      } else if (lang === 'ruby' || lang === 'php' || lang === 'c' || lang === 'cpp') {
-        const rel = path.posix.normalize(path.posix.join(dir, spec));
-        const cands = [rel, `${rel}.rb`, `${rel}.php`];
-        target = cands.find((c) => all.has(c)) ?? byBase.get(path.posix.basename(spec))?.[0] ?? null;
-      } else if (lang === 'csharp') {
-        // Namespaces do not map to files reliably; skip.
-      }
-      if (target && target !== f.path) resolved.set(importKey(f.path, spec), target);
-      if (target && target !== f.path && !seen.has(target)) {
-        seen.add(target);
-        edges.push({ from: f.path, to: target, line: imp.line, kind: 'import' });
-      }
+      const { target, external: pkg } = resolver.resolve(f.path, f.lang ?? '', imp.spec);
+      if (pkg) (external.get(f.path) ?? external.set(f.path, new Set()).get(f.path)!).add(pkg);
+      if (!target || target === f.path) continue;
+      resolved.set(importKey(f.path, imp.spec), target);
+      if (seen.has(target)) continue;
+      seen.add(target);
+      edges.push({ from: f.path, to: target, line: imp.line, kind: 'import' });
     }
   }
   return { edges, external, resolved };

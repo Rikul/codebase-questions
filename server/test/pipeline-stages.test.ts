@@ -24,6 +24,7 @@ interface Run {
 async function run(
   opts: {
     dir?: string;
+    llm?: LLMProvider;
     embeddings?: EmbeddingProvider | null;
     history?: Parameters<typeof analyzeDirectory>[7];
     awaitReview?: boolean;

@@ -46,93 +46,138 @@ const NAMESPACE_IMPORTS = new Set(['java', 'kotlin', 'scala', 'csharp', 'php']);
 const YIELD_MS = 50;
 const CONTAINERS = new Set(['class', 'type', 'module', 'enum']);
 
+/** Languages where `#` starts a comment (and `//` does not). */
+const HASH_COMMENT_LANGS = new Set(['python', 'ruby', 'shellscript', 'perl', 'r']);
+
+/** Blanked-out text for a skipped region, and where scanning resumes. */
+interface Skipped {
+  text: string;
+  next: number;
+}
+
+function skipLineComment(src: string, i: number): Skipped {
+  const end = src.indexOf('\n', i);
+  const stop = end < 0 ? src.length : end;
+  return { text: ' '.repeat(stop - i), next: stop };
+}
+
+function skipBlockComment(src: string, i: number): Skipped {
+  const end = src.indexOf('*/', i + 1);
+  const stop = end < 0 ? src.length : end;
+  return { text: src.slice(i, stop).replace(/[^\n]/g, ' ') + '  ', next: stop + 2 };
+}
+
+/** A quoted string. Only template strings and Python triple quotes may span lines; others end at the line break. */
+function skipString(src: string, i: number, lang: string | null): Skipped {
+  const quote = src[i];
+  const triple = lang === 'python' && src.startsWith(quote.repeat(3), i);
+  const close = triple ? quote.repeat(3) : quote;
+  const multiline = triple || quote === '`';
+  const parts = [' '.repeat(close.length)];
+  let j = i + close.length;
+  while (j < src.length && !src.startsWith(close, j)) {
+    if (src[j] === '\\') {
+      parts.push(' ');
+      j++;
+    }
+    if (!multiline && src[j] === '\n') break; // unterminated string
+    parts.push(src[j] === '\n' ? '\n' : ' ');
+    j++;
+  }
+  parts.push(' '.repeat(close.length));
+  return { text: parts.join(''), next: j + close.length };
+}
+
+/** The comment or string that starts at `i`, if any. */
+function skipRegion(src: string, i: number, lang: string | null, hashComments: boolean): Skipped | null {
+  const c = src[i];
+  if (hashComments) {
+    if (c === '#') return skipLineComment(src, i);
+  } else if (c === '/') {
+    if (src[i + 1] === '/') return skipLineComment(src, i);
+    if (src[i + 1] === '*') return skipBlockComment(src, i);
+  }
+  return c === '"' || c === "'" || c === '`' ? skipString(src, i, lang) : null;
+}
+
 /** Blank out strings and comments (keeping line structure) so identifiers in them are ignored. */
 export function stripNonCode(src: string, lang: string | null): string {
+  const hashComments = lang != null && HASH_COMMENT_LANGS.has(lang);
   const out: string[] = [];
-  const hashComments = lang === 'python' || lang === 'ruby' || lang === 'shellscript' || lang === 'perl' || lang === 'r';
   let i = 0;
-  const n = src.length;
-  while (i < n) {
-    const c = src[i];
-    const d = src[i + 1];
-    if (!hashComments && c === '/' && d === '/') {
-      while (i < n && src[i] !== '\n') (out.push(' '), i++);
-    } else if (!hashComments && c === '/' && d === '*') {
-      while (i < n && !(src[i] === '*' && src[i + 1] === '/')) (out.push(src[i] === '\n' ? '\n' : ' '), i++);
-      out.push('  ');
-      i += 2;
-    } else if (hashComments && c === '#') {
-      while (i < n && src[i] !== '\n') (out.push(' '), i++);
-    } else if (c === '"' || c === "'" || c === '`') {
-      const triple = lang === 'python' && src.startsWith(c.repeat(3), i);
-      const close = triple ? c.repeat(3) : c;
-      out.push(' '.repeat(close.length));
-      i += close.length;
-      while (i < n && !src.startsWith(close, i)) {
-        if (src[i] === '\\') {
-          out.push(' ');
-          i++;
-        }
-        if (!triple && c !== '`' && src[i] === '\n') break; // unterminated string
-        out.push(src[i] === '\n' ? '\n' : ' ');
-        i++;
-      }
-      out.push(' '.repeat(close.length));
-      i += close.length;
-    } else {
-      out.push(c);
-      i++;
-    }
+  while (i < src.length) {
+    const skipped = skipRegion(src, i, lang, hashComments);
+    out.push(skipped ? skipped.text : src[i]);
+    i = skipped ? skipped.next : i + 1;
   }
   return out.join('');
 }
 
-/** Import bindings for languages without a parser here (regex; JS and Python are normally parsed). */
-function regexBindings(src: string, lang: string): Binding[] {
+const lineAt = (src: string, idx: number) => src.slice(0, idx).split('\n').length;
+
+/** `imp` (or `imp as loc`) as a binding; empty names are skipped. */
+function pairBinding(imp: string | undefined, loc: string | undefined, spec: string, line: number): Binding[] {
+  return imp ? [{ local: (loc ?? imp).trim(), imported: imp.trim(), spec, line }] : [];
+}
+
+/** `import a, * as b, { c, d as e } from 'x'` */
+function jsImportBindings(src: string): Binding[] {
   const out: Binding[] = [];
-  const lineOf = (idx: number) => src.slice(0, idx).split('\n').length;
-  if (JS.has(lang)) {
-    for (const m of src.matchAll(/import\s+(?:type\s+)?([\s\S]*?)\s+from\s+['"]([^'"]+)['"]/g)) {
-      const clause = m[1];
-      const line = lineOf(m.index!);
-      const def = clause.match(/^([A-Za-z_$][\w$]*)/);
-      if (def && def[1] !== 'type') out.push({ local: def[1], imported: 'default', spec: m[2], line });
-      const ns = clause.match(/\*\s+as\s+([A-Za-z_$][\w$]*)/);
-      if (ns) out.push({ local: ns[1], imported: '*', spec: m[2], line });
-      const named = clause.match(/\{([^}]*)\}/);
-      if (named)
-        for (const part of named[1].split(',')) {
-          const [imp, loc] = part
-            .replace(/\btype\s+/, '')
-            .trim()
-            .split(/\s+as\s+/);
-          if (imp) out.push({ local: (loc ?? imp).trim(), imported: imp.trim(), spec: m[2], line });
-        }
+  for (const m of src.matchAll(/import\s+(?:type\s+)?([\s\S]*?)\s+from\s+['"]([^'"]+)['"]/g)) {
+    const [, clause, spec] = m;
+    const line = lineAt(src, m.index!);
+    const def = clause.match(/^([A-Za-z_$][\w$]*)/);
+    if (def && def[1] !== 'type') out.push({ local: def[1], imported: 'default', spec, line });
+    const ns = clause.match(/\*\s+as\s+([A-Za-z_$][\w$]*)/);
+    if (ns) out.push({ local: ns[1], imported: '*', spec, line });
+    const named = clause.match(/\{([^}]*)\}/);
+    for (const part of named ? named[1].split(',') : []) {
+      const [imp, loc] = part
+        .replace(/\btype\s+/, '')
+        .trim()
+        .split(/\s+as\s+/);
+      out.push(...pairBinding(imp, loc, spec, line));
     }
-    for (const m of src.matchAll(/(?:const|let|var)\s+(\{[^}]*\}|[A-Za-z_$][\w$]*)\s*=\s*require\(\s*['"]([^'"]+)['"]\s*\)/g)) {
-      const line = lineOf(m.index!);
-      if (m[1].startsWith('{')) {
-        for (const part of m[1].slice(1, -1).split(',')) {
-          const [imp, loc] = part.trim().split(/\s*:\s*/);
-          if (imp) out.push({ local: (loc ?? imp).trim(), imported: imp.trim(), spec: m[2], line });
-        }
-      } else out.push({ local: m[1], imported: 'default', spec: m[2], line });
-    }
-  } else if (lang === 'python') {
-    src.split('\n').forEach((l, i) => {
-      let m = l.match(/^\s*from\s+([.\w]+)\s+import\s+\(?([^)#]+)/);
-      if (m) {
-        for (const part of m[2].split(',')) {
-          const [imp, loc] = part.trim().split(/\s+as\s+/);
-          if (imp && imp !== '*') out.push({ local: (loc ?? imp).trim(), imported: imp.trim(), spec: m[1], line: i + 1 });
-        }
-        return;
-      }
-      m = l.match(/^\s*import\s+([\w.]+)(?:\s+as\s+(\w+))?/);
-      if (m) out.push({ local: m[2] ?? m[1].split('.')[0], imported: '*', spec: m[1], line: i + 1 });
-    });
   }
   return out;
+}
+
+/** `const a = require('x')` / `const { a, b: c } = require('x')` */
+function jsRequireBindings(src: string): Binding[] {
+  const out: Binding[] = [];
+  for (const m of src.matchAll(/(?:const|let|var)\s+(\{[^}]*\}|[A-Za-z_$][\w$]*)\s*=\s*require\(\s*['"]([^'"]+)['"]\s*\)/g)) {
+    const [, target, spec] = m;
+    const line = lineAt(src, m.index!);
+    if (!target.startsWith('{')) {
+      out.push({ local: target, imported: 'default', spec, line });
+      continue;
+    }
+    for (const part of target.slice(1, -1).split(',')) {
+      const [imp, loc] = part.trim().split(/\s*:\s*/);
+      out.push(...pairBinding(imp, loc, spec, line));
+    }
+  }
+  return out;
+}
+
+/** `from m import a, b as c` / `import m.x as y` on one line. */
+function pythonLineBindings(text: string, line: number): Binding[] {
+  const from = text.match(/^\s*from\s+([.\w]+)\s+import\s+\(?([^)#]+)/);
+  if (from) {
+    return from[2].split(',').flatMap((part) => {
+      const [imp, loc] = part.trim().split(/\s+as\s+/);
+      return imp === '*' ? [] : pairBinding(imp, loc, from[1], line);
+    });
+  }
+  const plain = text.match(/^\s*import\s+([\w.]+)(?:\s+as\s+(\w+))?/);
+  return plain ? [{ local: plain[2] ?? plain[1].split('.')[0], imported: '*', spec: plain[1], line }] : [];
+}
+
+/** Import bindings for languages without a parser here (regex; JS and Python are normally parsed). */
+export function regexBindings(src: string, lang: string): Binding[] {
+  if (JS.has(lang)) return [...jsImportBindings(src), ...jsRequireBindings(src)];
+  if (lang === 'python') return src.split('\n').flatMap((text, i) => pythonLineBindings(text, i + 1));
+  return [];
 }
 
 /** Identifier uses found by tokenizing (no parser for this language). */
@@ -167,38 +212,44 @@ function regexOccurrences(content: string, lang: string, fx: FileFacts, bindings
 
 const qualified = (s: SymbolRef) => (s.parent ? `${s.parent}.${s.name}` : s.name);
 
-/**
- * Resolve every identifier use to its definition. Parser results come first: the TypeScript checker's
- * answer when it has one, then (for every language) import bindings, the receiver (`this.x()`,
- * `pkg.Fn()`, `Foo.bar()`), definitions in the same file, and finally repository-wide names.
- */
-export async function buildRefs(
-  files: { path: string; lang: string | null; content: string }[],
-  facts: Map<string, FileFacts>,
-  graph: ImportGraph,
-  code?: CodeIndex,
-): Promise<RefRow[]> {
-  code?.prepare(graph);
-  // Repo-wide definitions by name.
-  const defs = new Map<string, { path: string; sym: SymbolRef }[]>();
+interface Def {
+  path: string;
+  sym: SymbolRef;
+}
+
+/** Repository-wide lookups shared by every file's resolver. */
+interface RepoContext {
+  graph: ImportGraph;
+  code?: CodeIndex;
+  /** Definitions by name. */
+  defs: Map<string, Def[]>;
+  /** Non-route symbols per file. */
+  fileSyms: Map<string, SymbolRef[]>;
+  langOf: Map<string, string | null>;
+  /** Same-language files per directory: a Go package is a directory. */
+  dirFiles: Map<string, string[]>;
+  tooCommon(name: string): boolean;
+  /** Classes by name (for `Foo.bar()` and base classes). */
+  classDefs(name: string): Def[];
+  /** A member of a class, looking through its base classes. */
+  memberOf(classPath: string, className: string, name: string, seen?: Set<string>): Def | null;
+}
+
+function buildContext(files: { path: string; lang: string | null }[], facts: Map<string, FileFacts>, graph: ImportGraph, code?: CodeIndex): RepoContext {
+  const defs = new Map<string, Def[]>();
   const fileSyms = new Map<string, SymbolRef[]>();
   const langOf = new Map<string, string | null>();
+  const dirFiles = new Map<string, string[]>();
   for (const f of files) {
     langOf.set(f.path, f.lang);
     const syms = (facts.get(f.path)?.symbols ?? []).filter((s) => s.kind !== 'route');
     fileSyms.set(f.path, syms);
     for (const s of syms) (defs.get(s.name) ?? defs.set(s.name, []).get(s.name)!).push({ path: f.path, sym: s });
-  }
-  const tooCommon = (name: string) => COMMON.has(name) || name.length < 3 || (defs.get(name)?.length ?? 0) > 15;
-  // Same-language files per directory: a Go package is a directory.
-  const dirFiles = new Map<string, string[]>();
-  for (const f of files) {
     const d = path.posix.dirname(f.path);
     (dirFiles.get(d) ?? dirFiles.set(d, []).get(d)!).push(f.path);
   }
-  /** Classes by name (for `Foo.bar()` and base classes). */
   const classDefs = (name: string) => (defs.get(name) ?? []).filter((d) => CONTAINERS.has(d.sym.kind));
-  const memberOf = (classPath: string, className: string, name: string, seen = new Set<string>()): { path: string; sym: SymbolRef } | null => {
+  const memberOf = (classPath: string, className: string, name: string, seen = new Set<string>()): Def | null => {
     const key = `${classPath}:${className}`;
     if (seen.has(key)) return null;
     seen.add(key);
@@ -215,7 +266,201 @@ export async function buildRefs(
     }
     return null;
   };
+  const tooCommon = (name: string) => COMMON.has(name) || name.length < 3 || (defs.get(name)?.length ?? 0) > 15;
+  return { graph, code, defs, fileSyms, langOf, dirFiles, tooCommon, classDefs, memberOf };
+}
 
+const rootOf = (r: string) => /^[\w$]+/.exec(r)?.[0] ?? r;
+
+/** Resolves the identifier uses of one file. Each strategy returns null to let the next, weaker one try. */
+class FileResolver {
+  readonly byLocal: Map<string, Binding>;
+  private readonly own: SymbolRef[];
+  private readonly ownDefs = new Map<string, SymbolRef>();
+
+  constructor(
+    private readonly ctx: RepoContext,
+    private readonly filePath: string,
+    private readonly lang: string,
+    bindings: Binding[],
+  ) {
+    this.byLocal = new Map(bindings.map((b) => [b.local, b]));
+    this.own = ctx.fileSyms.get(filePath) ?? [];
+    for (const s of this.own) if (!s.parent && !this.ownDefs.has(s.name)) this.ownDefs.set(s.name, s);
+    for (const s of this.own) if (!this.ownDefs.has(s.name)) this.ownDefs.set(s.name, s);
+  }
+
+  /** Is this name worth resolving at all (a repository definition, or something imported)? */
+  known = (name: string, receiver?: string | null): boolean =>
+    this.ctx.defs.has(name) || this.byLocal.has(name) || (receiver != null && receiver !== '?' && this.byLocal.has(rootOf(receiver)));
+
+  resolve(o: Occurrence): ResolvedTarget | null {
+    const recv = o.receiver ?? null;
+    let hit: ResolvedTarget | null = null;
+    if (recv == null || o.kind === 'import') hit = this.resolveBare(o);
+    else if (recv !== '?') hit = this.resolveMember(o, recv);
+    return hit ?? this.resolveByName(o, recv);
+  }
+
+  private at(p: string, s: SymbolRef, confidence: Confidence): ResolvedTarget {
+    return { path: p, line: s.line, symbol: qualified(s), confidence };
+  }
+
+  private findIn(paths: string[], name: string, parent?: string): Def | null {
+    for (const p of paths) {
+      const s = this.ctx.fileSyms.get(p)?.find((x) => x.name === name && (parent === undefined || x.parent === parent));
+      if (s) return { path: p, sym: s };
+    }
+    return null;
+  }
+
+  /** Files a binding's import brings in: the target, or for Go its whole package directory. */
+  private bindingFiles(b: Binding): string[] | null {
+    const target = this.ctx.graph.resolved.get(importKey(this.filePath, b.spec));
+    if (!target) return null;
+    if (this.ctx.langOf.get(target) === 'go' || this.lang === 'go') {
+      return (this.ctx.dirFiles.get(path.posix.dirname(target)) ?? [target]).filter((p) => p.endsWith('.go'));
+    }
+    return [target];
+  }
+
+  private external(b: Binding, symbol: string): ResolvedTarget | null {
+    if (b.spec.startsWith('.') || b.spec.startsWith('crate::') || b.spec.startsWith('super::')) return null;
+    // Java/Kotlin/C#/PHP/Scala imports name packages, not files: an import the graph could not place
+    // (a Kotlin top-level function, a Java static import) may still be the repository's own definition.
+    if (NAMESPACE_IMPORTS.has(this.lang) && this.ctx.defs.has(b.imported)) return null;
+    return { path: `pkg:${pkgName(b.spec, this.lang)}`, line: null, symbol, confidence: 'external' };
+  }
+
+  /** A plain name: a definition in this file, or something imported. */
+  private resolveBare(o: Occurrence): ResolvedTarget | null {
+    const s = this.ownDefs.get(o.name);
+    if (s && o.kind !== 'import') return this.at(this.filePath, s, 'local');
+    const b = this.byLocal.get(o.name);
+    const viaImport = b ? this.resolveImported(b) : null;
+    if (viaImport) return viaImport;
+    return s ? this.at(this.filePath, s, 'local') : null;
+  }
+
+  /** The target of a bound name: the imported definition, the module itself, or an external package. */
+  private resolveImported(b: Binding): ResolvedTarget | null {
+    const files = this.bindingFiles(b);
+    if (!files) return this.external(b, b.imported === 'default' || b.imported === '*' ? b.local : b.imported);
+    const want = b.imported === 'default' || b.imported === '*' ? null : b.imported;
+    const hit = want ? this.findIn(files, want) : null;
+    if (hit) return this.at(hit.path, hit.sym, 'import');
+    // A default import is most likely the module's main export; a namespace import is the module itself.
+    const first = b.imported === 'default' ? ((this.ctx.fileSyms.get(files[0]) ?? []).find((x) => x.exported) ?? null) : null;
+    return { path: files[0], line: first?.line ?? 1, symbol: first ? qualified(first) : null, confidence: 'import' };
+  }
+
+  /** `recv.name`: this/self, an imported module or package, or a class defined in the repository. */
+  private resolveMember(o: Occurrence, recv: string): ResolvedTarget | null {
+    if (SELF.has(recv)) {
+      const hit = this.resolveSelf(o);
+      if (hit) return hit;
+    }
+    return this.resolveViaImport(o.name, recv) ?? this.resolveStatic(o.name, recv);
+  }
+
+  private resolveSelf(o: Occurrence): ResolvedTarget | null {
+    const enc = enclosingSymbol(this.own, o.line);
+    const cls = enc && CONTAINERS.has(enc.kind) ? enc.name : enc?.parent;
+    const m = cls ? this.ctx.memberOf(this.filePath, cls, o.name) : null;
+    return m ? this.at(m.path, m.sym, 'member') : null;
+  }
+
+  private resolveViaImport(name: string, recv: string): ResolvedTarget | null {
+    const root = rootOf(recv);
+    const b = this.byLocal.get(root);
+    if (!b) return null;
+    const files = this.bindingFiles(b);
+    if (root !== recv) return files ? null : this.external(b, `${root}.${name}`);
+    if (!files) return this.external(b, `${root}.${name}`);
+    // `ns.fn()` / `pkg.Fn()` / `from app import models; models.fn()` (the import is the module),
+    // or `Foo.bar()` on an imported definition, which must own `bar`: no other `bar` is guessed.
+    const isDef =
+      b.imported !== '*' && b.imported !== 'default' && files.some((p) => this.ctx.fileSyms.get(p)?.some((x) => x.name === b.imported && !x.parent));
+    const hit = isDef ? this.findIn(files, name, b.imported) : this.findIn(files, name);
+    return hit ? this.at(hit.path, hit.sym, 'import') : null;
+  }
+
+  /** `Foo.bar()` / `Foo::bar()` on a class defined in the repository. */
+  private resolveStatic(name: string, recv: string): ResolvedTarget | null {
+    if (!/^[A-Z][\w$]*$/.test(recv)) return null;
+    const owner = this.ownDefs.get(recv);
+    const classes = owner && CONTAINERS.has(owner.kind) ? [{ path: this.filePath, sym: owner }] : this.ctx.classDefs(recv);
+    if (classes.length !== 1) return null;
+    const m = this.ctx.memberOf(classes[0].path, recv, name);
+    return m ? this.at(m.path, m.sym, 'member') : null;
+  }
+
+  /** Repository-wide by name: the weakest evidence. */
+  private resolveByName(o: Occurrence, recv: string | null): ResolvedTarget | null {
+    const { name } = o;
+    const cands = this.ctx.defs.get(name);
+    if (!cands || this.ctx.tooCommon(name)) return null;
+    const viaDot = recv != null;
+    // `x.name()` on an unknown receiver can only be a method (module members were resolved through bindings
+    // above); a property read (`x.name`) is too weak to guess at.
+    if (viaDot && o.kind !== 'call') return null;
+    const pool = viaDot ? cands.filter((c) => c.sym.kind === 'method') : cands;
+    if (!pool.length) return null;
+    if (pool.length === 1) return this.at(pool[0].path, pool[0].sym, viaDot ? 'name-only' : 'unique');
+    const dir = path.posix.dirname(this.filePath);
+    // Prefer a class named like the receiver (`repo.load()` -> Repo.load), then the nearest directory.
+    const hint = recv ? rootOf(recv).toLowerCase().replace(/^_+/, '') : '';
+    const named = (c: Def) => Number(Boolean(hint && c.sym.parent && c.sym.parent.toLowerCase().includes(hint)));
+    const best = [...pool].sort((a, b) => named(b) - named(a) || common(b.path, dir) - common(a.path, dir))[0];
+    return this.at(best.path, best.sym, 'name-only');
+  }
+}
+
+/** Turn one file's occurrences into rows: resolved, de-duplicated and capped. */
+function collectRows(f: { path: string }, fx: FileFacts, occurrences: Occurrence[], resolver: FileResolver): RefRow[] {
+  const rows: RefRow[] = [];
+  const seen = new Set<string>();
+  for (const o of occurrences) {
+    if (rows.length >= MAX_PER_FILE) break;
+    if (o.target === null) continue; // the parser knows this is not a repository symbol
+    const r = o.target ?? resolver.resolve(o);
+    if (!r) continue;
+    // Package member reads (`metav1.ObjectMeta`, `os.environ`) add rows, not facts: keep package calls and imports.
+    if (r.confidence === 'external' && o.kind === 'ref' && o.receiver) continue;
+    const k = `${o.name}|${o.line}|${o.kind}|${r.path}|${r.line}`;
+    if (seen.has(k)) continue;
+    seen.add(k);
+    const enc = enclosingSymbol(fx.symbols, o.line);
+    const self = enc && enc.name === o.name && enc.line === o.line;
+    rows.push({
+      name: o.name,
+      path: f.path,
+      line: o.line,
+      kind: o.kind,
+      fromSymbol: enc && !self ? qualified(enc) : null,
+      fromLine: enc && !self ? enc.line : null,
+      targetPath: r.path,
+      targetLine: r.line,
+      targetSymbol: r.symbol,
+      confidence: r.confidence,
+    });
+  }
+  return rows;
+}
+
+/**
+ * Resolve every identifier use to its definition. Parser results come first: the TypeScript checker's
+ * answer when it has one, then (for every language) import bindings, the receiver (`this.x()`,
+ * `pkg.Fn()`, `Foo.bar()`), definitions in the same file, and finally repository-wide names.
+ */
+export async function buildRefs(
+  files: { path: string; lang: string | null; content: string }[],
+  facts: Map<string, FileFacts>,
+  graph: ImportGraph,
+  code?: CodeIndex,
+): Promise<RefRow[]> {
+  code?.prepare(graph);
+  const ctx = buildContext(files, facts, graph, code);
   const rows: RefRow[] = [];
   let lastYield = Date.now();
   for (const f of files) {
@@ -225,146 +470,10 @@ export async function buildRefs(
     }
     const fx = facts.get(f.path);
     if (!fx || !f.lang || !CODE_LANGS.has(f.lang)) continue;
-    const parsed = code?.facts.get(f.path);
-    const bindings: Binding[] = parsed ? parsed.bindings : regexBindings(f.content, f.lang);
-    const byLocal = new Map(bindings.map((b) => [b.local, b]));
-    const own = fileSyms.get(f.path) ?? [];
-    const ownDefs = new Map<string, SymbolRef>();
-    for (const s of own) if (!s.parent && !ownDefs.has(s.name)) ownDefs.set(s.name, s);
-    for (const s of own) if (!ownDefs.has(s.name)) ownDefs.set(s.name, s);
-    const rootOf = (r: string) => /^[\w$]+/.exec(r)?.[0] ?? r;
-    const known = (name: string, receiver?: string | null) =>
-      defs.has(name) || byLocal.has(name) || (receiver != null && receiver !== '?' && byLocal.has(rootOf(receiver)));
-
-    const at = (p: string, s: SymbolRef, confidence: Confidence): ResolvedTarget => ({ path: p, line: s.line, symbol: qualified(s), confidence });
-    const findIn = (paths: string[], name: string, parent?: string) => {
-      for (const p of paths) {
-        const s = fileSyms.get(p)?.find((x) => x.name === name && (parent === undefined || x.parent === parent));
-        if (s) return { path: p, sym: s };
-      }
-      return null;
-    };
-    /** Files a binding's import brings in: the target, or for Go its whole package directory. */
-    const bindingFiles = (b: Binding): string[] | null => {
-      const target = graph.resolved.get(importKey(f.path, b.spec));
-      if (!target) return null;
-      if (langOf.get(target) === 'go' || f.lang === 'go') return (dirFiles.get(path.posix.dirname(target)) ?? [target]).filter((p) => p.endsWith('.go'));
-      return [target];
-    };
-    const external = (b: Binding, symbol: string): ResolvedTarget | null => {
-      if (b.spec.startsWith('.') || b.spec.startsWith('crate::') || b.spec.startsWith('super::')) return null;
-      // Java/Kotlin/C#/PHP/Scala imports name packages, not files: an import the graph could not place
-      // (a Kotlin top-level function, a Java static import) may still be the repository's own definition.
-      if (NAMESPACE_IMPORTS.has(f.lang!) && defs.has(b.imported)) return null;
-      return { path: `pkg:${pkgName(b.spec, f.lang!)}`, line: null, symbol, confidence: 'external' };
-    };
-
-    const resolve = (o: Occurrence): ResolvedTarget | null => {
-      const { name } = o;
-      const recv = o.receiver ?? null;
-      if (recv == null || o.kind === 'import') {
-        const s = ownDefs.get(name);
-        if (s && o.kind !== 'import') return at(f.path, s, 'local');
-        const b = byLocal.get(name);
-        if (b) {
-          const files = bindingFiles(b);
-          if (files) {
-            const want = b.imported === 'default' || b.imported === '*' ? null : b.imported;
-            const hit = want ? findIn(files, want) : null;
-            if (hit) return at(hit.path, hit.sym, 'import');
-            // A default import is most likely the module's main export; a namespace import is the module itself.
-            const first = b.imported === 'default' ? ((fileSyms.get(files[0]) ?? []).find((x) => x.exported) ?? null) : null;
-            return { path: files[0], line: first?.line ?? 1, symbol: first ? qualified(first) : null, confidence: 'import' };
-          }
-          const ext = external(b, b.imported === 'default' || b.imported === '*' ? b.local : b.imported);
-          if (ext) return ext;
-        }
-        if (s) return at(f.path, s, 'local');
-      } else if (recv !== '?') {
-        if (SELF.has(recv)) {
-          const enc = enclosingSymbol(own, o.line);
-          const cls = enc && CONTAINERS.has(enc.kind) ? enc.name : enc?.parent;
-          if (cls) {
-            const m = memberOf(f.path, cls, name);
-            if (m) return at(m.path, m.sym, 'member');
-          }
-        }
-        const root = rootOf(recv);
-        const b = byLocal.get(root);
-        if (b && root === recv) {
-          const files = bindingFiles(b);
-          if (files) {
-            // `ns.fn()` / `pkg.Fn()` / `from app import models; models.fn()` (the import is the module),
-            // or `Foo.bar()` on an imported definition, which must own `bar`: no other `bar` is guessed.
-            const isDef = b.imported !== '*' && b.imported !== 'default' && files.some((p) => fileSyms.get(p)?.some((x) => x.name === b.imported && !x.parent));
-            const hit = isDef ? findIn(files, name, b.imported) : findIn(files, name);
-            if (hit) return at(hit.path, hit.sym, 'import');
-          } else {
-            const ext = external(b, `${root}.${name}`);
-            if (ext) return ext;
-          }
-        } else if (b) {
-          const ext = bindingFiles(b) ? null : external(b, `${root}.${name}`);
-          if (ext) return ext;
-        }
-        // `Foo.bar()` / `Foo::bar()` on a class defined in the repository.
-        if (/^[A-Z][\w$]*$/.test(recv)) {
-          const owner = ownDefs.get(recv);
-          const classes = owner && CONTAINERS.has(owner.kind) ? [{ path: f.path, sym: owner }] : classDefs(recv);
-          if (classes.length === 1) {
-            const m = memberOf(classes[0].path, recv, name);
-            if (m) return at(m.path, m.sym, 'member');
-          }
-        }
-      }
-      if (!defs.has(name)) return null;
-      // Repository-wide by name: the weakest evidence.
-      const viaDot = recv != null;
-      if (tooCommon(name)) return null;
-      const cands = defs.get(name)!;
-      // `x.name()` on an unknown receiver can only be a method (module members were resolved through bindings
-      // above); a property read (`x.name`) is too weak to guess at.
-      if (viaDot && o.kind !== 'call') return null;
-      const pool = viaDot ? cands.filter((c) => c.sym.kind === 'method') : cands;
-      if (!pool.length) return null;
-      if (pool.length === 1) return at(pool[0].path, pool[0].sym, viaDot ? 'name-only' : 'unique');
-      const dir = path.posix.dirname(f.path);
-      // Prefer a class named like the receiver (`repo.load()` -> Repo.load), then the nearest directory.
-      const hint = recv ? rootOf(recv).toLowerCase().replace(/^_+/, '') : '';
-      const named = (c: { sym: SymbolRef }) => Number(Boolean(hint && c.sym.parent && c.sym.parent.toLowerCase().includes(hint)));
-      const best = [...pool].sort((a, b) => named(b) - named(a) || common(b.path, dir) - common(a.path, dir))[0];
-      return at(best.path, best.sym, 'name-only');
-    };
-
-    const occurrences = (await code?.occurrences(f, known)) ?? regexOccurrences(f.content, f.lang, fx, bindings, known);
-    const seen = new Set<string>();
-    let count = 0;
-    for (const o of occurrences) {
-      if (count >= MAX_PER_FILE) break;
-      if (o.target === null) continue; // the parser knows this is not a repository symbol
-      const r = o.target ?? resolve(o);
-      if (!r) continue;
-      // Package member reads (`metav1.ObjectMeta`, `os.environ`) add rows, not facts: keep package calls and imports.
-      if (r.confidence === 'external' && o.kind === 'ref' && o.receiver) continue;
-      const k = `${o.name}|${o.line}|${o.kind}|${r.path}|${r.line}`;
-      if (seen.has(k)) continue;
-      seen.add(k);
-      const enc = enclosingSymbol(fx.symbols, o.line);
-      const self = enc && enc.name === o.name && enc.line === o.line;
-      rows.push({
-        name: o.name,
-        path: f.path,
-        line: o.line,
-        kind: o.kind,
-        fromSymbol: enc && !self ? qualified(enc) : null,
-        fromLine: enc && !self ? enc.line : null,
-        targetPath: r.path,
-        targetLine: r.line,
-        targetSymbol: r.symbol,
-        confidence: r.confidence,
-      });
-      count++;
-    }
+    const bindings: Binding[] = code?.facts.get(f.path)?.bindings ?? regexBindings(f.content, f.lang);
+    const resolver = new FileResolver(ctx, f.path, f.lang, bindings);
+    const occurrences = (await code?.occurrences(f, resolver.known)) ?? regexOccurrences(f.content, f.lang, fx, bindings, resolver.known);
+    rows.push(...collectRows(f, fx, occurrences, resolver));
   }
   return rows;
 }

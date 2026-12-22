@@ -90,16 +90,7 @@ export function commentSpans(text: string, lang: string | null): [number, number
   while (i < n) {
     const c = text[i];
     if (c === '"' || c === "'" || c === '`') {
-      // Python/Ruby triple-quoted strings end at the matching triple quote.
-      const triple = c !== '`' && text.startsWith(c.repeat(3), i);
-      const close = triple ? c.repeat(3) : c;
-      i += close.length;
-      while (i < n && !text.startsWith(close, i)) {
-        if (text[i] === '\\') i++;
-        else if (text[i] === '\n' && !triple && c !== '`') break; // unterminated: stop at the line end
-        i++;
-      }
-      i += close.length;
+      i = skipStringLiteral(text, i);
     } else if ((slash && c === '/' && text[i + 1] === '/') || (hash && c === '#')) {
       const end = text.indexOf('\n', i);
       spans.push([i, end < 0 ? n : end]);
@@ -111,6 +102,22 @@ export function commentSpans(text: string, lang: string | null): [number, number
     } else i++;
   }
   return spans;
+}
+
+/** The offset just past the string literal that opens at `i`. */
+function skipStringLiteral(text: string, i: number): number {
+  const n = text.length;
+  const c = text[i];
+  // Python/Ruby triple-quoted strings end at the matching triple quote.
+  const triple = c !== '`' && text.startsWith(c.repeat(3), i);
+  const close = triple ? c.repeat(3) : c;
+  i += close.length;
+  while (i < n && !text.startsWith(close, i)) {
+    if (text[i] === '\\') i++;
+    else if (text[i] === '\n' && !triple && c !== '`') break; // unterminated: stop at the line end
+    i++;
+  }
+  return i + close.length;
 }
 
 function inSpans(spans: [number, number][], index: number): boolean {
@@ -569,84 +576,85 @@ function indentOf(l: string): number {
   return m.replace(/\t/g, '    ').length;
 }
 
+/** Where a line scan is: inside a block comment and/or a string. */
+interface LexState {
+  inBlock: boolean;
+  quote: string | null;
+}
+
+/**
+ * Walk one line, skipping comments and string literals roughly, and call `onCode` for each other
+ * character. Stops early, returning true, when `onCode` does.
+ */
+function lexLine(l: string, st: LexState, onCode: (c: string) => boolean): boolean {
+  for (let j = 0; j < l.length; j++) {
+    const c = l[j];
+    if (st.inBlock) {
+      if (c === '*' && l[j + 1] === '/') {
+        st.inBlock = false;
+        j++;
+      }
+      continue;
+    }
+    if (st.quote) {
+      if (c === '\\') j++;
+      else if (c === st.quote) st.quote = null;
+      continue;
+    }
+    if (c === '/' && l[j + 1] === '/') break;
+    if (c === '/' && l[j + 1] === '*') {
+      st.inBlock = true;
+      j++;
+    } else if (c === '"' || c === "'" || c === '`') st.quote = c;
+    else if (onCode(c)) return true;
+  }
+  return false;
+}
+
 /** Find the line where the brace block opened at/after `start` closes. Strings and comments are skipped roughly. */
-function braceEnd(lines: string[], start: number): number | null {
+export function braceEnd(lines: string[], start: number): number | null {
   let depth = 0;
   let opened = false;
-  let inBlock = false;
-  for (let i = start; i < Math.min(lines.length, start + 5000); i++) {
-    const l = lines[i];
-    let quote: string | null = null;
-    for (let j = 0; j < l.length; j++) {
-      const c = l[j];
-      if (inBlock) {
-        if (c === '*' && l[j + 1] === '/') {
-          inBlock = false;
-          j++;
-        }
-        continue;
-      }
-      if (quote) {
-        if (c === '\\') j++;
-        else if (c === quote) quote = null;
-        continue;
-      }
-      if (c === '/' && l[j + 1] === '/') break;
-      if (c === '/' && l[j + 1] === '*') {
-        inBlock = true;
-        j++;
-        continue;
-      }
-      if (c === '"' || c === "'" || c === '`') quote = c;
-      else if (c === '{') {
-        depth++;
-        opened = true;
-      } else if (c === '}') {
-        depth--;
-        if (opened && depth <= 0) return i;
-      }
+  const st: LexState = { inBlock: false, quote: null };
+  const onCode = (c: string) => {
+    if (c === '{') {
+      depth++;
+      opened = true;
+    } else if (c === '}') {
+      depth--;
+      if (opened && depth <= 0) return true;
     }
+    return false;
+  };
+  for (let i = start; i < Math.min(lines.length, start + 5000); i++) {
+    st.quote = null; // a string does not continue onto the next line
+    if (lexLine(lines[i], st, onCode)) return i;
     // Statement without a block (e.g. `const x = 1;` or an expression arrow fn).
-    if (!opened && i - start >= 0 && /[;,)]\s*$/.test(l.trim()) && !/[({[]\s*$/.test(l)) return i;
+    const l = lines[i];
+    if (!opened && /[;,)]\s*$/.test(l.trim()) && !/[({[]\s*$/.test(l)) return i;
     if (!opened && i - start > 6) return start;
   }
   return null;
 }
 
-/** The line where the first parenthesis opened at/after `start` closes (strings and comments skipped roughly). */
-/** The 0-based line where the call opened on line `start` (0-based) closes, or null. */
+/** The 0-based line where the call opened on line `start` (0-based) closes, or null. Strings and comments are skipped roughly. */
 export function parenEnd(lines: string[], start: number): number | null {
   let depth = 0;
   let opened = false;
-  let inBlock = false;
-  let quote: string | null = null;
-  for (let i = start; i < Math.min(lines.length, start + 2000); i++) {
-    const l = lines[i];
-    for (let j = 0; j < l.length; j++) {
-      const c = l[j];
-      if (inBlock) {
-        if (c === '*' && l[j + 1] === '/') ((inBlock = false), j++);
-        continue;
-      }
-      if (quote) {
-        if (c === '\\') j++;
-        else if (c === quote) quote = null;
-        continue;
-      }
-      if (c === '/' && l[j + 1] === '/') break;
-      if (c === '/' && l[j + 1] === '*') {
-        inBlock = true;
-        j++;
-      } else if (c === '"' || c === "'" || c === '`') quote = c;
-      else if (c === '(') {
-        depth++;
-        opened = true;
-      } else if (c === ')') {
-        depth--;
-        if (opened && depth <= 0) return i;
-      }
+  const st: LexState = { inBlock: false, quote: null };
+  const onCode = (c: string) => {
+    if (c === '(') {
+      depth++;
+      opened = true;
+    } else if (c === ')') {
+      depth--;
+      if (opened && depth <= 0) return true;
     }
-    if (quote !== '`') quote = null; // only template literals span lines
+    return false;
+  };
+  for (let i = start; i < Math.min(lines.length, start + 2000); i++) {
+    if (lexLine(lines[i], st, onCode)) return i;
+    if (st.quote !== '`') st.quote = null; // only template literals span lines
   }
   return null;
 }

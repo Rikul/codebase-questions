@@ -164,6 +164,85 @@ export async function runJob(db: DB, llm: LLMProvider, embeddings: EmbeddingProv
   return withJobLogs(jobId, repoId, () => executeJob(db, llm, embeddings, jobId, repoId));
 }
 
+type Emit = ReturnType<typeof emitter>;
+
+interface Source {
+  dir: string;
+  commit: string | null;
+  history: HistoryInfo | null;
+}
+
+/** Uploaded source is analyzed where it was extracted; there is nothing to fetch. */
+async function useUploadedSource(repo: { url: string }, repoId: string, emit: Emit, warnings: string[]): Promise<Source> {
+  const dir = repoDir(repoId);
+  if (!fs.existsSync(dir)) throw new Error('The uploaded files are missing on the server; upload the project again.');
+  emit('clone', `Using uploaded files (${repo.url.slice(UPLOAD_URL_PREFIX.length)})`, analysisProgress('clone'));
+  // A history that came with the upload is checked on every analysis (it is kept for re-analysis).
+  const uploaded = await verifyUploadedHistory(dir, { depth: config.ingest.historyDepth, maxMb: config.ingest.maxHistoryMb });
+  if (uploaded.warning) warnings.push(uploaded.warning);
+  return { dir, commit: null, history: uploaded.history };
+}
+
+/** Re-analysis fetches into the existing checkout when there is one; otherwise it clones. */
+async function cloneOrUpdateSource(repo: { url: string }, repoId: string, emit: Emit, warnings: string[]): Promise<Source> {
+  const dir = repoDir(repoId);
+  const hasCheckout = fs.existsSync(path.join(dir, '.git'));
+  emit('clone', `${hasCheckout ? 'Updating' : 'Cloning'} ${repo.url}`, analysisProgress('clone'));
+  const synced = await syncRepo(parseRepoUrl(repo.url), dir);
+  log('info', 'analysis.checkout.ready', { updated: synced.updated });
+  warnings.push(...synced.warnings);
+  if (synced.warnings.length) log('warn', 'analysis.clone.warnings', { count: synced.warnings.length });
+  return { dir, commit: synced.commit, history: synced.history };
+}
+
+/** Get the source into the checkout: the uploaded files, or a clone or update of the repository. */
+const fetchSource = (repo: { url: string }, repoId: string, emit: Emit, warnings: string[]): Promise<Source> =>
+  (isUploadUrl(repo.url) ? useUploadedSource : cloneOrUpdateSource)(repo, repoId, emit, warnings);
+
+/** Detailed LLM failures are logged at their source; only the kind of warning is logged here, never raw response data. */
+const WARNING_TYPE =
+  /^(insights_(?:architecture|onboarding|security|api)|agent run failed|Embeddings failed|History indexing failed|Code review|Static analysis: [\w-]+ (?:failed|partly failed|did not run))/;
+
+function logWarning(w: string) {
+  log('warn', 'analysis.warning', { stage: 'analysis', warningType: WARNING_TYPE.exec(w)?.[0] ?? 'analysis warning' });
+}
+
+/** The results can be used; the code review carries on in the background. */
+function markEnriching(db: DB, repoId: string, emit: Emit) {
+  db.prepare("UPDATE repos SET status='enriching', updated_at=datetime('now') WHERE id=?").run(repoId);
+  emit('review', 'Results available; reviewing the code in the background', analysisProgress('review'));
+}
+
+function finishJob(db: DB, jobId: string, repoId: string, warnings: string[], started: number, emit: Emit) {
+  db.prepare(`UPDATE repos SET status='ready', error=?, updated_at=datetime('now') WHERE id=?`).run(
+    warnings.length ? warnings.slice(0, 5).join('\n') : null,
+    repoId,
+  );
+  db.prepare(`UPDATE jobs SET status='done', progress=1 WHERE id=?`).run(jobId);
+  log('info', 'analysis.job.completed', { durationMs: Date.now() - started, warningCount: warnings.length });
+  emit('done', warnings.length ? `Ready (with ${warnings.length} warning(s))` : 'Ready', 1, { done: true });
+}
+
+/**
+ * Finishing after the background review failed. The synchronous catch in executeJob no longer covers this,
+ * so leave a final status here: the results are usable ('ready'), and the job is marked failed with the reason.
+ */
+function recoverFromFinishFailure(db: DB, jobId: string, repoId: string, err: unknown, emit: Emit) {
+  log('error', 'analysis.finish.failed', errorDetails(err));
+  const msg = `Finishing the analysis failed: ${(err as Error)?.message ?? String(err)}`;
+  db.prepare(`UPDATE repos SET status='ready', error=?, updated_at=datetime('now') WHERE id=? AND status='enriching'`).run(msg, repoId);
+  db.prepare(`UPDATE jobs SET status='failed', error=? WHERE id=?`).run(msg, jobId);
+  emit('failed', msg, 1, { done: true, error: msg });
+}
+
+function failJob(db: DB, jobId: string, repoId: string, err: unknown, started: number, emit: Emit) {
+  const msg = (err as Error).message || String(err);
+  log('error', 'analysis.job.failed', { durationMs: Date.now() - started, ...errorDetails(err) });
+  db.prepare(`UPDATE repos SET status='failed', error=?, updated_at=datetime('now') WHERE id=?`).run(msg, repoId);
+  db.prepare(`UPDATE jobs SET status='failed', error=? WHERE id=?`).run(msg, jobId);
+  emit('failed', msg, 1, { done: true, error: msg });
+}
+
 async function executeJob(db: DB, llm: LLMProvider, embeddings: EmbeddingProvider | null, jobId: string, repoId: string) {
   const started = Date.now();
   log('info', 'analysis.job.started', { provider: llm.name, model: llm.model });
@@ -175,27 +254,7 @@ async function executeJob(db: DB, llm: LLMProvider, embeddings: EmbeddingProvide
   const warnings: string[] = [];
   let review: Promise<void> | null = null;
   try {
-    const dir = repoDir(repoId);
-    let commit: string | null = null;
-    let history: HistoryInfo | null = null;
-    if (isUploadUrl(repo.url)) {
-      // Uploaded source is analyzed where it was extracted; there is nothing to fetch.
-      if (!fs.existsSync(dir)) throw new Error('The uploaded files are missing on the server; upload the project again.');
-      emit('clone', `Using uploaded files (${repo.url.slice(UPLOAD_URL_PREFIX.length)})`, analysisProgress('clone'));
-      // A history that came with the upload is checked on every analysis (it is kept for re-analysis).
-      const uploaded = await verifyUploadedHistory(dir, { depth: config.ingest.historyDepth, maxMb: config.ingest.maxHistoryMb });
-      history = uploaded.history;
-      if (uploaded.warning) warnings.push(uploaded.warning);
-    } else {
-      // Re-analysis fetches into the existing checkout when there is one; otherwise it clones.
-      const hasCheckout = fs.existsSync(path.join(dir, '.git'));
-      emit('clone', `${hasCheckout ? 'Updating' : 'Cloning'} ${repo.url}`, analysisProgress('clone'));
-      const synced = await syncRepo(parseRepoUrl(repo.url), dir);
-      ({ commit, history } = synced);
-      log('info', 'analysis.checkout.ready', { updated: synced.updated });
-      warnings.push(...synced.warnings);
-      if (synced.warnings.length) log('warn', 'analysis.clone.warnings', { count: synced.warnings.length });
-    }
+    const { dir, commit, history } = await fetchSource(repo, repoId, emit, warnings);
     db.prepare('UPDATE repos SET commit_sha=?, has_source=1 WHERE id=?').run(commit, repoId);
     await analyzeDirectory(
       db,
@@ -206,53 +265,22 @@ async function executeJob(db: DB, llm: LLMProvider, embeddings: EmbeddingProvide
       (stage, msg, p) => emit(stage, msg, p),
       (w) => {
         warnings.push(w);
-        // Detailed LLM failures are logged at their source; avoid logging raw response data here.
-        log('warn', 'analysis.warning', {
-          stage: 'analysis',
-          warningType:
-            /^(insights_(?:architecture|onboarding|security|api)|agent run failed|Embeddings failed|History indexing failed|Code review|Static analysis: [\w-]+ (?:failed|partly failed|did not run))/.exec(
-              w,
-            )?.[0] ?? 'analysis warning',
-        });
+        logWarning(w);
       },
       history,
-      () => {
-        db.prepare("UPDATE repos SET status='enriching', updated_at=datetime('now') WHERE id=?").run(repoId);
-        emit('review', 'Results available; reviewing the code in the background', analysisProgress('review'));
-      },
+      () => markEnriching(db, repoId, emit),
       (r) => {
         review = r;
       },
     );
-    const finish = () => {
-      db.prepare(`UPDATE repos SET status='ready', error=?, updated_at=datetime('now') WHERE id=?`).run(
-        warnings.length ? warnings.slice(0, 5).join('\n') : null,
-        repoId,
-      );
-      db.prepare(`UPDATE jobs SET status='done', progress=1 WHERE id=?`).run(jobId);
-      log('info', 'analysis.job.completed', { durationMs: Date.now() - started, warningCount: warnings.length });
-      emit('done', warnings.length ? `Ready (with ${warnings.length} warning(s))` : 'Ready', 1, { done: true });
-    };
+    const finish = () => finishJob(db, jobId, repoId, warnings, started, emit);
     // The background review runs outside the job queue, so other repositories are not held up.
     // The repo stays 'enriching' (re-analysis is refused) until it finishes.
     const pending = review as Promise<void> | null; // assigned by the callback above
-    if (pending) {
-      void settleAfterReview(pending, finish, (err) => {
-        // The synchronous path's catch below no longer covers this, so leave a final status here:
-        // the results are usable ('ready'), and the job is marked failed with the reason.
-        log('error', 'analysis.finish.failed', errorDetails(err));
-        const msg = `Finishing the analysis failed: ${(err as Error)?.message ?? String(err)}`;
-        db.prepare(`UPDATE repos SET status='ready', error=?, updated_at=datetime('now') WHERE id=? AND status='enriching'`).run(msg, repoId);
-        db.prepare(`UPDATE jobs SET status='failed', error=? WHERE id=?`).run(msg, jobId);
-        emit('failed', msg, 1, { done: true, error: msg });
-      });
-    } else finish();
+    if (pending) void settleAfterReview(pending, finish, (err) => recoverFromFinishFailure(db, jobId, repoId, err, emit));
+    else finish();
   } catch (err) {
-    const msg = (err as Error).message || String(err);
-    log('error', 'analysis.job.failed', { durationMs: Date.now() - started, ...errorDetails(err) });
-    db.prepare(`UPDATE repos SET status='failed', error=?, updated_at=datetime('now') WHERE id=?`).run(msg, repoId);
-    db.prepare(`UPDATE jobs SET status='failed', error=? WHERE id=?`).run(msg, jobId);
-    emit('failed', msg, 1, { done: true, error: msg });
+    failJob(db, jobId, repoId, err, started, emit);
   }
 }
 

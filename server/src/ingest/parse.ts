@@ -468,53 +468,88 @@ function dedupeBy<T>(arr: T[], key: (t: T) => string): T[] {
 
 // ---------- Manifests ----------
 
+type PushDep = (name: string, version: string, ecosystem: string, dev?: boolean) => unknown;
+
+const parsePackageJson = (content: string, push: PushDep) => {
+  const j = JSON.parse(content);
+  for (const [n, v] of Object.entries(j.dependencies ?? {})) push(n, String(v), 'npm');
+  for (const [n, v] of Object.entries(j.peerDependencies ?? {})) push(n, String(v), 'npm');
+  for (const [n, v] of Object.entries(j.devDependencies ?? {})) push(n, String(v), 'npm', true);
+};
+
+const parseRequirements = (content: string, push: PushDep, base: string) => {
+  for (const l of content.split('\n')) {
+    const m = l.trim().match(/^([A-Za-z0-9_.\-[\]]+)\s*([=<>!~]=?.*)?$/);
+    if (m && !l.trim().startsWith('#') && !l.trim().startsWith('-')) push(m[1], (m[2] ?? '').trim(), 'pypi', /dev|test/.test(base));
+  }
+};
+
+const parsePyproject = (content: string, push: PushDep) => {
+  const block = content.match(/dependencies\s*=\s*\[([\s\S]*?)\]/);
+  if (block) for (const m of block[1].matchAll(/['"]([A-Za-z0-9_.-]+)\s*([^'"]*)['"]/g)) push(m[1], m[2].trim(), 'pypi');
+  const poetry = content.match(/\[tool\.poetry\.dependencies\]([\s\S]*?)(?:\n\[|$)/);
+  if (poetry) for (const m of poetry[1].matchAll(/^([A-Za-z0-9_.-]+)\s*=\s*['"{]?([^'"\n}]*)/gm)) if (m[1] !== 'python') push(m[1], m[2], 'pypi');
+};
+
+const parseGoMod = (content: string, push: PushDep) => {
+  for (const m of content.matchAll(/^[ \t]*(?:require\s+)?([\w.-]+\.[\w.\-/]+)\s+(v[\w.\-+]+)/gm)) push(m[1], m[2], 'go');
+};
+
+const parseCargo = (content: string, push: PushDep) => {
+  for (const section of content.split(/^\[/m)) {
+    const header = section.split('\n')[0];
+    if (!/dependencies\]/.test(header)) continue;
+    for (const m of section.matchAll(/^([A-Za-z0-9_-]+)\s*=\s*(?:"([^"]*)"|\{[^}]*version\s*=\s*"([^"]*)")?/gm))
+      push(m[1], m[2] ?? m[3] ?? '', 'cargo', header.includes('dev'));
+  }
+};
+
+const parsePom = (content: string, push: PushDep) => {
+  for (const m of content.matchAll(
+    /<dependency>[\s\S]*?<groupId>([^<]+)<\/groupId>[\s\S]*?<artifactId>([^<]+)<\/artifactId>(?:[\s\S]*?<version>([^<]+)<\/version>)?[\s\S]*?<\/dependency>/g,
+  ))
+    push(`${m[1]}:${m[2]}`, m[3] ?? '', 'maven');
+};
+
+const parseGradle = (content: string, push: PushDep) => {
+  for (const m of content.matchAll(/(implementation|api|compile|testImplementation)\s*\(?\s*['"]([^:'"]+:[^:'"]+):?([^'"]*)['"]/g))
+    push(m[2], m[3], 'maven', m[1].startsWith('test'));
+};
+
+const parseGemfile = (content: string, push: PushDep) => {
+  for (const m of content.matchAll(/^[ \t]*gem\s+['"]([^'"]+)['"](?:\s*,\s*['"]([^'"]+)['"])?/gm)) push(m[1], m[2] ?? '', 'rubygems');
+};
+
+const parseComposer = (content: string, push: PushDep) => {
+  const j = JSON.parse(content);
+  for (const [n, v] of Object.entries(j.require ?? {})) push(n, String(v), 'packagist');
+};
+
+const parseCsproj = (content: string, push: PushDep) => {
+  for (const m of content.matchAll(/<PackageReference\s+Include="([^"]+)"\s+Version="([^"]+)"/g)) push(m[1], m[2], 'nuget');
+};
+
+/** Manifest parsers, by file name. At most one applies to a file. */
+const MANIFEST_PARSERS: { matches: (base: string) => boolean; parse: (content: string, push: PushDep, base: string) => void }[] = [
+  { matches: (b) => b === 'package.json', parse: parsePackageJson },
+  { matches: (b) => /^requirements.*\.txt$/.test(b), parse: parseRequirements },
+  { matches: (b) => b === 'pyproject.toml', parse: parsePyproject },
+  { matches: (b) => b === 'go.mod', parse: parseGoMod },
+  { matches: (b) => b === 'Cargo.toml', parse: parseCargo },
+  { matches: (b) => b === 'pom.xml', parse: parsePom },
+  { matches: (b) => b === 'build.gradle' || b === 'build.gradle.kts', parse: parseGradle },
+  { matches: (b) => b === 'Gemfile', parse: parseGemfile },
+  { matches: (b) => b === 'composer.json', parse: parseComposer },
+  { matches: (b) => b.endsWith('.csproj'), parse: parseCsproj },
+];
+
 export function parseManifest(p: string, content: string): Dependency[] {
   const base = p.split('/').pop()!;
   const deps: Dependency[] = [];
-  const push = (name: string, version: string, ecosystem: string, dev = false) =>
-    name && deps.push({ name, version: version || '*', ecosystem, manifest: p, dev });
+  const push: PushDep = (name, version, ecosystem, dev = false) => name && deps.push({ name, version: version || '*', ecosystem, manifest: p, dev });
+  const parser = MANIFEST_PARSERS.find((m) => m.matches(base));
   try {
-    if (base === 'package.json') {
-      const j = JSON.parse(content);
-      for (const [n, v] of Object.entries(j.dependencies ?? {})) push(n, String(v), 'npm');
-      for (const [n, v] of Object.entries(j.peerDependencies ?? {})) push(n, String(v), 'npm');
-      for (const [n, v] of Object.entries(j.devDependencies ?? {})) push(n, String(v), 'npm', true);
-    } else if (/^requirements.*\.txt$/.test(base)) {
-      for (const l of content.split('\n')) {
-        const m = l.trim().match(/^([A-Za-z0-9_.\-[\]]+)\s*([=<>!~]=?.*)?$/);
-        if (m && !l.trim().startsWith('#') && !l.trim().startsWith('-')) push(m[1], (m[2] ?? '').trim(), 'pypi', /dev|test/.test(base));
-      }
-    } else if (base === 'pyproject.toml') {
-      const block = content.match(/dependencies\s*=\s*\[([\s\S]*?)\]/);
-      if (block) for (const m of block[1].matchAll(/['"]([A-Za-z0-9_.-]+)\s*([^'"]*)['"]/g)) push(m[1], m[2].trim(), 'pypi');
-      const poetry = content.match(/\[tool\.poetry\.dependencies\]([\s\S]*?)(?:\n\[|$)/);
-      if (poetry) for (const m of poetry[1].matchAll(/^([A-Za-z0-9_.-]+)\s*=\s*['"{]?([^'"\n}]*)/gm)) if (m[1] !== 'python') push(m[1], m[2], 'pypi');
-    } else if (base === 'go.mod') {
-      for (const m of content.matchAll(/^[ \t]*(?:require\s+)?([\w.-]+\.[\w.\-/]+)\s+(v[\w.\-+]+)/gm)) push(m[1], m[2], 'go');
-    } else if (base === 'Cargo.toml') {
-      const sections = content.split(/^\[/m);
-      for (const s of sections) {
-        const header = s.split('\n')[0];
-        if (!/dependencies\]/.test(header)) continue;
-        for (const m of s.matchAll(/^([A-Za-z0-9_-]+)\s*=\s*(?:"([^"]*)"|\{[^}]*version\s*=\s*"([^"]*)")?/gm))
-          push(m[1], m[2] ?? m[3] ?? '', 'cargo', header.includes('dev'));
-      }
-    } else if (base === 'pom.xml') {
-      for (const m of content.matchAll(
-        /<dependency>[\s\S]*?<groupId>([^<]+)<\/groupId>[\s\S]*?<artifactId>([^<]+)<\/artifactId>(?:[\s\S]*?<version>([^<]+)<\/version>)?[\s\S]*?<\/dependency>/g,
-      ))
-        push(`${m[1]}:${m[2]}`, m[3] ?? '', 'maven');
-    } else if (base === 'build.gradle' || base === 'build.gradle.kts') {
-      for (const m of content.matchAll(/(implementation|api|compile|testImplementation)\s*\(?\s*['"]([^:'"]+:[^:'"]+):?([^'"]*)['"]/g))
-        push(m[2], m[3], 'maven', m[1].startsWith('test'));
-    } else if (base === 'Gemfile') {
-      for (const m of content.matchAll(/^[ \t]*gem\s+['"]([^'"]+)['"](?:\s*,\s*['"]([^'"]+)['"])?/gm)) push(m[1], m[2] ?? '', 'rubygems');
-    } else if (base === 'composer.json') {
-      const j = JSON.parse(content);
-      for (const [n, v] of Object.entries(j.require ?? {})) push(n, String(v), 'packagist');
-    } else if (base.endsWith('.csproj')) {
-      for (const m of content.matchAll(/<PackageReference\s+Include="([^"]+)"\s+Version="([^"]+)"/g)) push(m[1], m[2], 'nuget');
-    }
+    parser?.parse(content, push, base);
   } catch {
     /* malformed manifest: ignore */
   }
@@ -616,9 +651,40 @@ export function parenEnd(lines: string[], start: number): number | null {
   return null;
 }
 
-export function computeRanges(lines: string[], symbols: SymbolRef[], fam: string): SymbolRef[] {
+/** Last line (0-based) of a Python definition: before the next line indented no deeper, closing brackets aside. */
+function pythonEnd(lines: string[], i: number, kind: string): number {
+  if (kind === 'constant') return i;
+  const ind = indentOf(lines[i] ?? '');
+  let end = i;
+  for (let j = i + 1; j < lines.length; j++) {
+    const l = lines[j];
+    if (!l.trim()) continue;
+    if (indentOf(l) <= ind && !/^[ \t]*[)\]}]/.test(l)) break;
+    end = j;
+  }
+  return end;
+}
+
+/** Last line (0-based) of a Ruby definition: the `end` at the same indent, or null. */
+function rubyEnd(lines: string[], i: number): number | null {
+  const ind = indentOf(lines[i] ?? '');
+  for (let j = i + 1; j < lines.length; j++) {
+    if (/^[ \t]*end\b/.test(lines[j]) && indentOf(lines[j]) === ind) return j;
+  }
+  return null;
+}
+
+function rangeEnd(lines: string[], i: number, kind: string, fam: string): number | null {
+  if (BRACE_FAMS.has(fam)) return braceEnd(lines, i);
+  if (fam === 'python') return pythonEnd(lines, i, kind);
+  if (fam === 'ruby') return rubyEnd(lines, i);
+  return null;
+}
+
+/** Sort by line and drop repeats of the same name on the same line. */
+function sortedUnique(symbols: SymbolRef[]): SymbolRef[] {
   const seen = new Set<string>();
-  const syms = symbols
+  return symbols
     .sort((a, b) => a.line - b.line)
     .filter((s) => {
       const k = `${s.name}:${s.line}`;
@@ -626,54 +692,38 @@ export function computeRanges(lines: string[], symbols: SymbolRef[], fam: string
       seen.add(k);
       return true;
     });
+}
+
+/** The innermost container whose range strictly contains the symbol. */
+function innermostContainer(syms: SymbolRef[], s: SymbolRef): SymbolRef | undefined {
+  let best: SymbolRef | undefined;
+  for (const c of syms) {
+    if (c === s || !CONTAINER_KINDS.has(c.kind) || !c.endLine) continue;
+    if (c.line < s.line && c.endLine >= (s.endLine ?? s.line) && (!best || c.line > best.line)) best = c;
+  }
+  return best;
+}
+
+/** A JS "method" that is deeply indented, has no container and is not declared as a function: control flow inside a function. */
+function isControlFlowLookalike(s: SymbolRef, lines: string[], fam: string): boolean {
+  const text = lines[s.line - 1] ?? '';
+  return fam === 'js' && s.kind === 'function' && !s.parent && /^\s{4,}/.test(text) && !/^[ \t]*(export|async|function)/.test(text);
+}
+
+export function computeRanges(lines: string[], symbols: SymbolRef[], fam: string): SymbolRef[] {
+  const syms = sortedUnique(symbols);
   for (const s of syms) {
     const i = s.line - 1;
     s.signature = (lines[i] ?? '').trim().slice(0, 200);
-    let end: number | null = null;
-    if (BRACE_FAMS.has(fam)) end = braceEnd(lines, i);
-    else if (fam === 'python') {
-      const ind = indentOf(lines[i] ?? '');
-      end = i;
-      for (let j = i + 1; j < lines.length; j++) {
-        const l = lines[j];
-        if (!l.trim()) continue;
-        if (indentOf(l) <= ind && !/^[ \t]*[)\]}]/.test(l)) break;
-        end = j;
-      }
-      if (s.kind === 'constant') end = i;
-    } else if (fam === 'ruby') {
-      const ind = indentOf(lines[i] ?? '');
-      for (let j = i + 1; j < lines.length; j++) {
-        if (/^[ \t]*end\b/.test(lines[j]) && indentOf(lines[j]) === ind) {
-          end = j;
-          break;
-        }
-      }
-    }
-    s.endLine = (end ?? i) + 1;
+    s.endLine = (rangeEnd(lines, i, s.kind, fam) ?? i) + 1;
   }
-  // Parents: innermost container whose range strictly contains the symbol.
   for (const s of syms) {
-    let best: SymbolRef | undefined;
-    for (const c of syms) {
-      if (c === s || !CONTAINER_KINDS.has(c.kind) || !c.endLine) continue;
-      if (c.line < s.line && c.endLine >= (s.endLine ?? s.line) && (!best || c.line > best.line)) best = c;
-    }
+    const best = innermostContainer(syms, s);
     if (best) s.parent = best.name;
     // A "method" match outside any container is really a nested function or a false positive.
     if (s.kind === 'method' && !best && fam === 'js') s.kind = 'function';
   }
-  // Drop JS "methods" that are actually control flow inside functions (no container, deeply nested).
-  return syms.filter(
-    (s) =>
-      !(
-        fam === 'js' &&
-        s.kind === 'function' &&
-        !s.parent &&
-        /^\s{4,}/.test(lines[s.line - 1] ?? '') &&
-        !/^[ \t]*(export|async|function)/.test(lines[s.line - 1] ?? '')
-      ),
-  );
+  return syms.filter((s) => !isControlFlowLookalike(s, lines, fam));
 }
 
 /** Innermost symbol containing a line. */

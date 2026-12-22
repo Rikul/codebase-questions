@@ -17,12 +17,14 @@ import { analyzeInsights } from '../analyze/insights.js';
 import { summarizeFiles } from '../analyze/summarize.js';
 import { chunkFile } from './chunk.js';
 import { indexLevel, translationFolders } from './indexing.js';
-import type { SkipReason } from './indexing.js';
+import type { IndexLevel, SkipReason } from './indexing.js';
 import { parseRepoUrl, syncRepo } from './clone.js';
 import { buildImportGraph, centrality, groupModules, moduleEdges, moduleOf } from './graph.js';
+import type { ImportGraph } from './graph.js';
 import { MANIFEST_NAMES, parseFile, parseManifest } from './parse.js';
 import type { FileFacts } from './parse.js';
 import { buildRefs } from './refs.js';
+import type { RefRow } from './refs.js';
 import { extractCode } from './code/index.js';
 import type { HistoryInfo } from '../history/git.js';
 import { verifyUploadedHistory } from '../history/git.js';
@@ -31,6 +33,7 @@ import { classifyCommits } from '../history/classify.js';
 import { listCommits, repoStats } from '../history/commits.js';
 import { repoDir } from '../paths.js';
 import { scanRepo } from './scan.js';
+import type { ScannedFile } from './scan.js';
 import { refactorWarning, runRefactorAnalysis } from './refactor.js';
 import { runStaticAnalysis } from './static/index.js';
 import { saveRefactorReport, saveStaticFindings } from '../routes/queries.js';
@@ -272,25 +275,20 @@ export async function settleAfterReview(review: Promise<void>, finish: () => voi
 
 const SKIP_LABEL: Record<SkipReason, string> = { snapshot: 'test snapshots', translation: 'translations', generated: 'generated', data: 'data files' };
 
-/** Run static ingestion + LLM analysis over a checked-out directory and persist everything. */
-export async function analyzeDirectory(
-  db: DB,
-  llm: LLMProvider,
-  embeddings: EmbeddingProvider | null,
-  repoId: string,
-  dir: string,
-  reportProgress: (stage: string, message: string, fraction: number) => void,
-  warn: (msg: string) => void = () => undefined,
-  history: HistoryInfo | null = null,
-  onResultsReady: () => void = () => undefined,
-  /**
-   * When given, the background code review is handed over here instead of awaited, so the caller
-   * (the job queue) can move on while it runs. Without it, analyzeDirectory waits for the review.
-   */
-  onReviewStarted?: (review: Promise<void>) => void,
-): Promise<{ architecture: Architecture }> {
-  const progress = (stage: string, message: string, fraction = 0) => reportProgress(stage, message, analysisProgress(stage, fraction));
-  const repo = db.prepare('SELECT name FROM repos WHERE id=?').get(repoId) as { name: string };
+type Progress = (stage: string, message: string, fraction?: number) => void;
+type Warn = (message: string) => void;
+
+/** Everything read from the checkout before anything is stored. */
+interface ParsedRepo {
+  files: ScannedFile[];
+  facts: Map<string, FileFacts>;
+  deps: ReturnType<typeof parseManifest>;
+  graph: ImportGraph;
+  refs: RefRow[];
+}
+
+/** Scan, parse (regex, then real parsers), build the import graph and resolve references. */
+async function parseRepo(dir: string, progress: Progress, warn: Warn): Promise<ParsedRepo> {
   progress('scan', 'Scanning files', 0.0);
   const files = scanRepo(dir, { maxFileBytes: config.ingest.maxFileBytes, maxFiles: config.ingest.maxRepoFiles });
   if (!files.length) throw new Error('No readable source files found in the repository');
@@ -302,7 +300,7 @@ export async function analyzeDirectory(
   progress('parse', 'Parsing definitions and imports', 0.3);
   const code = await extractCode(files, facts, config.code);
   const manifestFiles = new Map<string, string>();
-  const allDeps = files
+  const deps = files
     .filter((f) => MANIFEST_NAMES.test(f.path))
     .flatMap((f) => {
       manifestFiles.set(f.path, f.content);
@@ -317,16 +315,21 @@ export async function analyzeDirectory(
     if (/failed/.test(n)) warn(n);
   }
   log('info', 'analysis.refs', { refs: refs.length, parsed: code.facts.size, byConfidence: countBy(refs.map((r) => r.confidence)) });
+  return { files, facts, deps, graph, refs };
+}
+
+/** The shared context the LLM and heuristic analysis steps read from. */
+function buildRepoContext(repoName: string, parsed: ParsedRepo, llm: LLMProvider, warn: Warn): RepoContext {
+  const { files, facts, deps, graph } = parsed;
   const groups = groupModules(files);
   const fileToModule = moduleOf(groups);
   const readmeFile = files.find((f) => /^readme(\.\w+)?$/i.test(f.path)) ?? files.find((f) => /(^|\/)readme(\.\w+)?$/i.test(f.path));
-
-  const ctx: RepoContext = {
-    repoName: repo.name,
+  return {
+    repoName,
     files,
     fileByPath: new Map(files.map((f) => [f.path, f])),
     facts,
-    deps: allDeps,
+    deps,
     graph,
     groups,
     fileToModule,
@@ -338,12 +341,14 @@ export async function analyzeDirectory(
     warn,
     progress: () => undefined,
   };
+}
 
-  // Static analysis: the built-in patterns plus any configured external tools (semgrep, gitleaks, ...).
+/** Built-in patterns plus any configured external tools (semgrep, gitleaks, ...), and the refactoring scores. */
+async function runStaticStage(dir: string, ctx: RepoContext, progress: Progress, warn: Warn) {
   progress('static', 'Running static analysis', 0);
   const [staticResult, refactor] = await Promise.all([
-    runStaticAnalysis(dir, files, facts, config.staticAnalysis, warn, (m, f) => progress('static', m, f)),
-    runRefactorAnalysis(dir, config.staticAnalysis, (p) => Boolean(facts.get(p)?.isTest)),
+    runStaticAnalysis(dir, ctx.files, ctx.facts, config.staticAnalysis, warn, (m, f) => progress('static', m, f)),
+    runRefactorAnalysis(dir, config.staticAnalysis, (p) => Boolean(ctx.facts.get(p)?.isTest)),
   ]);
   const refactorProblem = refactorWarning(refactor, config.staticAnalysis.tools);
   if (refactorProblem) warn(refactorProblem);
@@ -355,152 +360,210 @@ export async function analyzeDirectory(
     `${staticResult.findings.length} static finding(s)${ranTools.length ? ` from patterns, ${ranTools.join(', ')}` : ' from built-in patterns'}`,
     1,
   );
+  return { staticResult, refactor };
+}
 
-  // Previous summaries are reused when the file content hash is unchanged.
-  const cached = new Map<string, { hash: string; summary: string }>();
+const chunkKey = (p: string, content: string) => crypto.createHash('sha1').update(`${p}\n${content}`).digest('hex');
+
+/** What the previous analysis of this repo left behind that re-analysis can reuse. */
+interface PreviousAnalysis {
+  /** File summaries, reused when the file content hash is unchanged. */
+  summaries: Map<string, { hash: string; summary: string }>;
+  /** LLM-assigned commit types: clearAnalysis empties `commits`, so they are read first. */
+  commitTypes: Map<string, string>;
+  /** Embeddings by chunk text, for the same embedding model only. */
+  vectors: Map<string, Buffer>;
+  embeddingModel: string | null;
+}
+
+/**
+ * Embeddings of chunks whose text is unchanged are reused (same embedding model only), so
+ * re-analysis only embeds what changed. Vectors stored before the model was recorded are not
+ * reused: the model may have changed since, and reusing would record them as the current one.
+ * The first re-analysis after upgrading embeds them again, with the model recorded.
+ */
+function readPreviousAnalysis(db: DB, repoId: string, embeddings: EmbeddingProvider | null): PreviousAnalysis {
+  const summaries = new Map<string, { hash: string; summary: string }>();
   for (const r of db.prepare('SELECT path, summary, summary_hash FROM files WHERE repo_id=? AND summary_hash IS NOT NULL').all(repoId) as any[]) {
-    cached.set(r.path, { hash: r.summary_hash, summary: r.summary });
+    summaries.set(r.path, { hash: r.summary_hash, summary: r.summary });
   }
-
-  progress('index', 'Building search index', 0);
-  // clearAnalysis empties `commits`, so keep the LLM-assigned commit types for indexHistory first.
-  const previousCommitTypes = llmCommitTypes(db, repoId);
-  // Embeddings of chunks whose text is unchanged are reused (same embedding model only), so
-  // re-analysis only embeds what changed. Vectors stored before the model was recorded are not
-  // reused: the model may have changed since, and reusing would record them as the current one.
-  // The first re-analysis after upgrading embeds them again, with the model recorded.
+  const commitTypes = llmCommitTypes(db, repoId);
   const embeddingModel = embeddings ? `${embeddings.name}:${embeddings.model}` : null;
-  const chunkKey = (p: string, content: string) => crypto.createHash('sha1').update(`${p}\n${content}`).digest('hex');
-  const previousVectors = new Map<string, Buffer>();
+  const vectors = new Map<string, Buffer>();
   if (embeddingModel) {
     for (const r of db
       .prepare('SELECT path, content, embedding FROM chunks WHERE repo_id=? AND embedding IS NOT NULL AND embedding_model=?')
       .iterate(repoId, embeddingModel) as Iterable<{ path: string; content: string; embedding: Buffer }>) {
-      previousVectors.set(chunkKey(r.path, r.content), r.embedding);
+      vectors.set(chunkKey(r.path, r.content), r.embedding);
     }
   }
-  clearAnalysis(db, repoId);
-  const insFile = db.prepare(
-    `INSERT INTO files (repo_id, path, lang, size, hash, lines, meta) VALUES (?, ?, ?, ?, ?, ?, ?)
-     ON CONFLICT(repo_id, path) DO UPDATE SET lang=excluded.lang, size=excluded.size, hash=excluded.hash, lines=excluded.lines, meta=excluded.meta`,
-  );
-  const insEdge = db.prepare('INSERT OR IGNORE INTO file_edges (repo_id, src, dst, kind, line) VALUES (?, ?, ?, ?, ?)');
-  const insSym = db.prepare('INSERT INTO symbols (repo_id, path, name, kind, line, exported, end_line, parent, signature) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
-  const insRef = db.prepare(
-    'INSERT INTO refs (repo_id, name, path, line, kind, from_symbol, target_path, target_line, confidence, from_line, target_symbol) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-  );
-  const insChunk = db.prepare(
-    'INSERT INTO chunks (repo_id, path, start_line, end_line, content, embedding, embedding_model, searchable) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-  );
+  return { summaries, commitTypes, vectors, embeddingModel };
+}
+
+/** What storing the search index found out, for the log, the progress message and embedding. */
+interface IndexStats {
   /** Chunks to embed: new or changed text in fully indexed files. */
-  const chunkIds: { id: number; text: string }[] = [];
-  let reusedVectors = 0;
-  const skipped = new Map<SkipReason, number>();
-  const catalogFolders = translationFolders(files.map((f) => f.path));
-  let keywordOnly = 0;
+  toEmbed: { id: number; text: string }[];
+  reusedVectors: number;
+  skipped: Map<SkipReason, number>;
+  keywordOnly: number;
+}
+
+function prepareIndexStatements(db: DB) {
+  return {
+    file: db.prepare(
+      `INSERT INTO files (repo_id, path, lang, size, hash, lines, meta) VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(repo_id, path) DO UPDATE SET lang=excluded.lang, size=excluded.size, hash=excluded.hash, lines=excluded.lines, meta=excluded.meta`,
+    ),
+    edge: db.prepare('INSERT OR IGNORE INTO file_edges (repo_id, src, dst, kind, line) VALUES (?, ?, ?, ?, ?)'),
+    symbol: db.prepare('INSERT INTO symbols (repo_id, path, name, kind, line, exported, end_line, parent, signature) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'),
+    ref: db.prepare(
+      'INSERT INTO refs (repo_id, name, path, line, kind, from_symbol, target_path, target_line, confidence, from_line, target_symbol) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    ),
+    chunk: db.prepare(
+      'INSERT INTO chunks (repo_id, path, start_line, end_line, content, embedding, embedding_model, searchable) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+    ),
+  };
+}
+
+/** What storing the files shares: statements, the previous analysis to reuse, and the running stats. */
+interface IndexWriter {
+  stmts: ReturnType<typeof prepareIndexStatements>;
+  repoId: string;
+  previous: PreviousAnalysis;
+  catalogFolders: Set<string>;
+  stats: IndexStats;
+}
+
+/** Store one file with its symbols and chunks. */
+function storeFile(w: IndexWriter, f: ScannedFile, fx: FileFacts, module: string | undefined) {
+  const { stmts, repoId, catalogFolders, stats } = w;
+  const meta = { routes: fx.routes, security: fx.security, infra: fx.infra, env: fx.envVars, isEntry: fx.isEntry, isTest: fx.isTest, module };
+  stmts.file.run(repoId, f.path, f.lang, f.size, f.hash, f.lines, JSON.stringify(meta));
+  for (const s of fx.symbols)
+    stmts.symbol.run(repoId, f.path, s.name, s.kind, s.line, s.exported ? 1 : 0, s.endLine ?? s.line, s.parent ?? null, s.signature ?? null);
+  // Snapshots, other-language translations and generated or data files stay out of search;
+  // tests are searchable by keyword but not embedded.
+  // Left-out files are still stored (not searchable) so they can be read, grepped and exported.
+  const { level, reason } = indexLevel(f.path, f.content, fx.isTest, catalogFolders);
+  if (level === 'skip') stats.skipped.set(reason!, (stats.skipped.get(reason!) ?? 0) + 1);
+  if (level === 'keyword') stats.keywordOnly++;
+  storeChunks(w, f, level);
+}
+
+function storeChunks(w: IndexWriter, f: ScannedFile, level: IndexLevel) {
+  const { stmts, repoId, previous, stats } = w;
+  for (const c of chunkFile(f.path, f.content)) {
+    const reuse = level === 'full' && previous.embeddingModel ? previous.vectors.get(chunkKey(c.path, c.content)) : undefined;
+    const info = stmts.chunk.run(
+      repoId,
+      c.path,
+      c.startLine,
+      c.endLine,
+      c.content,
+      reuse ?? null,
+      reuse ? previous.embeddingModel : null,
+      level === 'skip' ? 0 : 1,
+    );
+    if (reuse) stats.reusedVectors++;
+    else if (level === 'full') stats.toEmbed.push({ id: Number(info.lastInsertRowid), text: `${c.path}\n${c.content}` });
+  }
+}
+
+/** Replace the stored files, symbols, chunks, import edges and references with this analysis. */
+function storeIndex(db: DB, repoId: string, parsed: ParsedRepo, fileToModule: Map<string, string>, previous: PreviousAnalysis): IndexStats {
+  const { files, facts, graph, refs } = parsed;
+  clearAnalysis(db, repoId);
+  const stmts = prepareIndexStatements(db);
+  const stats: IndexStats = { toEmbed: [], reusedVectors: 0, skipped: new Map(), keywordOnly: 0 };
+  const writer: IndexWriter = { stmts, repoId, previous, catalogFolders: translationFolders(files.map((f) => f.path)), stats };
   db.transaction(() => {
     const present = new Set(files.map((f) => f.path));
     for (const r of db.prepare('SELECT path FROM files WHERE repo_id=?').all(repoId) as { path: string }[]) {
       if (!present.has(r.path)) db.prepare('DELETE FROM files WHERE repo_id=? AND path=?').run(repoId, r.path);
     }
-    for (const f of files) {
-      const fx = facts.get(f.path)!;
-      const meta = {
-        routes: fx.routes,
-        security: fx.security,
-        infra: fx.infra,
-        env: fx.envVars,
-        isEntry: fx.isEntry,
-        isTest: fx.isTest,
-        module: fileToModule.get(f.path),
-      };
-      insFile.run(repoId, f.path, f.lang, f.size, f.hash, f.lines, JSON.stringify(meta));
-      for (const s of fx.symbols)
-        insSym.run(repoId, f.path, s.name, s.kind, s.line, s.exported ? 1 : 0, s.endLine ?? s.line, s.parent ?? null, s.signature ?? null);
-      // Snapshots, other-language translations and generated or data files stay out of search;
-      // tests are searchable by keyword but not embedded.
-      // Left-out files are still stored (not searchable) so they can be read, grepped and exported.
-      const { level, reason } = indexLevel(f.path, f.content, fx.isTest, catalogFolders);
-      if (level === 'skip') skipped.set(reason!, (skipped.get(reason!) ?? 0) + 1);
-      if (level === 'keyword') keywordOnly++;
-      for (const c of chunkFile(f.path, f.content)) {
-        const reuse = level === 'full' && embeddingModel ? previousVectors.get(chunkKey(c.path, c.content)) : undefined;
-        const info = insChunk.run(repoId, c.path, c.startLine, c.endLine, c.content, reuse ?? null, reuse ? embeddingModel : null, level === 'skip' ? 0 : 1);
-        if (reuse) reusedVectors++;
-        else if (level === 'full') chunkIds.push({ id: Number(info.lastInsertRowid), text: `${c.path}\n${c.content}` });
-      }
-    }
-    for (const e of graph.edges) insEdge.run(repoId, e.from, e.to, e.kind, e.line);
+    for (const f of files) storeFile(writer, f, facts.get(f.path)!, fileToModule.get(f.path));
+    for (const e of graph.edges) stmts.edge.run(repoId, e.from, e.to, e.kind, e.line);
     for (const r of refs)
-      insRef.run(repoId, r.name, r.path, r.line, r.kind, r.fromSymbol, r.targetPath, r.targetLine, r.confidence, r.fromLine, r.targetSymbol);
-    for (const [f, pkgs] of graph.external) for (const p of pkgs) insEdge.run(repoId, f, `pkg:${p}`, 'package', null);
+      stmts.ref.run(repoId, r.name, r.path, r.line, r.kind, r.fromSymbol, r.targetPath, r.targetLine, r.confidence, r.fromLine, r.targetSymbol);
+    for (const [f, pkgs] of graph.external) for (const p of pkgs) stmts.edge.run(repoId, f, `pkg:${p}`, 'package', null);
   })();
-  saveStaticFindings(db, repoId, staticResult.findings, staticResult.runs);
-  saveRefactorReport(db, repoId, refactor);
+  return stats;
+}
 
+function reportIndexed(stats: IndexStats, fileCount: number, willEmbed: boolean, progress: Progress) {
+  const { skipped } = stats;
   const skippedTotal = [...skipped.values()].reduce((a, b) => a + b, 0);
   log('info', 'analysis.index', {
-    files: files.length,
-    keywordOnly,
+    files: fileCount,
+    keywordOnly: stats.keywordOnly,
     skipped: Object.fromEntries(skipped),
-    reusedVectors,
-    toEmbed: embeddings ? chunkIds.length : 0,
+    reusedVectors: stats.reusedVectors,
+    toEmbed: willEmbed ? stats.toEmbed.length : 0,
   });
   progress(
     'index',
-    `Indexed ${files.length - skippedTotal} files${skippedTotal ? `; left out ${skippedTotal} (${[...skipped].map(([r, n]) => `${n} ${SKIP_LABEL[r]}`).join(', ')})` : ''}`,
+    `Indexed ${fileCount - skippedTotal} files${skippedTotal ? `; left out ${skippedTotal} (${[...skipped].map(([r, n]) => `${n} ${SKIP_LABEL[r]}`).join(', ')})` : ''}`,
     0.5,
   );
-  if (embeddings && chunkIds.length) {
-    progress('embed', `Embedding ${chunkIds.length} new or changed chunks${reusedVectors ? ` (${reusedVectors} reused)` : ''}`, 0.5);
-    try {
-      const upd = db.prepare('UPDATE chunks SET embedding=?, embedding_model=? WHERE id=?');
-      for (let i = 0; i < chunkIds.length; i += 256) {
-        const slice = chunkIds.slice(i, i + 256);
-        const vecs = await embeddings.embed(slice.map((c) => c.text));
-        db.transaction(() => slice.forEach((c, j) => upd.run(Buffer.from(vecs[j].buffer), embeddingModel, c.id)))();
-        progress(
-          'embed',
-          `Embedded ${Math.min(i + 256, chunkIds.length)}/${chunkIds.length} chunks`,
-          0.5 + 0.5 * (Math.min(i + 256, chunkIds.length) / chunkIds.length),
-        );
-      }
-    } catch (err) {
-      log('warn', 'analysis.embeddings.failed', errorDetails(err));
-      warn(`Embeddings failed (${(err as Error).message}); keyword search only`);
-    }
-  }
+}
 
-  if (history) {
-    progress('history', 'Indexing git history', 0);
-    try {
-      const { commits } = await indexHistory(db, repoId, dir, history, config.ingest.historyIndexCommits, previousCommitTypes);
-      storeFileHistorySummaries(db, repoId);
-      progress('history', `Indexed ${commits} commits`, 1);
-    } catch (err) {
-      log('warn', 'analysis.history.failed', errorDetails(err));
-      warn(`History indexing failed: ${(err as Error).message}`);
+/** Embed the new or changed chunks in batches. A failure leaves keyword search only. */
+async function embedChunks(db: DB, embeddings: EmbeddingProvider, model: string | null, stats: IndexStats, progress: Progress, warn: Warn) {
+  const { toEmbed, reusedVectors } = stats;
+  progress('embed', `Embedding ${toEmbed.length} new or changed chunks${reusedVectors ? ` (${reusedVectors} reused)` : ''}`, 0.5);
+  try {
+    const upd = db.prepare('UPDATE chunks SET embedding=?, embedding_model=? WHERE id=?');
+    for (let i = 0; i < toEmbed.length; i += 256) {
+      const slice = toEmbed.slice(i, i + 256);
+      const vecs = await embeddings.embed(slice.map((c) => c.text));
+      db.transaction(() => slice.forEach((c, j) => upd.run(Buffer.from(vecs[j].buffer), model, c.id)))();
+      progress(
+        'embed',
+        `Embedded ${Math.min(i + 256, toEmbed.length)}/${toEmbed.length} chunks`,
+        0.5 + 0.5 * (Math.min(i + 256, toEmbed.length) / toEmbed.length),
+      );
     }
+  } catch (err) {
+    log('warn', 'analysis.embeddings.failed', errorDetails(err));
+    warn(`Embeddings failed (${(err as Error).message}); keyword search only`);
   }
-  ctx.history = repoHistorySummary(db, repoId);
+}
+
+async function indexHistoryStage(db: DB, repoId: string, dir: string, history: HistoryInfo, commitTypes: Map<string, string>, progress: Progress, warn: Warn) {
+  progress('history', 'Indexing git history', 0);
+  try {
+    const { commits } = await indexHistory(db, repoId, dir, history, config.ingest.historyIndexCommits, commitTypes);
+    storeFileHistorySummaries(db, repoId);
+    progress('history', `Indexed ${commits} commits`, 1);
+  } catch (err) {
+    log('warn', 'analysis.history.failed', errorDetails(err));
+    warn(`History indexing failed: ${(err as Error).message}`);
+  }
+}
+
+/** Per-file summaries (reusing unchanged ones), with commit types for unmatched messages alongside. */
+async function summarizeStage(db: DB, repoId: string, ctx: RepoContext, previous: PreviousAnalysis, progress: Progress, warn: Warn) {
   progress('summarize', 'Summarizing key files', 0);
   ctx.progress = (m, p) => progress('summarize', m, p);
-  // Commit types for messages the rules could not classify run alongside the summaries.
   const [fromModel] = await Promise.all([
-    summarizeFiles(ctx, { max: config.ingest.maxLlmFiles, concurrency: config.llm.concurrency, cached }),
-    classifyCommits(db, llm, repoId, { concurrency: config.llm.concurrency, warn }).catch((err) => {
+    summarizeFiles(ctx, { max: config.ingest.maxLlmFiles, concurrency: config.llm.concurrency, cached: previous.summaries }),
+    classifyCommits(db, ctx.llm, repoId, { concurrency: config.llm.concurrency, warn }).catch((err) => {
       log('warn', 'analysis.commit_types.failed', errorDetails(err));
       return 0;
     }),
   ]);
   const updSummary = db.prepare('UPDATE files SET summary=?, summary_hash=? WHERE repo_id=? AND path=?');
   db.transaction(() => {
-    for (const f of files) {
+    for (const f of ctx.files) {
       const s = ctx.summaries.get(f.path) ?? null;
       updSummary.run(s, fromModel.has(f.path) ? f.hash : null, repoId, f.path);
     }
   })();
+}
 
+/** The static diagram with readable labels, then the insights and suggested questions; saves all of it. */
+async function architectureStage(db: DB, repoId: string, ctx: RepoContext, progress: Progress): Promise<Architecture> {
   ctx.repo = { stats: repoStats(db, repoId), recent: listCommits(db, repoId, { limit: 40 }).commits };
   const { architecture: staticArch, owner: fileComp } = staticArchitecture(ctx);
   // Readable labels for the static components (names and structure stay as found in the code).
@@ -518,27 +581,84 @@ export async function analyzeDirectory(
   db.transaction(() => {
     for (const [p, c] of fileComp) updMeta.run(c, repoId, p);
   })();
+  return arch;
+}
+
+/** The full codebase review. It never throws: a failure becomes a warning. */
+async function backgroundReview(db: DB, llm: LLMProvider, embeddings: EmbeddingProvider | null, repoId: string, progress: Progress, warn: Warn) {
+  progress('review', 'Reviewing the codebase in the background', 0);
+  let steps = 0;
+  try {
+    // Registered like a user-started review, so the Review tab can follow it live. If a full review
+    // is still running (startReview would hand that run back instead of starting one), wait for it
+    // to finish so this review covers the code just analyzed, not the version that run started from.
+    await waitForReview(repoId, null);
+    const run = startReview(db, llm, embeddings, repoId, null, (w) => warn(`Code review: ${w}`));
+    run.listeners.add((e) => {
+      if (e.type === 'step' && e.step.status === 'running') progress('review', `Reviewing: ${e.step.label}`, Math.min(0.95, ++steps / 24));
+      if (e.type === 'error') warn(`Code review failed: ${e.message}`);
+    });
+    await run.done;
+  } catch (err) {
+    log('warn', 'analysis.review.failed', errorDetails(err));
+    warn(`Code review failed: ${(err as Error).message}`);
+  }
+}
+
+interface IndexInputs {
+  parsed: ParsedRepo;
+  ctx: RepoContext;
+  staticResult: Awaited<ReturnType<typeof runStaticStage>>['staticResult'];
+  refactor: Awaited<ReturnType<typeof runStaticStage>>['refactor'];
+  embeddings: EmbeddingProvider | null;
+  history: HistoryInfo | null;
+}
+
+/** Store the search index, static findings and refactoring scores, then embed chunks and index git history. */
+async function indexStage(db: DB, repoId: string, dir: string, inputs: IndexInputs, progress: Progress, warn: Warn): Promise<PreviousAnalysis> {
+  const { parsed, ctx, staticResult, refactor, embeddings, history } = inputs;
+  progress('index', 'Building search index', 0);
+  const previous = readPreviousAnalysis(db, repoId, embeddings);
+  const stats = storeIndex(db, repoId, parsed, ctx.fileToModule, previous);
+  saveStaticFindings(db, repoId, staticResult.findings, staticResult.runs);
+  saveRefactorReport(db, repoId, refactor);
+  reportIndexed(stats, parsed.files.length, Boolean(embeddings), progress);
+  if (embeddings && stats.toEmbed.length) await embedChunks(db, embeddings, previous.embeddingModel, stats, progress, warn);
+  if (history) await indexHistoryStage(db, repoId, dir, history, previous.commitTypes, progress, warn);
+  return previous;
+}
+
+/** Run static ingestion + LLM analysis over a checked-out directory and persist everything. */
+export async function analyzeDirectory(
+  db: DB,
+  llm: LLMProvider,
+  embeddings: EmbeddingProvider | null,
+  repoId: string,
+  dir: string,
+  reportProgress: (stage: string, message: string, fraction: number) => void,
+  warn: Warn = () => undefined,
+  history: HistoryInfo | null = null,
+  onResultsReady: () => void = () => undefined,
+  /**
+   * When given, the background code review is handed over here instead of awaited, so the caller
+   * (the job queue) can move on while it runs. Without it, analyzeDirectory waits for the review.
+   */
+  onReviewStarted?: (review: Promise<void>) => void,
+): Promise<{ architecture: Architecture }> {
+  const progress: Progress = (stage, message, fraction = 0) => reportProgress(stage, message, analysisProgress(stage, fraction));
+  const repo = db.prepare('SELECT name FROM repos WHERE id=?').get(repoId) as { name: string };
+  const parsed = await parseRepo(dir, progress, warn);
+  const ctx = buildRepoContext(repo.name, parsed, llm, warn);
+  const { staticResult, refactor } = await runStaticStage(dir, ctx, progress, warn);
+
+  const previous = await indexStage(db, repoId, dir, { parsed, ctx, staticResult, refactor, embeddings, history }, progress, warn);
+
+  ctx.history = repoHistorySummary(db, repoId);
+  await summarizeStage(db, repoId, ctx, previous, progress, warn);
+  const arch = await architectureStage(db, repoId, ctx, progress);
 
   onResultsReady();
-  progress('review', 'Reviewing the codebase in the background', 0);
-  const review = (async () => {
-    let steps = 0;
-    try {
-      // Registered like a user-started review, so the Review tab can follow it live. If a full review
-      // is still running (startReview would hand that run back instead of starting one), wait for it
-      // to finish so this review covers the code just analyzed, not the version that run started from.
-      await waitForReview(repoId, null);
-      const run = startReview(db, llm, embeddings, repoId, null, (w) => warn(`Code review: ${w}`));
-      run.listeners.add((e) => {
-        if (e.type === 'step' && e.step.status === 'running') progress('review', `Reviewing: ${e.step.label}`, Math.min(0.95, ++steps / 24));
-        if (e.type === 'error') warn(`Code review failed: ${e.message}`);
-      });
-      await run.done;
-    } catch (err) {
-      log('warn', 'analysis.review.failed', errorDetails(err));
-      warn(`Code review failed: ${(err as Error).message}`);
-    }
-  })();
+  const review = backgroundReview(db, llm, embeddings, repoId, progress, warn);
   if (onReviewStarted) onReviewStarted(review);
   else await review;
   return { architecture: arch };

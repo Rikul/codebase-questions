@@ -304,85 +304,118 @@ export function isEntryPath(p: string, content: string): boolean {
   return /if\s+__name__\s*==\s*['"]__main__['"]|^func main\(\)|^\s*fn main\(\)|public static void main\(|\.listen\(\s*\w*\s*(?:,|\))/m.test(content);
 }
 
+const MAX_PARSE_CHARS = 300_000;
+const MAX_SIGNAL_LINE = 2000;
+const NON_CODE_LANGS = new Set(['markdown', 'mdx', 'text', 'rst', 'html', 'css', 'scss', 'less', 'json', 'jsonc', 'xml']);
+/** Words that look like definitions to the symbol patterns but are keywords. */
+const NOT_SYMBOL_NAMES = new Set(['if', 'for', 'while', 'switch', 'catch', 'return', 'new', 'constructor', 'function', 'else', 'do', 'try']);
+
 export function parseFile(p: string, lang: string | null, content: string): FileFacts {
   const fam = langFamily(lang);
   const facts: FileFacts = { imports: [], symbols: [], routes: [], envVars: [], security: [], infra: [], httpCalls: [], isEntry: false, isTest: isTestPath(p) };
-  const text = content.length > 300_000 ? content.slice(0, 300_000) : content;
+  const text = content.length > MAX_PARSE_CHARS ? content.slice(0, MAX_PARSE_CHARS) : content;
 
   if (fam) {
-    for (const re of IMPORT_PATTERNS[fam]) {
-      allMatches(text, re, (m, line) => {
-        const spec = m[1];
-        if (fam === 'python' && !spec.startsWith('.') && spec.includes(',')) {
-          for (const s of spec.split(',')) facts.imports.push({ spec: s.trim(), line });
-        } else facts.imports.push({ spec, line });
-      });
-    }
-    if (fam === 'go') {
-      // Only keep import-looking strings from import blocks.
-      const block = text.match(/import\s*\(([\s\S]*?)\)/);
-      facts.imports = facts.imports.filter((i) => !block || block[1].includes(`"${i.spec}"`) || /^[ \t]*import\s+"/m.test(text));
-    }
+    facts.imports = findImports(text, fam);
     const symFam = SYMBOL_PATTERNS[fam] ? fam : lang && SYMBOL_PATTERNS[lang] ? lang : null;
-    if (symFam) {
-      for (const { re, kind } of SYMBOL_PATTERNS[symFam]) {
-        allMatches(text, re, (m, line) => {
-          const name = m[2];
-          if (!name || ['if', 'for', 'while', 'switch', 'catch', 'return', 'new', 'constructor', 'function', 'else', 'do', 'try'].includes(name)) return;
-          let exported = Boolean(m[1]);
-          if (fam === 'go') exported = /^[A-Z]/.test(name);
-          if (fam === 'python') exported = !name.startsWith('_');
-          facts.symbols.push({ name, kind, line, exported });
-        });
-      }
-      facts.symbols = computeRanges(text.split('\n'), facts.symbols, fam);
-    }
+    if (symFam) facts.symbols = findSymbols(text, fam, symFam);
   }
 
-  const codeLike = !['markdown', 'mdx', 'text', 'rst', 'html', 'css', 'scss', 'less', 'json', 'jsonc', 'xml'].includes(lang ?? '') && lang !== null;
-  if (!codeLike) {
-    // Docs and data files: keep imports/symbols only (none), skip runtime signals.
-    facts.isEntry = false;
-    return facts;
-  }
+  // Docs and data files: keep imports/symbols only (none), skip runtime signals.
+  if (!isCodeLang(lang)) return facts;
+
   // Examples in comments are not routes or API calls.
   const comments = commentSpans(text, lang);
+  facts.routes = findRoutes(p, text, comments);
+  if ((fam === 'js' || fam === 'python') && !facts.isTest) facts.httpCalls = findHttpCalls(text, comments, facts.routes);
+  linkRouteSymbols(p, lang, text, facts);
+  for (const re of ENV_PATTERNS) allMatches(text, re, (m, line) => facts.envVars.push({ kind: 'env', detail: m[1], line }));
+
+  const { security, infra } = findLineSignals(text);
+  // Keep the signal lists bounded.
+  facts.security = security.slice(0, 40);
+  facts.infra = dedupeBy(infra, (s) => s.kind).slice(0, 20);
+  facts.envVars = dedupeBy(facts.envVars, (s) => s.detail);
+  facts.isEntry = isEntryPath(p, text);
+  return facts;
+}
+
+function isCodeLang(lang: string | null): boolean {
+  return lang !== null && !NON_CODE_LANGS.has(lang);
+}
+
+function findImports(text: string, fam: string): ImportRef[] {
+  let imports: ImportRef[] = [];
+  for (const re of IMPORT_PATTERNS[fam]) {
+    allMatches(text, re, (m, line) => {
+      const spec = m[1];
+      if (fam === 'python' && !spec.startsWith('.') && spec.includes(',')) {
+        for (const s of spec.split(',')) imports.push({ spec: s.trim(), line });
+      } else imports.push({ spec, line });
+    });
+  }
+  if (fam === 'go') {
+    // Only keep import-looking strings from import blocks.
+    const block = text.match(/import\s*\(([\s\S]*?)\)/);
+    imports = imports.filter((i) => !block || block[1].includes(`"${i.spec}"`) || /^[ \t]*import\s+"/m.test(text));
+  }
+  return imports;
+}
+
+function findSymbols(text: string, fam: string, symFam: string): SymbolRef[] {
+  const symbols: SymbolRef[] = [];
+  for (const { re, kind } of SYMBOL_PATTERNS[symFam]) {
+    allMatches(text, re, (m, line) => {
+      const name = m[2];
+      if (!name || NOT_SYMBOL_NAMES.has(name)) return;
+      let exported = Boolean(m[1]);
+      if (fam === 'go') exported = /^[A-Z]/.test(name);
+      if (fam === 'python') exported = !name.startsWith('_');
+      symbols.push({ name, kind, line, exported });
+    });
+  }
+  return computeRanges(text.split('\n'), symbols, fam);
+}
+
+function findRoutes(p: string, text: string, comments: [number, number][]): RouteRef[] {
+  const routes: RouteRef[] = [];
   for (const re of ROUTE_PATTERNS) {
     allMatches(text, re, (m, line) => {
       if (inSpans(comments, m.index)) return;
       const [method, route] = m[2] !== undefined ? [m[1], m[2]] : ['ANY', m[1]];
       if (method.toLowerCase() === 'use' && !String(route).startsWith('/')) return;
       if (!route && !/^(GET|POST|PUT|PATCH|DELETE)$/.test(method)) return;
-      facts.routes.push({ method: method.toUpperCase(), path: route || `/${p.replace(/\/route\.\w+$/, '')}`, line });
+      routes.push({ method: method.toUpperCase(), path: route || `/${p.replace(/\/route\.\w+$/, '')}`, line });
     });
   }
-  if ((fam === 'js' || fam === 'python') && !facts.isTest) {
-    const routeLines = new Set(facts.routes.map((r) => r.line));
-    allMatches(text, HTTP_CALL, (m, line) => {
-      if (routeLines.has(line) || NOT_HTTP_CALLEE.test(m[1]) || ASSET_PATH.test(m[3])) return;
-      if (inSpans(comments, m.index)) return;
-      facts.httpCalls.push({ path: m[3].replace(/^(?:\$?\{[^}]*\})/, ''), line });
-    });
-  }
-  linkRouteSymbols(p, lang, text, facts);
-  for (const re of ENV_PATTERNS) allMatches(text, re, (m, line) => facts.envVars.push({ kind: 'env', detail: m[1], line }));
+  return routes;
+}
 
-  const lines = text.split('\n');
-  lines.forEach((l, i) => {
-    if (l.length > 2000) return;
+function findHttpCalls(text: string, comments: [number, number][], routes: RouteRef[]): { path: string; line: number }[] {
+  const calls: { path: string; line: number }[] = [];
+  const routeLines = new Set(routes.map((r) => r.line));
+  allMatches(text, HTTP_CALL, (m, line) => {
+    if (routeLines.has(line) || NOT_HTTP_CALLEE.test(m[1]) || ASSET_PATH.test(m[3])) return;
+    if (inSpans(comments, m.index)) return;
+    calls.push({ path: m[3].replace(/^(?:\$?\{[^}]*\})/, ''), line });
+  });
+  return calls;
+}
+
+/** Security and infrastructure patterns, matched one line at a time. */
+function findLineSignals(text: string): { security: SignalRef[]; infra: SignalRef[] } {
+  const security: SignalRef[] = [];
+  const infra: SignalRef[] = [];
+  text.split('\n').forEach((l, i) => {
+    if (l.length > MAX_SIGNAL_LINE) return;
     for (const { kind, re } of SECURITY_PATTERNS) {
-      if (re.test(l)) facts.security.push({ kind, detail: l.trim().slice(0, 200), line: i + 1 });
+      if (re.test(l)) security.push({ kind, detail: l.trim().slice(0, 200), line: i + 1 });
     }
     for (const { kind, re } of INFRA_PATTERNS) {
-      if (re.test(l)) facts.infra.push({ kind, detail: l.trim().slice(0, 160), line: i + 1 });
+      if (re.test(l)) infra.push({ kind, detail: l.trim().slice(0, 160), line: i + 1 });
     }
   });
-  // Keep the signal lists bounded.
-  facts.security = facts.security.slice(0, 40);
-  facts.infra = dedupeBy(facts.infra, (s) => s.kind).slice(0, 20);
-  facts.envVars = dedupeBy(facts.envVars, (s) => s.detail);
-  facts.isEntry = isEntryPath(p, text);
-  return facts;
+  return { security, infra };
 }
 
 /**

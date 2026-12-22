@@ -1,0 +1,1915 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`repoTools catalog > keeps each tool description and input schema 1`] = `
+[
+  {
+    "description": "Read a file (or a line range) with line numbers. At most 400 lines per call; request ranges for large files.",
+    "hasLabel": true,
+    "name": "read_file",
+    "schema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "end_line": {
+          "type": "integer",
+        },
+        "path": {
+          "type": "string",
+        },
+        "start_line": {
+          "type": "integer",
+        },
+      },
+      "required": [
+        "path",
+      ],
+      "type": "object",
+    },
+  },
+  {
+    "description": "List files and subdirectories under a directory ("" for the root), with file summaries.",
+    "hasLabel": true,
+    "name": "list_dir",
+    "schema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "default": "",
+          "type": "string",
+        },
+      },
+      "type": "object",
+    },
+  },
+  {
+    "description": "Semantic/keyword search over the codebase. Returns the most relevant code chunks with line ranges.",
+    "hasLabel": true,
+    "name": "search_code",
+    "schema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "limit": {
+          "maximum": 12,
+          "type": "integer",
+        },
+        "path_prefix": {
+          "type": "string",
+        },
+        "query": {
+          "type": "string",
+        },
+      },
+      "required": [
+        "query",
+      ],
+      "type": "object",
+    },
+  },
+  {
+    "description": "Regex search across all files (line-level). Good for finding string literals, topic names, config keys, or exact identifiers.",
+    "hasLabel": true,
+    "name": "grep",
+    "schema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "case_sensitive": {
+          "type": "boolean",
+        },
+        "path_prefix": {
+          "type": "string",
+        },
+        "pattern": {
+          "type": "string",
+        },
+      },
+      "required": [
+        "pattern",
+      ],
+      "type": "object",
+    },
+  },
+  {
+    "description": "Metadata for a file: summary, component, entry/test flags, HTTP routes, env vars, security signals, imports and importers.",
+    "hasLabel": true,
+    "name": "file_info",
+    "schema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "type": "string",
+        },
+      },
+      "required": [
+        "path",
+      ],
+      "type": "object",
+    },
+  },
+  {
+    "description": "Functions, classes, methods, variables and route handlers defined in a file, with line ranges and signatures.",
+    "hasLabel": true,
+    "name": "list_symbols",
+    "schema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "type": "string",
+        },
+      },
+      "required": [
+        "path",
+      ],
+      "type": "object",
+    },
+  },
+  {
+    "description": "Find where a name (function, class, variable) is defined in the repository.",
+    "hasLabel": true,
+    "name": "find_definition",
+    "schema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+        },
+      },
+      "required": [
+        "name",
+      ],
+      "type": "object",
+    },
+  },
+  {
+    "description": "Every resolved use of a definition across the repo (calls, references, imports excluded), with the enclosing function at each site and how it was resolved (typed = type checker; import/member/local = through imports, receivers or the same file; name-only = a guess by name). Pass path (the defining file) to get exactly the uses of that definition, including under aliased imports.",
+    "hasLabel": true,
+    "name": "find_references",
+    "schema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+        },
+        "path": {
+          "type": "string",
+        },
+      },
+      "required": [
+        "name",
+      ],
+      "type": "object",
+    },
+  },
+  {
+    "description": "Jump from a use of a name (file, line, name as written there) to the definition it resolves to, with the definition's code. Resolution is static: the TypeScript type checker for JS/TS, import bindings and receivers for other languages.",
+    "hasLabel": true,
+    "name": "go_to_definition",
+    "schema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "line": {
+          "type": "integer",
+        },
+        "name": {
+          "type": "string",
+        },
+        "path": {
+          "type": "string",
+        },
+      },
+      "required": [
+        "path",
+        "line",
+        "name",
+      ],
+      "type": "object",
+    },
+  },
+  {
+    "description": "The static call graph around a function/method/class/route handler: its callers (who calls it, and who calls them) or its callees (what it calls, recursively), as an indented tree with file:line for every call site. Edges are resolved by the parsers and type checker; non-"typed" edges show their confidence (name-only is a guess by name). Pass a route like "GET /users/:id" as name to start from its handler.",
+    "hasLabel": true,
+    "name": "call_graph",
+    "schema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "depth": {
+          "description": "Levels to follow (default 2)",
+          "maximum": 5,
+          "minimum": 1,
+          "type": "integer",
+        },
+        "direction": {
+          "enum": [
+            "callers",
+            "callees",
+          ],
+          "type": "string",
+        },
+        "name": {
+          "description": "Symbol name ("fn", "Class.method") or a route ("POST /charge")",
+          "type": "string",
+        },
+        "path": {
+          "description": "File that defines it, when the name is ambiguous",
+          "type": "string",
+        },
+      },
+      "required": [
+        "name",
+        "direction",
+      ],
+      "type": "object",
+    },
+  },
+  {
+    "description": "How execution reaches a symbol: call chains from route handlers or entry points (or from a symbol you name) down to it, each hop with its call site. Use it for "when does X run?", "which endpoints reach X?", and to check whether untrusted input can reach a sink.",
+    "hasLabel": true,
+    "name": "call_paths",
+    "schema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "from_name": {
+          "description": "Only chains starting at this symbol or route",
+          "type": "string",
+        },
+        "from_path": {
+          "type": "string",
+        },
+        "name": {
+          "description": "The symbol to reach ("fn", "Class.method")",
+          "type": "string",
+        },
+        "path": {
+          "type": "string",
+        },
+      },
+      "required": [
+        "name",
+      ],
+      "type": "object",
+    },
+  },
+  {
+    "description": "What happens when a route handler, entry point or function runs: its calls followed downstream (depth levels), with the side effects seen along the way: package calls (database, HTTP, queues...), environment variables, security-relevant patterns and static analysis findings. Use it to explain a request/data flow end to end.",
+    "hasLabel": true,
+    "name": "trace_flow",
+    "schema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "depth": {
+          "description": "Levels to follow (default 3)",
+          "maximum": 6,
+          "minimum": 1,
+          "type": "integer",
+        },
+        "name": {
+          "description": "A route ("GET /users/:id"), or a symbol name",
+          "type": "string",
+        },
+        "path": {
+          "description": "The defining file; with no name, the file's top-level code",
+          "type": "string",
+        },
+      },
+      "type": "object",
+    },
+  },
+  {
+    "description": "Where execution starts: HTTP routes with the handler each resolves to, and entry-point files (servers, CLIs, workers). Start flows from these.",
+    "hasLabel": true,
+    "name": "list_entry_points",
+    "schema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {},
+      "type": "object",
+    },
+  },
+  {
+    "description": "How a file gets loaded: shortest import chains from entry points down to this file.",
+    "hasLabel": true,
+    "name": "importer_chain",
+    "schema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "type": "string",
+        },
+      },
+      "required": [
+        "path",
+      ],
+      "type": "object",
+    },
+  },
+  {
+    "description": "Git history of a file (follows renames): when and by whom it was created, last changed, authors, and the commit list with subjects.",
+    "hasLabel": true,
+    "name": "file_history",
+    "schema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "type": "string",
+        },
+      },
+      "required": [
+        "path",
+      ],
+      "type": "object",
+    },
+  },
+  {
+    "description": "Git history of a function/class/method (tracks its line range over time) or of lines start_line..end_line. Returns the introducing commit, each change with a diff excerpt, and authors.",
+    "hasLabel": true,
+    "name": "symbol_history",
+    "schema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "end_line": {
+          "type": "integer",
+        },
+        "name": {
+          "type": "string",
+        },
+        "path": {
+          "type": "string",
+        },
+        "start_line": {
+          "type": "integer",
+        },
+      },
+      "required": [
+        "path",
+      ],
+      "type": "object",
+    },
+  },
+  {
+    "description": "Who last changed each line of a range, and in which commit (git blame).",
+    "hasLabel": true,
+    "name": "blame",
+    "schema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "end_line": {
+          "type": "integer",
+        },
+        "path": {
+          "type": "string",
+        },
+        "start_line": {
+          "type": "integer",
+        },
+      },
+      "required": [
+        "path",
+        "start_line",
+        "end_line",
+      ],
+      "type": "object",
+    },
+  },
+  {
+    "description": "A commit: message, author, date, changed files, and its diff (optionally only for one path). Use to understand WHY something changed.",
+    "hasLabel": true,
+    "name": "commit_details",
+    "schema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "type": "string",
+        },
+        "sha": {
+          "type": "string",
+        },
+      },
+      "required": [
+        "sha",
+      ],
+      "type": "object",
+    },
+  },
+  {
+    "description": "Find commits that added/removed a term in code (pickaxe) or mention it in their message. Good for "when was X added/removed?".",
+    "hasLabel": true,
+    "name": "search_history",
+    "schema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "type": "string",
+        },
+        "term": {
+          "type": "string",
+        },
+      },
+      "required": [
+        "term",
+      ],
+      "type": "object",
+    },
+  },
+  {
+    "description": "List indexed commits, newest first, filtered by type (feat, fix, refactor, chore, docs, test, other), size in lines changed (min/max or buckets XS <10, S <50, M <250, L <1000, XL 1000+), author, a file or directory path, ISO date range, or text in the message. Returns the total and each commit with sha, date, author, type, lines added/deleted and files changed. Sort "newest" (default), "oldest" or "largest" (biggest changes first).",
+    "hasLabel": true,
+    "name": "list_commits",
+    "schema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "author": {
+          "type": "string",
+        },
+        "limit": {
+          "type": "integer",
+        },
+        "max_lines": {
+          "type": "integer",
+        },
+        "min_lines": {
+          "type": "integer",
+        },
+        "path": {
+          "type": "string",
+        },
+        "since": {
+          "type": "string",
+        },
+        "sizes": {
+          "items": {
+            "enum": [
+              "XS",
+              "S",
+              "M",
+              "L",
+              "XL",
+            ],
+            "type": "string",
+          },
+          "type": "array",
+        },
+        "sort": {
+          "enum": [
+            "newest",
+            "oldest",
+            "largest",
+          ],
+          "type": "string",
+        },
+        "text": {
+          "type": "string",
+        },
+        "types": {
+          "items": {
+            "enum": [
+              "feat",
+              "fix",
+              "refactor",
+              "chore",
+              "docs",
+              "test",
+              "other",
+            ],
+            "type": "string",
+          },
+          "type": "array",
+        },
+        "until": {
+          "type": "string",
+        },
+      },
+      "type": "object",
+    },
+  },
+  {
+    "description": "The component diagram as first shown (packages opened up to their modules): components with paths, parent and connections. Imports into widely used helper modules and edges implied by longer paths are left out.",
+    "hasLabel": true,
+    "name": "get_architecture",
+    "schema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {},
+      "type": "object",
+    },
+  },
+  {
+    "description": "Knowledge-base write-ups for a category: architecture, onboarding, security, api or repository (project history and activity).",
+    "hasLabel": true,
+    "name": "get_insights",
+    "schema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "category": {
+          "enum": [
+            "architecture",
+            "onboarding",
+            "security",
+            "api",
+            "repository",
+          ],
+          "type": "string",
+        },
+      },
+      "required": [
+        "category",
+      ],
+      "type": "object",
+    },
+  },
+  {
+    "description": "Findings from static analysis: the built-in regex patterns (tool "patterns", may be false positives) and, when installed, semgrep/opengrep (code rules), gitleaks (secrets, values redacted) and osv-scanner (known-vulnerable dependencies). Filter by file, directory, tool, kind or minimum severity. Also lists which tools ran.",
+    "hasLabel": true,
+    "name": "static_findings",
+    "schema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "enum": [
+            "bug",
+            "security",
+            "performance",
+            "reliability",
+            "maintainability",
+            "design",
+            "testing",
+          ],
+          "type": "string",
+        },
+        "limit": {
+          "maximum": 100,
+          "minimum": 1,
+          "type": "integer",
+        },
+        "min_severity": {
+          "enum": [
+            "critical",
+            "high",
+            "medium",
+            "low",
+            "info",
+          ],
+          "type": "string",
+        },
+        "path": {
+          "description": "A file, or a directory ending in /",
+          "type": "string",
+        },
+        "tool": {
+          "description": "patterns, semgrep, opengrep, gitleaks or osv-scanner",
+          "type": "string",
+        },
+      },
+      "type": "object",
+    },
+  },
+]
+`;
+
+exports[`repoTools catalog > keeps the output of each tool on the sample app 1`] = `
+{
+  "blame {"path":"src/index.ts","start_line":1,"end_line":3}": {
+    "label": "Blaming src/index.ts:1-3",
+    "result": "Git history is not available for this project (imported, or cloned with HISTORY_DEPTH=-1). Re-analyze to fetch it.",
+  },
+  "call_graph {"name":"getUser","direction":"callers","depth":2}": {
+    "label": "Callers of getUser",
+    "result": "getUser [function] src/services/userService.ts:3-6
+  ← GET /users/:id src/routes/users.ts:6-8 (line 7)
+  ← (top level of tests/users.test.ts) tests/users.test.ts (line 5)",
+  },
+  "call_graph {"name":"getUser"}": {
+    "label": "Calls from getUser",
+    "result": "getUser [function] src/services/userService.ts:3-6
+  (calls nothing that was resolved)",
+  },
+  "call_paths {"name":"getUser"}": {
+    "label": "Tracing paths to getUser",
+    "result": {
+      "paths": [
+        "GET /users/:id [src/routes/users.ts:6-8] --(src/routes/users.ts:7)--> getUser [src/services/userService.ts:3-6]",
+      ],
+    },
+  },
+  "commit_details {"sha":"abc123"}": {
+    "label": "Reading commit abc123",
+    "result": "Git history is not available for this project (imported, or cloned with HISTORY_DEPTH=-1). Re-analyze to fetch it.",
+  },
+  "file_history {"path":"src/index.ts"}": {
+    "label": "Reading history of src/index.ts",
+    "result": "No git history for this project (imported without history, or HISTORY_DEPTH=-1).",
+  },
+  "file_info {"path":"src/auth/jwt.ts"}": {
+    "label": "Inspecting src/auth/jwt.ts",
+    "result": {
+      "component": {
+        "description": "1 code file under \`src/auth/\`; main: \`jwt.ts\`. Defines requireAuth.",
+        "id": "src-auth",
+        "name": "Auth",
+        "type": "service",
+      },
+      "envVars": [
+        "JWT_SECRET",
+      ],
+      "importedBy": [
+        {
+          "line": 3,
+          "path": "src/index.ts",
+        },
+      ],
+      "imports": [
+        {
+          "package": "express",
+        },
+        {
+          "package": "jsonwebtoken",
+        },
+      ],
+      "infra": [],
+      "isEntryPoint": false,
+      "isTest": false,
+      "lang": "typescript",
+      "lines": 15,
+      "path": "src/auth/jwt.ts",
+      "routes": [],
+      "securitySignals": [
+        {
+          "kind": "auth",
+          "line": 1,
+        },
+        {
+          "kind": "auth",
+          "line": 4,
+        },
+        {
+          "kind": "auth",
+          "line": 6,
+        },
+        {
+          "kind": "auth",
+          "line": 9,
+        },
+      ],
+      "summary": "typescript file (15 lines). Exports: requireAuth (function). Uses jsonwebtoken, express.",
+    },
+  },
+  "file_info {"path":"src/routes/users.ts"}": {
+    "label": "Inspecting src/routes/users.ts",
+    "result": {
+      "component": {
+        "description": "1 code file under \`src/routes/\`; main: \`users.ts\`. Defines usersRouter.",
+        "id": "src-routes",
+        "name": "Routes",
+        "type": "api",
+      },
+      "envVars": [],
+      "importedBy": [
+        {
+          "line": 2,
+          "path": "src/index.ts",
+        },
+      ],
+      "imports": [
+        {
+          "package": "express",
+        },
+        {
+          "line": 2,
+          "path": "src/services/userService.ts",
+        },
+      ],
+      "infra": [],
+      "isEntryPoint": false,
+      "isTest": false,
+      "lang": "typescript",
+      "lines": 13,
+      "path": "src/routes/users.ts",
+      "routes": [
+        {
+          "line": 6,
+          "method": "GET",
+          "path": "/users/:id",
+        },
+        {
+          "line": 10,
+          "method": "GET",
+          "path": "/users",
+        },
+      ],
+      "securitySignals": [],
+      "summary": "typescript file (13 lines). Exports: usersRouter (variable). HTTP routes: GET /users/:id, GET /users. Uses express.",
+    },
+  },
+  "find_definition {"name":"getUser"}": {
+    "label": "Finding definition of getUser",
+    "result": [
+      {
+        "end_line": 6,
+        "exported": 1,
+        "kind": "function",
+        "line": 3,
+        "name": "getUser",
+        "parent": null,
+        "path": "src/services/userService.ts",
+        "signature": "export async function getUser(id: string) {",
+      },
+    ],
+  },
+  "find_definition {"name":"userService.getUser"}": {
+    "label": "Finding definition of userService.getUser",
+    "result": [
+      {
+        "end_line": 6,
+        "exported": 1,
+        "kind": "function",
+        "line": 3,
+        "name": "getUser",
+        "parent": null,
+        "path": "src/services/userService.ts",
+        "signature": "export async function getUser(id: string) {",
+      },
+    ],
+  },
+  "find_definition {"name":"zzz"}": {
+    "label": "Finding definition of zzz",
+    "result": "No definition of zzz indexed. Try grep.",
+  },
+  "find_references {"name":"getUser","path":"src/services/userService.ts"}": {
+    "label": "Finding references to getUser",
+    "result": [
+      {
+        "code": "res.json(await getUser(req.params.id));",
+        "confidence": "typed",
+        "inSymbol": "GET /users/:id",
+        "kind": "call",
+        "line": 7,
+        "path": "src/routes/users.ts",
+      },
+      {
+        "code": "it('exports getUser', () => expect(typeof getUser).toBe('function'));",
+        "confidence": "typed",
+        "inSymbol": null,
+        "kind": "ref",
+        "line": 5,
+        "path": "tests/users.test.ts",
+      },
+    ],
+  },
+  "find_references {"name":"getUser"}": {
+    "label": "Finding references to getUser",
+    "result": [
+      {
+        "code": "res.json(await getUser(req.params.id));",
+        "confidence": "typed",
+        "inSymbol": "GET /users/:id",
+        "kind": "call",
+        "line": 7,
+        "path": "src/routes/users.ts",
+        "target": "getUser (src/services/userService.ts)",
+      },
+      {
+        "code": "it('exports getUser', () => expect(typeof getUser).toBe('function'));",
+        "confidence": "typed",
+        "inSymbol": null,
+        "kind": "ref",
+        "line": 5,
+        "path": "tests/users.test.ts",
+        "target": "getUser (src/services/userService.ts)",
+      },
+    ],
+  },
+  "find_references {"name":"zzz"}": {
+    "label": "Finding references to zzz",
+    "result": "No indexed references to zzz. It may be unused, used dynamically, or only referenced by string; try grep.",
+  },
+  "get_architecture {}": {
+    "label": "Reading architecture",
+    "result": {
+      "components": [
+        {
+          "description": "External HTTP APIs, detected from how the code uses it (1 component).",
+          "id": "external-http-apis",
+          "name": "External HTTP APIs",
+          "paths": [],
+          "type": "external",
+        },
+        {
+          "description": "Message queue, detected from how the code uses it (1 component).",
+          "id": "message-queue",
+          "name": "Message queue",
+          "paths": [],
+          "type": "queue",
+        },
+        {
+          "description": "PostgreSQL, detected from how the code uses it (1 component).",
+          "id": "postgresql",
+          "name": "PostgreSQL",
+          "paths": [],
+          "type": "database",
+        },
+        {
+          "description": "Redis, detected from how the code uses it (1 component).",
+          "id": "redis",
+          "name": "Redis",
+          "paths": [],
+          "type": "database",
+        },
+        {
+          "description": "5 code files under \`src/\`; main: \`userService.ts\`, \`users.ts\`, \`jwt.ts\`. Defines getUser, searchUsers, usersRouter, requireAuth.",
+          "id": "src",
+          "name": "src/",
+          "paths": [
+            "src",
+          ],
+          "type": "api",
+        },
+        {
+          "description": "1 code file under \`tests/\`; main: \`users.test.ts\`.",
+          "id": "tests",
+          "name": "Tests",
+          "paths": [
+            "tests",
+          ],
+          "type": "test",
+        },
+        {
+          "description": "1 code file under \`web/src/\`; main: \`App.tsx\`. Defines App.",
+          "id": "web-src",
+          "name": "Web",
+          "paths": [
+            "web/src",
+          ],
+          "type": "frontend",
+        },
+        {
+          "description": "1 code file under \`worker/\`; main: \`tasks.py\`. Defines app, send_welcome_email.",
+          "id": "worker",
+          "name": "Worker",
+          "paths": [
+            "worker",
+          ],
+          "type": "worker",
+        },
+      ],
+      "connections": [
+        {
+          "evidence": [
+            {
+              "endLine": 1,
+              "note": "import { Pool } from 'pg';",
+              "path": "src/db/client.ts",
+              "startLine": 1,
+            },
+          ],
+          "from": "src",
+          "id": "src--postgresql~db",
+          "kind": "db",
+          "label": "SQL queries",
+          "to": "postgresql",
+        },
+        {
+          "evidence": [
+            {
+              "endLine": 2,
+              "note": "imports src/services/userService.ts",
+              "path": "tests/users.test.ts",
+              "startLine": 2,
+            },
+          ],
+          "from": "tests",
+          "id": "tests--src",
+          "kind": "calls",
+          "label": "1 import",
+          "to": "src",
+        },
+        {
+          "evidence": [
+            {
+              "endLine": 6,
+              "note": "fetch('/api/users').then((r) => r.json()).then(setUsers);",
+              "path": "web/src/App.tsx",
+              "startLine": 6,
+            },
+          ],
+          "from": "web-src",
+          "id": "web-src--external-http-apis~http",
+          "kind": "http",
+          "label": "HTTP requests",
+          "to": "external-http-apis",
+        },
+        {
+          "evidence": [
+            {
+              "endLine": 6,
+              "note": "calls /api/users",
+              "path": "web/src/App.tsx",
+              "startLine": 6,
+            },
+            {
+              "endLine": 10,
+              "note": "handles GET /users",
+              "path": "src/routes/users.ts",
+              "startLine": 10,
+            },
+          ],
+          "from": "web-src",
+          "id": "web-src--src~http",
+          "kind": "http",
+          "label": "1 API call",
+          "to": "src",
+        },
+        {
+          "evidence": [
+            {
+              "endLine": 2,
+              "note": "from celery import Celery",
+              "path": "worker/tasks.py",
+              "startLine": 2,
+            },
+          ],
+          "from": "worker",
+          "id": "worker--message-queue~queue",
+          "kind": "queue",
+          "label": "publish / consume",
+          "to": "message-queue",
+        },
+        {
+          "evidence": [
+            {
+              "endLine": 4,
+              "note": "app = Celery('tasks', broker=os.environ.get('REDIS_URL', 'redis://localhost:6379",
+              "path": "worker/tasks.py",
+              "startLine": 4,
+            },
+          ],
+          "from": "worker",
+          "id": "worker--redis~db",
+          "kind": "db",
+          "label": "cache / KV",
+          "to": "redis",
+        },
+      ],
+    },
+  },
+  "get_insights {"category":"overview"}": {
+    "label": "Reading overview notes",
+    "result": "",
+  },
+  "get_insights {"category":"security"}": {
+    "label": "Reading security notes",
+    "result": "## Attack surface
+4 HTTP route(s) detected:
+
+| Method | Path | Handler |
+|---|---|---|
+| GET | \`/health\` | \`src/index.ts:7\` |
+| USE | \`/api\` | \`src/index.ts:8\` |
+| GET | \`/users/:id\` | \`src/routes/users.ts:6\` |
+| GET | \`/users\` | \`src/routes/users.ts:10\` |
+
+## Authentication & authorization
+Auth-related code found in 2 files:
+
+- \`src/auth/jwt.ts:1\` — \`import jwt from 'jsonwebtoken';\`
+- \`src/auth/jwt.ts:4\` — \`const SECRET = process.env.JWT_SECRET ?? 'dev-secret';\`
+- \`src/auth/jwt.ts:6\` — \`export function requireAuth(req: Request, res: Response, next: NextFunction) {\`
+- \`src/auth/jwt.ts:9\` — \`jwt.verify(token ?? '', SECRET);\`
+- \`src/index.ts:3\` — \`import { requireAuth } from './auth/jwt';\`
+- \`src/index.ts:8\` — \`app.use('/api', requireAuth, usersRouter);\`
+
+## SQL built by string concatenation
+Pattern-based detection (verify manually):
+
+- \`src/services/userService.ts:10\` — \`const { rows } = await pool.query("SELECT * FROM users WHERE name LIKE '%" + q + "%'");\`
+
+## Raw HTML rendering (XSS sink)
+Pattern-based detection (verify manually):
+
+- \`web/src/App.tsx:8\` — \`return <ul>{users.map((u) => <li key={u.id} dangerouslySetInnerHTML={{ __html: u.bio }} />)}</ul>;\`
+
+## Secrets & configuration
+Environment variables read by the code:
+
+- \`JWT_SECRET\`
+- \`DATABASE_URL\`
+- \`PORT\`
+- \`REDIS_URL\`
+
+## Dependencies
+5 runtime and 1 dev dependencies. Run your ecosystem's audit tool (npm audit, pip-audit, govulncheck, cargo audit) for known CVEs, or enable osv-scanner (OSV_MODE).",
+  },
+  "go_to_definition {"path":"src/routes/users.ts","line":1,"name":"zzz"}": {
+    "label": "Going to definition of zzz",
+    "result": "No resolved definition for zzz at src/routes/users.ts:1. Try find_definition (by name) or grep.",
+  },
+  "go_to_definition {"path":"src/routes/users.ts","line":7,"name":"getUser"}": {
+    "label": "Going to definition of getUser",
+    "result": {
+      "code": "    3| export async function getUser(id: string) {
+    4|   const { rows } = await pool.query('SELECT * FROM users WHERE id = $1', [id]);
+    5|   return rows[0];
+    6| }",
+      "confidence": "typed",
+      "definedIn": "src/services/userService.ts",
+      "line": 3,
+      "name": "getUser",
+      "symbol": {
+        "endLine": 6,
+        "exported": true,
+        "kind": "function",
+        "line": 3,
+        "name": "getUser",
+        "parent": null,
+        "path": "src/services/userService.ts",
+        "signature": "export async function getUser(id: string) {",
+      },
+    },
+  },
+  "grep {"pattern":"getUser","path_prefix":"src/routes"}": {
+    "label": "Grep /getUser/ in src/routes",
+    "result": [
+      {
+        "code": "import { getUser, searchUsers } from '../services/userService';",
+        "line": 2,
+        "path": "src/routes/users.ts",
+      },
+      {
+        "code": "res.json(await getUser(req.params.id));",
+        "line": 7,
+        "path": "src/routes/users.ts",
+      },
+    ],
+  },
+  "grep {"pattern":"new Pool"}": {
+    "label": "Grep /new Pool/",
+    "result": [
+      {
+        "code": "export const pool = new Pool({ connectionString: process.env.DATABASE_URL });",
+        "line": 3,
+        "path": "src/db/client.ts",
+      },
+    ],
+  },
+  "grep {"pattern":"zzzqqq"}": {
+    "label": "Grep /zzzqqq/",
+    "result": [],
+  },
+  "importer_chain {"path":"src/db/client.ts"}": {
+    "label": "Tracing importers of src/db/client.ts",
+    "result": [
+      "src/index.ts → src/routes/users.ts → src/services/userService.ts → src/db/client.ts",
+    ],
+  },
+  "list_commits {}": {
+    "label": "Listing commits",
+    "result": "No git history is available for this repository.",
+  },
+  "list_dir {"path":""}": {
+    "label": "Listing /",
+    "result": "src/ (5 files)
+tests/ (1 files)
+web/ (1 files)
+worker/ (2 files)
+README.md (6 lines) — markdown file (6 lines). Sample App
+package.json (7 lines) — json file (7 lines).",
+  },
+  "list_dir {"path":"nope"}": {
+    "label": "Listing nope",
+    "result": "Empty or unknown directory",
+  },
+  "list_dir {"path":"src"}": {
+    "label": "Listing src",
+    "result": "src/auth/ (1 files)
+src/db/ (1 files)
+src/routes/ (1 files)
+src/services/ (1 files)
+src/index.ts (11 lines) — Entry point (11 lines). Defines: app (variable), GET /health (route). HTTP routes: GET /health, USE /api. Uses express.",
+  },
+  "list_dir {"path":"src/"}": {
+    "label": "Listing src/",
+    "result": "src/auth/ (1 files)
+src/db/ (1 files)
+src/routes/ (1 files)
+src/services/ (1 files)
+src/index.ts (11 lines) — Entry point (11 lines). Defines: app (variable), GET /health (route). HTTP routes: GET /health, USE /api. Uses express.",
+  },
+  "list_entry_points {}": {
+    "label": "Listing entry points",
+    "result": {
+      "entryFiles": [
+        "src/index.ts",
+        "web/src/App.tsx",
+      ],
+      "routes": [
+        {
+          "at": "src/index.ts:7",
+          "handler": "GET /health",
+          "route": "GET /health",
+        },
+        {
+          "at": "src/routes/users.ts:6-8",
+          "handler": "GET /users/:id",
+          "route": "GET /users/:id",
+        },
+        {
+          "at": "src/routes/users.ts:10-12",
+          "handler": "GET /users",
+          "route": "GET /users",
+        },
+      ],
+    },
+  },
+  "list_symbols {"path":"src/services/userService.ts"}": {
+    "label": "Outlining src/services/userService.ts",
+    "result": [
+      {
+        "endLine": 6,
+        "exported": true,
+        "kind": "function",
+        "line": 3,
+        "name": "getUser",
+        "parent": null,
+        "path": "src/services/userService.ts",
+        "signature": "export async function getUser(id: string) {",
+      },
+      {
+        "endLine": 12,
+        "exported": true,
+        "kind": "function",
+        "line": 8,
+        "name": "searchUsers",
+        "parent": null,
+        "path": "src/services/userService.ts",
+        "signature": "export async function searchUsers(q: string) {",
+      },
+    ],
+  },
+  "read_file {"path":"src/index.ts","start_line":2,"end_line":4}": {
+    "label": "Reading src/index.ts:2-4",
+    "result": "src/index.ts (lines 2-4 of 11)
+    2| import { usersRouter } from './routes/users';
+    3| import { requireAuth } from './auth/jwt';
+    4| ",
+  },
+  "read_file {"path":"src/index.ts"}": {
+    "label": "Reading src/index.ts",
+    "result": "src/index.ts (lines 1-11 of 11)
+    1| import express from 'express';
+    2| import { usersRouter } from './routes/users';
+    3| import { requireAuth } from './auth/jwt';
+    4| 
+    5| const app = express();
+    6| app.use(express.json());
+    7| app.get('/health', (_req, res) => res.json({ ok: true }));
+    8| app.use('/api', requireAuth, usersRouter);
+    9| 
+   10| app.listen(Number(process.env.PORT ?? 3000));
+   11| ",
+  },
+  "search_code {"query":"getUser","limit":2}": {
+    "label": "Searching “getUser”",
+    "result": "### tests/users.test.ts:1-7
+    1| import { describe, it, expect } from 'vitest';
+    2| import { getUser } from '../src/services/userService';
+    3| 
+    4| describe('users', () => {
+    5|   it('exports getUser', () => expect(typeof getUser).toBe('function'));
+    6| });
+    7| 
+
+### src/routes/users.ts:1-13
+    1| import { Router } from 'express';
+    2| import { getUser, searchUsers } from '../services/userService';
+    3| 
+    4| export const usersRouter = Router();
+    5| 
+    6| usersRouter.get('/users/:id', async (req, res) => {
+    7|   res.json(await getUser(req.params.id));
+    8| });
+    9| 
+   10| usersRouter.get('/users', async (req, res) => {
+   11|   res.json(await searchUsers(String(req.query.q ?? '')));
+   12| });
+   13| ",
+  },
+  "search_code {"query":"pool","path_prefix":"src/db"}": {
+    "label": "Searching “pool”",
+    "result": "### src/db/client.ts:1-4
+    1| import { Pool } from 'pg';
+    2| 
+    3| export const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+    4| ",
+  },
+  "search_code {"query":"zzzqqq"}": {
+    "label": "Searching “zzzqqq”",
+    "result": "### README.md:1-6
+    1| # Sample App
+    2| 
+    3| A tiny user service with an Express API, a Postgres database, a React web client and a Celery worker.
+    4| 
+    5| Run \`npm run dev\` to start the API on port 3000.
+    6| ",
+  },
+  "search_history {"term":"x"}": {
+    "label": "Searching history for “x”",
+    "result": "Git history is not available for this project (imported, or cloned with HISTORY_DEPTH=-1). Re-analyze to fetch it.",
+  },
+  "static_findings {"limit":2}": {
+    "label": "Checking static analysis",
+    "result": {
+      "findings": [
+        {
+          "endLine": 10,
+          "kind": "security",
+          "message": "SQL built by string concatenation: \`const { rows } = await pool.query("SELECT * FROM users WHERE name LIKE '%" + q + "%'");\`",
+          "path": "src/services/userService.ts",
+          "rule": "sql-concat",
+          "severity": "high",
+          "startLine": 10,
+          "tool": "patterns",
+        },
+        {
+          "endLine": 8,
+          "kind": "security",
+          "message": "Raw HTML rendering (XSS sink): \`return <ul>{users.map((u) => <li key={u.id} dangerouslySetInnerHTML={{ __html: u.bio }} />)}</ul>;\`",
+          "path": "web/src/App.tsx",
+          "rule": "xss-sink",
+          "severity": "medium",
+          "startLine": 8,
+          "tool": "patterns",
+        },
+      ],
+      "tools": [
+        "gitleaks: not-installed",
+        "opengrep: not-installed",
+        "osv-scanner: not-installed",
+        "patterns: ran (2 findings)",
+        "semgrep: not-installed",
+      ],
+      "total": 2,
+    },
+  },
+  "static_findings {"min_severity":"medium"}": {
+    "label": "Checking static analysis",
+    "result": {
+      "findings": [
+        {
+          "endLine": 10,
+          "kind": "security",
+          "message": "SQL built by string concatenation: \`const { rows } = await pool.query("SELECT * FROM users WHERE name LIKE '%" + q + "%'");\`",
+          "path": "src/services/userService.ts",
+          "rule": "sql-concat",
+          "severity": "high",
+          "startLine": 10,
+          "tool": "patterns",
+        },
+        {
+          "endLine": 8,
+          "kind": "security",
+          "message": "Raw HTML rendering (XSS sink): \`return <ul>{users.map((u) => <li key={u.id} dangerouslySetInnerHTML={{ __html: u.bio }} />)}</ul>;\`",
+          "path": "web/src/App.tsx",
+          "rule": "xss-sink",
+          "severity": "medium",
+          "startLine": 8,
+          "tool": "patterns",
+        },
+      ],
+      "tools": [
+        "gitleaks: not-installed",
+        "opengrep: not-installed",
+        "osv-scanner: not-installed",
+        "patterns: ran (2 findings)",
+        "semgrep: not-installed",
+      ],
+      "total": 2,
+    },
+  },
+  "static_findings {"path":"src/","limit":2}": {
+    "label": "Checking static analysis for src/",
+    "result": {
+      "findings": [
+        {
+          "endLine": 10,
+          "kind": "security",
+          "message": "SQL built by string concatenation: \`const { rows } = await pool.query("SELECT * FROM users WHERE name LIKE '%" + q + "%'");\`",
+          "path": "src/services/userService.ts",
+          "rule": "sql-concat",
+          "severity": "high",
+          "startLine": 10,
+          "tool": "patterns",
+        },
+      ],
+      "tools": [
+        "gitleaks: not-installed",
+        "opengrep: not-installed",
+        "osv-scanner: not-installed",
+        "patterns: ran (2 findings)",
+        "semgrep: not-installed",
+      ],
+      "total": 1,
+    },
+  },
+  "static_findings {"path":"src/auth/jwt.ts","min_severity":"high"}": {
+    "label": "Checking static analysis for src/auth/jwt.ts",
+    "result": {
+      "findings": [],
+      "tools": [
+        "gitleaks: not-installed",
+        "opengrep: not-installed",
+        "osv-scanner: not-installed",
+        "patterns: ran (2 findings)",
+        "semgrep: not-installed",
+      ],
+      "total": 0,
+    },
+  },
+  "symbol_history {"path":"src/index.ts","name":"x"}": {
+    "label": "Reading history of x",
+    "result": "Git history is not available for this project (imported, or cloned with HISTORY_DEPTH=-1). Re-analyze to fetch it.",
+  },
+  "trace_flow {"name":"getUser"}": {
+    "label": "Tracing flow of getUser",
+    "result": "getUser [function] src/services/userService.ts:3-6
+  state pool src/db/client.ts:3 (line 4) = Pool from pg; env: DATABASE_URL",
+  },
+  "trace_flow {"name":"zzz"}": {
+    "label": "Tracing flow of zzz",
+    "result": {
+      "threw": "No symbol named zzz. Use find_definition or list_symbols.",
+    },
+  },
+}
+`;
+
+exports[`repoTools catalog > keeps the output of the history tools on a repository with history 1`] = `
+{
+  "blame {"path":"src/lib.js","start_line":1,"end_line":10}": {
+    "label": "Blaming src/lib.js:1-10",
+    "result": [
+      {
+        "author": "Alice",
+        "date": "2024-01-01",
+        "lines": "1-3",
+        "sha": "b979f24523",
+        "summary": "Add util with helper",
+      },
+      {
+        "author": "Bob",
+        "date": "2024-02-01",
+        "lines": "4-5",
+        "sha": "197138e1df",
+        "summary": "Add foo",
+      },
+      {
+        "author": "Alice",
+        "date": "2024-03-01",
+        "lines": "6-7",
+        "sha": "5e434b6976",
+        "summary": "fix: foo handles negatives",
+      },
+      {
+        "author": "Bob",
+        "date": "2024-02-01",
+        "lines": "8-8",
+        "sha": "197138e1df",
+        "summary": "Add foo",
+      },
+      {
+        "author": "Alice",
+        "date": "2024-05-01",
+        "lines": "9-10",
+        "sha": "fe2378bd8d",
+        "summary": "Add BAR constant",
+      },
+    ],
+  },
+  "blame {"path":"src/lib.js","start_line":4}": {
+    "label": "Blaming src/lib.js:4-undefined",
+    "result": [
+      {
+        "author": "Bob",
+        "date": "2024-02-01",
+        "lines": "4-4",
+        "sha": "197138e1df",
+        "summary": "Add foo",
+      },
+    ],
+  },
+  "commit_details {"sha":"$SHA","path":"src/util.js"}": {
+    "label": "Reading commit 5e434b69",
+    "result": {
+      "author": "Alice",
+      "available": true,
+      "body": "",
+      "date": "2024-03-01T10:00:00Z",
+      "files": [
+        {
+          "path": "src/util.js",
+          "status": "M",
+        },
+      ],
+      "patch": "diff --git a/src/util.js b/src/util.js
+index b526caa..eb231c1 100644
+--- a/src/util.js
++++ b/src/util.js
+@@ -3,5 +3,6 @@ export function helper() {
+ }
+ 
+ export function foo(a) {
+-  return a + 1;
++  // handle negatives
++  return Math.abs(a) + 1;
+ }
+",
+      "patchTruncated": false,
+      "sha": "SHA3",
+      "subject": "fix: foo handles negatives",
+    },
+  },
+  "commit_details {"sha":"$SHA"}": {
+    "label": "Reading commit 5e434b69",
+    "result": {
+      "author": "Alice",
+      "available": true,
+      "body": "",
+      "date": "2024-03-01T10:00:00Z",
+      "files": [
+        {
+          "path": "src/util.js",
+          "status": "M",
+        },
+      ],
+      "patch": "diff --git a/src/util.js b/src/util.js
+index b526caa..eb231c1 100644
+--- a/src/util.js
++++ b/src/util.js
+@@ -3,5 +3,6 @@ export function helper() {
+ }
+ 
+ export function foo(a) {
+-  return a + 1;
++  // handle negatives
++  return Math.abs(a) + 1;
+ }
+",
+      "patchTruncated": false,
+      "sha": "SHA3",
+      "subject": "fix: foo handles negatives",
+    },
+  },
+  "file_history {"path":"src/lib.js"}": {
+    "label": "Reading history of src/lib.js",
+    "result": {
+      "authors": [
+        {
+          "added": 7,
+          "commits": 3,
+          "deleted": 1,
+          "name": "Alice",
+        },
+        {
+          "added": 4,
+          "commits": 2,
+          "deleted": 0,
+          "name": "Bob",
+        },
+      ],
+      "available": true,
+      "commitCount": 5,
+      "commits": [
+        {
+          "added": 2,
+          "author": "Alice",
+          "date": "2024-05-01",
+          "deleted": 0,
+          "path": "src/lib.js",
+          "sha": "fe2378bd8d",
+          "status": "M",
+          "subject": "Add BAR constant",
+        },
+        {
+          "added": 0,
+          "author": "Bob",
+          "date": "2024-04-01",
+          "deleted": 0,
+          "path": "src/lib.js",
+          "sha": "f70327666d",
+          "status": "R",
+          "subject": "Rename util to lib",
+        },
+        {
+          "added": 2,
+          "author": "Alice",
+          "date": "2024-03-01",
+          "deleted": 1,
+          "path": "src/util.js",
+          "sha": "5e434b6976",
+          "status": "M",
+          "subject": "fix: foo handles negatives",
+        },
+        {
+          "added": 4,
+          "author": "Bob",
+          "date": "2024-02-01",
+          "deleted": 0,
+          "path": "src/util.js",
+          "sha": "197138e1df",
+          "status": "M",
+          "subject": "Add foo",
+        },
+        {
+          "added": 3,
+          "author": "Alice",
+          "date": "2024-01-01",
+          "deleted": 0,
+          "path": "src/util.js",
+          "sha": "b979f24523",
+          "status": "A",
+          "subject": "Add util with helper",
+        },
+      ],
+      "created": {
+        "added": 3,
+        "author": "Alice",
+        "date": "2024-01-01T10:00:00Z",
+        "deleted": 0,
+        "oldPath": null,
+        "path": "src/util.js",
+        "sha": "b979f2452365b4ed1b79f1b50b687ebb4e6694eb",
+        "status": "A",
+        "subject": "Add util with helper",
+        "uncertain": false,
+      },
+      "lastChanged": {
+        "added": 2,
+        "author": "Alice",
+        "date": "2024-05-01T10:00:00Z",
+        "deleted": 0,
+        "oldPath": null,
+        "path": "src/lib.js",
+        "sha": "fe2378bd8dc334d3677598c582f9f8d950ac5b97",
+        "status": "M",
+        "subject": "Add BAR constant",
+      },
+      "path": "src/lib.js",
+      "renames": [
+        {
+          "date": "2024-04-01T10:00:00Z",
+          "from": "src/util.js",
+          "sha": "f70327666def9872b957dcc66573665c06ebba7f",
+          "to": "src/lib.js",
+        },
+      ],
+      "shownCommits": 5,
+      "totalCommits": 5,
+      "truncated": false,
+    },
+  },
+  "file_history {"path":"src/missing.js"}": {
+    "label": "Reading history of src/missing.js",
+    "result": {
+      "threw": "No such file: src/missing.js. Use list_dir or search_code to find the right path.",
+    },
+  },
+  "list_commits {"author":"Bob","sort":"oldest"}": {
+    "label": "Listing commits",
+    "result": {
+      "commits": [
+        {
+          "added": 4,
+          "author": "Bob",
+          "date": "2024-02-01",
+          "deleted": 0,
+          "files": 1,
+          "sha": "197138e1df",
+          "subject": "Add foo",
+          "type": "feat",
+        },
+        {
+          "added": 0,
+          "author": "Bob",
+          "date": "2024-04-01",
+          "deleted": 0,
+          "files": 1,
+          "sha": "f70327666d",
+          "subject": "Rename util to lib",
+          "type": "refactor",
+        },
+      ],
+      "total": 2,
+    },
+  },
+  "list_commits {"path":"src/lib.js","since":"2024-03-15"}": {
+    "label": "Listing commits in src/lib.js",
+    "result": {
+      "commits": [
+        {
+          "added": 2,
+          "author": "Alice",
+          "date": "2024-05-01",
+          "deleted": 0,
+          "files": 1,
+          "sha": "fe2378bd8d",
+          "subject": "Add BAR constant",
+          "type": "feat",
+        },
+        {
+          "added": 0,
+          "author": "Bob",
+          "date": "2024-04-01",
+          "deleted": 0,
+          "files": 1,
+          "sha": "f70327666d",
+          "subject": "Rename util to lib",
+          "type": "refactor",
+        },
+      ],
+      "total": 2,
+    },
+  },
+  "list_commits {"types":["fix"],"limit":5}": {
+    "label": "Listing commits (fix)",
+    "result": {
+      "commits": [
+        {
+          "added": 2,
+          "author": "Alice",
+          "date": "2024-03-01",
+          "deleted": 1,
+          "files": 1,
+          "sha": "5e434b6976",
+          "subject": "fix: foo handles negatives",
+          "type": "fix",
+        },
+      ],
+      "total": 1,
+    },
+  },
+  "list_commits {}": {
+    "label": "Listing commits",
+    "result": {
+      "commits": [
+        {
+          "added": 2,
+          "author": "Alice",
+          "date": "2024-05-01",
+          "deleted": 0,
+          "files": 1,
+          "sha": "fe2378bd8d",
+          "subject": "Add BAR constant",
+          "type": "feat",
+        },
+        {
+          "added": 0,
+          "author": "Bob",
+          "date": "2024-04-01",
+          "deleted": 0,
+          "files": 1,
+          "sha": "f70327666d",
+          "subject": "Rename util to lib",
+          "type": "refactor",
+        },
+        {
+          "added": 2,
+          "author": "Alice",
+          "date": "2024-03-01",
+          "deleted": 1,
+          "files": 1,
+          "sha": "5e434b6976",
+          "subject": "fix: foo handles negatives",
+          "type": "fix",
+        },
+        {
+          "added": 4,
+          "author": "Bob",
+          "date": "2024-02-01",
+          "deleted": 0,
+          "files": 1,
+          "sha": "197138e1df",
+          "subject": "Add foo",
+          "type": "feat",
+        },
+        {
+          "added": 3,
+          "author": "Alice",
+          "date": "2024-01-01",
+          "deleted": 0,
+          "files": 1,
+          "sha": "b979f24523",
+          "subject": "Add util with helper",
+          "type": "feat",
+        },
+      ],
+      "total": 5,
+    },
+  },
+  "search_history {"term":"BAR","path":"src/lib.js"}": {
+    "label": "Searching history for “BAR”",
+    "result": {
+      "available": true,
+      "codeChanges": [
+        {
+          "author": "Alice",
+          "date": "2024-05-01T10:00:00Z",
+          "sha": "fe2378bd8dc334d3677598c582f9f8d950ac5b97",
+          "subject": "Add BAR constant",
+        },
+      ],
+      "messageMatches": [
+        {
+          "author": "Alice",
+          "date": "2024-05-01T10:00:00Z",
+          "sha": "fe2378bd8dc334d3677598c582f9f8d950ac5b97",
+          "subject": "Add BAR constant",
+        },
+      ],
+    },
+  },
+  "search_history {"term":"negatives"}": {
+    "label": "Searching history for “negatives”",
+    "result": {
+      "available": true,
+      "codeChanges": [
+        {
+          "author": "Alice",
+          "date": "2024-03-01T10:00:00Z",
+          "sha": "SHA3",
+          "subject": "fix: foo handles negatives",
+        },
+      ],
+      "messageMatches": [
+        {
+          "author": "Alice",
+          "date": "2024-03-01T10:00:00Z",
+          "sha": "SHA3",
+          "subject": "fix: foo handles negatives",
+        },
+      ],
+    },
+  },
+  "symbol_history {"path":"src/lib.js","name":"foo"}": {
+    "label": "Reading history of foo",
+    "result": {
+      "authors": [
+        {
+          "commits": 1,
+          "name": "Alice",
+        },
+        {
+          "commits": 1,
+          "name": "Bob",
+        },
+      ],
+      "available": true,
+      "commits": [
+        {
+          "added": 2,
+          "author": "Alice",
+          "date": "2024-03-01",
+          "deleted": 1,
+          "excerpt": "@@ -5,3 +5,4 @@
+ export function foo(a) {
+-  return a + 1;
++  // handle negatives
++  return Math.abs(a) + 1;
+ }
+",
+          "path": "src/util.js",
+          "sha": "5e434b6976",
+          "subject": "fix: foo handles negatives",
+        },
+        {
+          "added": 3,
+          "author": "Bob",
+          "date": "2024-02-01",
+          "deleted": 0,
+          "excerpt": "@@ -4,0 +5,3 @@
++export function foo(a) {
++  return a + 1;
++}
+",
+          "path": "src/util.js",
+          "sha": "197138e1df",
+          "subject": "Add foo",
+        },
+      ],
+      "introduced": {
+        "author": "Bob",
+        "date": "2024-02-01T10:00:00Z",
+        "how": "line-history",
+        "sha": "197138e1dfdda5cedeef5f805cec39c29d7b83e0",
+        "subject": "Add foo",
+        "uncertain": false,
+      },
+      "kind": "function",
+      "lastChanged": {
+        "author": "Alice",
+        "date": "2024-03-01T10:00:00Z",
+        "sha": "SHA3",
+        "subject": "fix: foo handles negatives",
+      },
+      "name": "foo",
+      "path": "src/lib.js",
+      "range": {
+        "end": 8,
+        "start": 5,
+      },
+      "shownCommits": 2,
+      "timelineTruncated": false,
+      "totalCommits": 2,
+      "truncated": false,
+    },
+  },
+  "symbol_history {"path":"src/lib.js","start_line":5,"end_line":8}": {
+    "label": "Reading history of src/lib.js:5-8",
+    "result": {
+      "authors": [
+        {
+          "commits": 1,
+          "name": "Alice",
+        },
+        {
+          "commits": 1,
+          "name": "Bob",
+        },
+      ],
+      "available": true,
+      "commits": [
+        {
+          "added": 2,
+          "author": "Alice",
+          "date": "2024-03-01",
+          "deleted": 1,
+          "excerpt": "@@ -5,3 +5,4 @@
+ export function foo(a) {
+-  return a + 1;
++  // handle negatives
++  return Math.abs(a) + 1;
+ }
+",
+          "path": "src/util.js",
+          "sha": "5e434b6976",
+          "subject": "fix: foo handles negatives",
+        },
+        {
+          "added": 3,
+          "author": "Bob",
+          "date": "2024-02-01",
+          "deleted": 0,
+          "excerpt": "@@ -4,0 +5,3 @@
++export function foo(a) {
++  return a + 1;
++}
+",
+          "path": "src/util.js",
+          "sha": "197138e1df",
+          "subject": "Add foo",
+        },
+      ],
+      "introduced": {
+        "author": "Bob",
+        "date": "2024-02-01T10:00:00Z",
+        "how": "line-history",
+        "sha": "197138e1dfdda5cedeef5f805cec39c29d7b83e0",
+        "subject": "Add foo",
+        "uncertain": false,
+      },
+      "kind": null,
+      "lastChanged": {
+        "author": "Alice",
+        "date": "2024-03-01T10:00:00Z",
+        "sha": "SHA3",
+        "subject": "fix: foo handles negatives",
+      },
+      "name": null,
+      "path": "src/lib.js",
+      "range": {
+        "end": 8,
+        "start": 5,
+      },
+      "shownCommits": 2,
+      "timelineTruncated": false,
+      "totalCommits": 2,
+      "truncated": false,
+    },
+  },
+}
+`;

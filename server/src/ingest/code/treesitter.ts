@@ -6,7 +6,7 @@
 // Aliased: the server bundle's banner already declares `createRequire` at the top level.
 import { createRequire as createModuleRequire } from 'node:module';
 import path from 'node:path';
-import type { Node as SyntaxNode } from 'web-tree-sitter';
+import type { Node as SyntaxNode, TreeCursor } from 'web-tree-sitter';
 import { Language, Parser } from 'web-tree-sitter';
 import type { SymbolRef } from '../parse.js';
 import type { Binding, CodeFacts, Occurrence } from './types.js';
@@ -577,130 +577,189 @@ interface Frame {
   selfName?: string | null;
 }
 
-function walk(spec: LangSpec, root: SyntaxNode, lines: string[], known?: (name: string, receiver?: string | null) => boolean): CodeFacts {
-  const out: CodeFacts = { parser: 'tree-sitter', symbols: [], imports: [], bindings: [], occurrences: [], supers: {} };
-  const defNames = new Set<number>();
+type KnownFn = (name: string, receiver?: string | null) => boolean;
+
+/** How an identifier is used, found from the call or member node that contains it. */
+interface Use {
+  kind: 'call' | 'ref';
+  receiver: string | null;
+}
+
+/**
+ * Walks a syntax tree once, turning definitions, imports and (when `known` is given) identifier uses
+ * into facts. `frames` mirrors the nesting of the nodes being walked: what the innermost definition is,
+ * whether we are inside a function body, and whether we are inside an import.
+ */
+class TreeWalker {
+  private readonly out: CodeFacts = { parser: 'tree-sitter', symbols: [], imports: [], bindings: [], occurrences: [], supers: {} };
+  private readonly defNames = new Set<number>();
   /** Identifier start index -> how it is used. */
-  const uses = new Map<number, { kind: 'call' | 'ref'; receiver: string | null }>();
-  const frames: Frame[] = [];
-  const ctx = (): Ctx => {
+  private readonly uses = new Map<number, Use>();
+  private readonly frames: Frame[] = [];
+  private importDepth = 0;
+  private readonly cursor: TreeCursor;
+
+  constructor(
+    private readonly spec: LangSpec,
+    root: SyntaxNode,
+    private readonly lines: string[],
+    private readonly known?: KnownFn,
+  ) {
+    this.cursor = root.walk();
+  }
+
+  run(): CodeFacts {
+    try {
+      this.enter();
+      outer: for (;;) {
+        if (this.cursor.gotoFirstChild()) {
+          this.enter();
+          continue;
+        }
+        for (;;) {
+          this.exit();
+          if (this.cursor.gotoNextSibling()) {
+            this.enter();
+            continue outer;
+          }
+          if (!this.cursor.gotoParent()) break outer;
+        }
+      }
+      return this.out;
+    } finally {
+      // Always free the wasm-side cursor, even if a language handler throws.
+      this.cursor.delete();
+    }
+  }
+
+  private nodeKey(): string {
+    return `${this.cursor.nodeType}:${this.cursor.startIndex}:${this.cursor.endIndex}`;
+  }
+
+  private context(): Ctx {
     let container: string | null = null;
     let inFunction = false;
-    for (const fr of frames) {
+    for (const fr of this.frames) {
       if (fr.container !== undefined) container = fr.container;
       if (fr.fn) inFunction = true;
     }
     return { container, inFunction };
-  };
-  let importDepth = 0;
-  const receiverText = (r: SyntaxNode | null) => {
+  }
+
+  /** The receiver as written, or `self` when it is the enclosing method's receiver variable (Go). */
+  private receiverText(r: SyntaxNode | null): string | null {
     if (!r) return null;
     const t = r.text;
-    for (let i = frames.length - 1; i >= 0; i--)
-      if (frames[i].selfName) {
-        if (frames[i].selfName === t) return 'self';
+    for (let i = this.frames.length - 1; i >= 0; i--)
+      if (this.frames[i].selfName) {
+        if (this.frames[i].selfName === t) return 'self';
         break;
       }
     return t.length <= 80 && !t.includes('\n') ? t : r.type;
-  };
+  }
 
-  const cursor = root.walk();
-  const enter = () => {
-    const type = cursor.nodeType;
+  private enter() {
+    const { cursor, spec } = this;
     if (!cursor.nodeIsNamed) return;
-    const key = `${type}:${cursor.startIndex}:${cursor.endIndex}`;
+    const type = cursor.nodeType;
     const imp = spec.imports[type];
     const def = spec.defs[type];
     const scope = spec.scopes?.[type];
     const call = spec.calls[type];
     const member = spec.members?.[type];
-    const isIdent = spec.identifiers.has(type);
-    if (!imp && !def && !scope && !call && !member && !isIdent) return;
+    if (!imp && !def && !scope && !call && !member && !spec.identifiers.has(type)) return;
+    const key = this.nodeKey();
     const node = cursor.currentNode;
 
-    if (imp && imp(node, { imports: out.imports, bindings: out.bindings, line: node.startPosition.row + 1 })) {
-      importDepth++;
-      frames.push({ key, importNode: true });
-      return;
-    }
+    if (imp && this.enterImport(imp, node, key)) return;
     if (def) {
-      const c = ctx();
-      const nameNode = def.name(node);
-      if (!c.inFunction && nameNode && (!def.when || def.when(node, c))) {
-        const name = nameNode.text;
-        defNames.add(nameNode.startIndex);
-        const line = node.startPosition.row + 1;
-        const sym: SymbolRef = {
-          name,
-          kind: typeof def.kind === 'string' ? def.kind : def.kind(node, c),
-          line,
-          endLine: node.endPosition.row + 1,
-          exported: spec.exported(name, node, nameNode),
-          signature: (lines[line - 1] ?? '').trim().slice(0, 200),
-        };
-        const parent = def.parent?.(node) ?? c.container;
-        if (parent) sym.parent = parent;
-        out.symbols.push(sym);
-        if (def.container) {
-          const supers = superTypes(node);
-          if (supers.length) out.supers![name] = supers;
-        }
-        frames.push({ key, container: def.container ? name : undefined, fn: def.fn, selfName: def.selfName?.(node) });
-      } else frames.push({ key, fn: def.fn || c.inFunction });
+      this.enterDefinition(def, node, key);
       return;
     }
     if (scope) {
-      frames.push({ key, container: scope(node) });
+      this.frames.push({ key, container: scope(node) });
       return;
     }
-    if (!known) return;
-    if (call) {
-      const a = call(node);
-      if (a?.name) uses.set(a.name.startIndex, { kind: 'call', receiver: receiverText(a.receiver) });
-      return;
-    }
-    if (member) {
-      const a = member(node);
-      if (a?.name && !uses.has(a.name.startIndex)) uses.set(a.name.startIndex, { kind: 'ref', receiver: receiverText(a.receiver) });
-      return;
-    }
-    // Identifier.
-    const start = cursor.startIndex;
-    if (defNames.has(start)) return;
-    const name = node.text;
-    const use = uses.get(start);
-    if (!known(name, use?.receiver)) return;
-    if (spec.skipParents && node.parent && spec.skipParents.has(node.parent.type)) return;
-    const occ: Occurrence = { name, line: node.startPosition.row + 1, kind: importDepth ? 'import' : (use?.kind ?? 'ref') };
-    if (use?.receiver) occ.receiver = use.receiver;
-    out.occurrences.push(occ);
-  };
-  const exit = () => {
-    const top = frames[frames.length - 1];
-    if (!top) return;
-    if (top.key === `${cursor.nodeType}:${cursor.startIndex}:${cursor.endIndex}`) {
-      frames.pop();
-      if (top.importNode) importDepth--;
-    }
-  };
-
-  enter();
-  outer: for (;;) {
-    if (cursor.gotoFirstChild()) {
-      enter();
-      continue;
-    }
-    for (;;) {
-      exit();
-      if (cursor.gotoNextSibling()) {
-        enter();
-        continue outer;
-      }
-      if (!cursor.gotoParent()) break outer;
-    }
+    if (!this.known) return;
+    if (call) this.recordCall(call, node);
+    else if (member) this.recordMember(member, node);
+    else this.recordIdentifier(node, this.known);
   }
-  cursor.delete();
-  return out;
+
+  private exit() {
+    const top = this.frames[this.frames.length - 1];
+    if (!top || top.key !== this.nodeKey()) return;
+    this.frames.pop();
+    if (top.importNode) this.importDepth--;
+  }
+
+  /** An import node (unless the language's handler says it is not one after all). */
+  private enterImport(imp: LangSpec['imports'][string], node: SyntaxNode, key: string): boolean {
+    if (!imp(node, { imports: this.out.imports, bindings: this.out.bindings, line: node.startPosition.row + 1 })) return false;
+    this.importDepth++;
+    this.frames.push({ key, importNode: true });
+    return true;
+  }
+
+  /** A definition becomes a symbol, unless it is a local (inside a function) or its `when` rejects it. */
+  private enterDefinition(def: DefSpec, node: SyntaxNode, key: string) {
+    const c = this.context();
+    const nameNode = def.name(node);
+    if (c.inFunction || !nameNode || (def.when && !def.when(node, c))) {
+      this.frames.push({ key, fn: def.fn || c.inFunction });
+      return;
+    }
+    const name = nameNode.text;
+    this.defNames.add(nameNode.startIndex);
+    this.out.symbols.push(this.symbolFor(def, node, nameNode, c));
+    if (def.container) {
+      const supers = superTypes(node);
+      if (supers.length) this.out.supers![name] = supers;
+    }
+    this.frames.push({ key, container: def.container ? name : undefined, fn: def.fn, selfName: def.selfName?.(node) });
+  }
+
+  private symbolFor(def: DefSpec, node: SyntaxNode, nameNode: SyntaxNode, c: Ctx): SymbolRef {
+    const name = nameNode.text;
+    const line = node.startPosition.row + 1;
+    const sym: SymbolRef = {
+      name,
+      kind: typeof def.kind === 'string' ? def.kind : def.kind(node, c),
+      line,
+      endLine: node.endPosition.row + 1,
+      exported: this.spec.exported(name, node, nameNode),
+      signature: (this.lines[line - 1] ?? '').trim().slice(0, 200),
+    };
+    const parent = def.parent?.(node) ?? c.container;
+    if (parent) sym.parent = parent;
+    return sym;
+  }
+
+  private recordCall(call: (n: SyntaxNode) => Access | null, node: SyntaxNode) {
+    const a = call(node);
+    if (a?.name) this.uses.set(a.name.startIndex, { kind: 'call', receiver: this.receiverText(a.receiver) });
+  }
+
+  private recordMember(member: (n: SyntaxNode) => Access | null, node: SyntaxNode) {
+    const a = member(node);
+    if (a?.name && !this.uses.has(a.name.startIndex)) this.uses.set(a.name.startIndex, { kind: 'ref', receiver: this.receiverText(a.receiver) });
+  }
+
+  private recordIdentifier(node: SyntaxNode, known: KnownFn) {
+    const start = this.cursor.startIndex;
+    if (this.defNames.has(start)) return;
+    const name = node.text;
+    const use = this.uses.get(start);
+    if (!known(name, use?.receiver)) return;
+    if (this.spec.skipParents && node.parent && this.spec.skipParents.has(node.parent.type)) return;
+    const occ: Occurrence = { name, line: node.startPosition.row + 1, kind: this.importDepth ? 'import' : (use?.kind ?? 'ref') };
+    if (use?.receiver) occ.receiver = use.receiver;
+    this.out.occurrences.push(occ);
+  }
+}
+
+function walk(spec: LangSpec, root: SyntaxNode, lines: string[], known?: KnownFn): CodeFacts {
+  return new TreeWalker(spec, root, lines, known).run();
 }
 
 /** Base classes / interfaces named in a class header (best effort, as written). */

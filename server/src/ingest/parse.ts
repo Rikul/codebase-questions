@@ -313,7 +313,11 @@ export function isEntryPath(p: string, content: string): boolean {
 
 const MAX_PARSE_CHARS = 300_000;
 const MAX_SIGNAL_LINE = 2000;
-const NON_CODE_LANGS = new Set(['markdown', 'mdx', 'text', 'rst', 'html', 'css', 'scss', 'less', 'json', 'jsonc', 'xml']);
+/**
+ * Languages with no runtime signals (routes, env vars, security patterns). Deliberately not the same list as
+ * `NON_CODE_LANGS` in graph.ts: config files such as yaml or toml are still scanned here.
+ */
+const NO_SIGNAL_LANGS = new Set(['markdown', 'mdx', 'text', 'rst', 'html', 'css', 'scss', 'less', 'json', 'jsonc', 'xml']);
 /** Words that look like definitions to the symbol patterns but are keywords. */
 const NOT_SYMBOL_NAMES = new Set(['if', 'for', 'while', 'switch', 'catch', 'return', 'new', 'constructor', 'function', 'else', 'do', 'try']);
 
@@ -348,7 +352,7 @@ export function parseFile(p: string, lang: string | null, content: string): File
 }
 
 function isCodeLang(lang: string | null): boolean {
-  return lang !== null && !NON_CODE_LANGS.has(lang);
+  return lang !== null && !NO_SIGNAL_LANGS.has(lang);
 }
 
 function findImports(text: string, fam: string): ImportRef[] {

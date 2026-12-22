@@ -1,0 +1,1182 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`parseFile > keeps the facts for csharp: using and classes 1`] = `
+{
+  "envVars": [],
+  "httpCalls": [],
+  "imports": [
+    {
+      "line": 1,
+      "spec": "System",
+    },
+  ],
+  "infra": [],
+  "isEntry": true,
+  "isTest": false,
+  "routes": [],
+  "security": [],
+  "symbols": [
+    {
+      "endLine": 5,
+      "exported": true,
+      "kind": "class",
+      "line": 3,
+      "name": "P",
+      "signature": "public class P {",
+    },
+  ],
+}
+`;
+
+exports[`parseFile > keeps the facts for dockerfile-ish 1`] = `
+{
+  "envVars": [],
+  "httpCalls": [],
+  "imports": [],
+  "infra": [],
+  "isEntry": false,
+  "isTest": false,
+  "routes": [],
+  "security": [],
+  "symbols": [],
+}
+`;
+
+exports[`parseFile > keeps the facts for docs and data files get no runtime signals 1`] = `
+{
+  "envVars": [],
+  "httpCalls": [],
+  "imports": [],
+  "infra": [],
+  "isEntry": false,
+  "isTest": false,
+  "routes": [],
+  "security": [],
+  "symbols": [],
+}
+`;
+
+exports[`parseFile > keeps the facts for duplicate infra and env 1`] = `
+{
+  "envVars": [
+    {
+      "detail": "TOKEN_ONE",
+      "kind": "env",
+      "line": 1,
+    },
+  ],
+  "httpCalls": [
+    {
+      "line": 6,
+      "path": "/a",
+    },
+    {
+      "line": 6,
+      "path": "/b",
+    },
+  ],
+  "imports": [
+    {
+      "line": 3,
+      "spec": "pg",
+    },
+    {
+      "line": 5,
+      "spec": "redis",
+    },
+  ],
+  "infra": [
+    {
+      "detail": "import 'pg';",
+      "kind": "db:postgres",
+      "line": 3,
+    },
+    {
+      "detail": "const r = require('redis');",
+      "kind": "cache:redis",
+      "line": 5,
+    },
+    {
+      "detail": "fetch('/a'); axios.get('/b');",
+      "kind": "http-client",
+      "line": 6,
+    },
+  ],
+  "isEntry": false,
+  "isTest": false,
+  "routes": [],
+  "security": [],
+  "symbols": [
+    {
+      "endLine": 1,
+      "exported": false,
+      "kind": "variable",
+      "line": 1,
+      "name": "a",
+      "signature": "const a = process.env.TOKEN_ONE;",
+    },
+    {
+      "endLine": 2,
+      "exported": false,
+      "kind": "variable",
+      "line": 2,
+      "name": "b",
+      "signature": "const b = process.env.TOKEN_ONE;",
+    },
+    {
+      "endLine": 4,
+      "exported": false,
+      "kind": "variable",
+      "line": 4,
+      "name": "x",
+      "signature": "const x = from 'pg';",
+    },
+    {
+      "endLine": 5,
+      "exported": false,
+      "kind": "variable",
+      "line": 5,
+      "name": "r",
+      "signature": "const r = require('redis');",
+    },
+  ],
+}
+`;
+
+exports[`parseFile > keeps the facts for empty file 1`] = `
+{
+  "envVars": [],
+  "httpCalls": [],
+  "imports": [],
+  "infra": [],
+  "isEntry": false,
+  "isTest": false,
+  "routes": [],
+  "security": [],
+  "symbols": [],
+}
+`;
+
+exports[`parseFile > keeps the facts for entry by content 1`] = `
+{
+  "envVars": [],
+  "httpCalls": [],
+  "imports": [],
+  "infra": [],
+  "isEntry": true,
+  "isTest": false,
+  "routes": [],
+  "security": [],
+  "symbols": [
+    {
+      "endLine": 2,
+      "exported": true,
+      "kind": "function",
+      "line": 1,
+      "name": "go",
+      "signature": "def go():",
+    },
+  ],
+}
+`;
+
+exports[`parseFile > keeps the facts for entry by name, deep path is not 1`] = `
+{
+  "envVars": [],
+  "httpCalls": [],
+  "imports": [],
+  "infra": [],
+  "isEntry": false,
+  "isTest": false,
+  "routes": [],
+  "security": [],
+  "symbols": [
+    {
+      "endLine": 1,
+      "exported": true,
+      "kind": "variable",
+      "line": 1,
+      "name": "x",
+      "signature": "x = 1",
+    },
+  ],
+}
+`;
+
+exports[`parseFile > keeps the facts for entry by name, shallow 1`] = `
+{
+  "envVars": [],
+  "httpCalls": [],
+  "imports": [],
+  "infra": [],
+  "isEntry": true,
+  "isTest": false,
+  "routes": [],
+  "security": [],
+  "symbols": [],
+}
+`;
+
+exports[`parseFile > keeps the facts for go: import block, funcs, entry 1`] = `
+{
+  "envVars": [
+    {
+      "detail": "HOME_DIR",
+      "kind": "env",
+      "line": 11,
+    },
+  ],
+  "httpCalls": [],
+  "imports": [
+    {
+      "line": 4,
+      "spec": "fmt",
+    },
+    {
+      "line": 5,
+      "spec": "github.com/acme/app/internal/db",
+    },
+  ],
+  "infra": [],
+  "isEntry": true,
+  "isTest": false,
+  "routes": [],
+  "security": [],
+  "symbols": [
+    {
+      "endLine": 8,
+      "exported": true,
+      "kind": "type",
+      "line": 8,
+      "name": "Server",
+      "signature": "type Server struct {}",
+    },
+    {
+      "endLine": 9,
+      "exported": true,
+      "kind": "function",
+      "line": 9,
+      "name": "Handle",
+      "signature": "func (s *Server) Handle() {}",
+    },
+    {
+      "endLine": 13,
+      "exported": false,
+      "kind": "function",
+      "line": 10,
+      "name": "main",
+      "signature": "func main() {",
+    },
+    {
+      "endLine": 14,
+      "exported": false,
+      "kind": "function",
+      "line": 14,
+      "name": "helper",
+      "signature": "func helper() {}",
+    },
+  ],
+}
+`;
+
+exports[`parseFile > keeps the facts for go: single-line imports 1`] = `
+{
+  "envVars": [],
+  "httpCalls": [],
+  "imports": [
+    {
+      "line": 3,
+      "spec": "strings",
+    },
+    {
+      "line": 4,
+      "spec": "net/http",
+    },
+  ],
+  "infra": [],
+  "isEntry": false,
+  "isTest": false,
+  "routes": [],
+  "security": [],
+  "symbols": [
+    {
+      "endLine": 6,
+      "exported": true,
+      "kind": "function",
+      "line": 6,
+      "name": "Do",
+      "signature": "func Do() { strings.ToUpper("a") }",
+    },
+  ],
+}
+`;
+
+exports[`parseFile > keeps the facts for java: class and methods 1`] = `
+{
+  "envVars": [
+    {
+      "detail": "JAVA_HOME_X",
+      "kind": "env",
+      "line": 6,
+    },
+  ],
+  "httpCalls": [],
+  "imports": [
+    {
+      "line": 2,
+      "spec": "java.util.List",
+    },
+    {
+      "line": 3,
+      "spec": "org.junit.Assert",
+    },
+  ],
+  "infra": [],
+  "isEntry": true,
+  "isTest": false,
+  "routes": [
+    {
+      "line": 10,
+      "method": "GET",
+      "path": "/hello",
+    },
+  ],
+  "security": [],
+  "symbols": [
+    {
+      "endLine": 9,
+      "exported": true,
+      "kind": "class",
+      "line": 4,
+      "name": "App",
+      "signature": "public class App {",
+    },
+    {
+      "endLine": 7,
+      "exported": true,
+      "kind": "method",
+      "line": 5,
+      "name": "main",
+      "parent": "App",
+      "signature": "public static void main(String[] args) {",
+    },
+    {
+      "endLine": 8,
+      "exported": false,
+      "kind": "method",
+      "line": 8,
+      "name": "count",
+      "parent": "App",
+      "signature": "private int count() { return 1; }",
+    },
+  ],
+}
+`;
+
+exports[`parseFile > keeps the facts for js: imports, symbols, routes, env, http calls 1`] = `
+{
+  "envVars": [
+    {
+      "detail": "PORT",
+      "kind": "env",
+      "line": 14,
+    },
+  ],
+  "httpCalls": [
+    {
+      "line": 7,
+      "path": "/api/items/\${id}",
+    },
+    {
+      "line": 19,
+      "path": "/api/users",
+    },
+    {
+      "line": 20,
+      "path": "/x",
+    },
+  ],
+  "imports": [
+    {
+      "line": 1,
+      "spec": "express",
+    },
+    {
+      "line": 2,
+      "spec": "./lib",
+    },
+    {
+      "line": 4,
+      "spec": "./re",
+    },
+    {
+      "line": 3,
+      "spec": "fs",
+    },
+  ],
+  "infra": [
+    {
+      "detail": "return fetch(\`/api/items/\${id}\`);",
+      "kind": "http-client",
+      "line": 7,
+    },
+  ],
+  "isEntry": true,
+  "isTest": false,
+  "routes": [
+    {
+      "line": 13,
+      "method": "GET",
+      "path": "/health",
+    },
+    {
+      "line": 16,
+      "method": "POST",
+      "path": "/login",
+    },
+    {
+      "line": 17,
+      "method": "USE",
+      "path": "/api",
+    },
+  ],
+  "security": [
+    {
+      "detail": "router.post('/login', requireAuth, handler);",
+      "kind": "auth",
+      "line": 16,
+    },
+  ],
+  "symbols": [
+    {
+      "endLine": 3,
+      "exported": false,
+      "kind": "variable",
+      "line": 3,
+      "name": "fs",
+      "signature": "const fs = require('fs');",
+    },
+    {
+      "endLine": 9,
+      "exported": true,
+      "kind": "class",
+      "line": 5,
+      "name": "Svc",
+      "signature": "export default class Svc {",
+    },
+    {
+      "endLine": 8,
+      "exported": false,
+      "kind": "method",
+      "line": 6,
+      "name": "start",
+      "parent": "Svc",
+      "signature": "start() {",
+    },
+    {
+      "endLine": 10,
+      "exported": true,
+      "kind": "function",
+      "line": 10,
+      "name": "helper",
+      "signature": "export const helper = (x) => x + 1;",
+    },
+    {
+      "endLine": 11,
+      "exported": false,
+      "kind": "function",
+      "line": 11,
+      "name": "local",
+      "signature": "function local() {}",
+    },
+    {
+      "endLine": 12,
+      "exported": false,
+      "kind": "variable",
+      "line": 12,
+      "name": "app",
+      "signature": "const app = express();",
+    },
+    {
+      "endLine": 15,
+      "exported": false,
+      "kind": "route",
+      "line": 13,
+      "name": "GET /health",
+      "signature": "app.get('/health', (req, res) => {",
+    },
+    {
+      "endLine": 20,
+      "exported": false,
+      "kind": "variable",
+      "line": 20,
+      "name": "el",
+      "signature": "const el = document.getElementById('/x');",
+    },
+  ],
+}
+`;
+
+exports[`parseFile > keeps the facts for json is not code 1`] = `
+{
+  "envVars": [],
+  "httpCalls": [],
+  "imports": [],
+  "infra": [],
+  "isEntry": false,
+  "isTest": false,
+  "routes": [],
+  "security": [],
+  "symbols": [],
+}
+`;
+
+exports[`parseFile > keeps the facts for next route file with no path literal 1`] = `
+{
+  "envVars": [],
+  "httpCalls": [],
+  "imports": [],
+  "infra": [],
+  "isEntry": false,
+  "isTest": false,
+  "routes": [
+    {
+      "line": 1,
+      "method": "GET",
+      "path": "/app/api/users",
+    },
+    {
+      "line": 2,
+      "method": "POST",
+      "path": "/app/api/users",
+    },
+  ],
+  "security": [],
+  "symbols": [
+    {
+      "endLine": 1,
+      "exported": true,
+      "kind": "function",
+      "line": 1,
+      "name": "GET",
+      "signature": "export async function GET(req) { return Response.json([]); }",
+    },
+    {
+      "endLine": 2,
+      "exported": true,
+      "kind": "function",
+      "line": 2,
+      "name": "POST",
+      "signature": "export async function POST(req) {}",
+    },
+  ],
+}
+`;
+
+exports[`parseFile > keeps the facts for only newlines 1`] = `
+{
+  "envVars": [],
+  "httpCalls": [],
+  "imports": [],
+  "infra": [],
+  "isEntry": false,
+  "isTest": false,
+  "routes": [],
+  "security": [],
+  "symbols": [],
+}
+`;
+
+exports[`parseFile > keeps the facts for php and csharp 1`] = `
+{
+  "envVars": [],
+  "httpCalls": [],
+  "imports": [
+    {
+      "line": 2,
+      "spec": "App\\Models\\User",
+    },
+  ],
+  "infra": [],
+  "isEntry": false,
+  "isTest": false,
+  "routes": [],
+  "security": [],
+  "symbols": [
+    {
+      "endLine": 3,
+      "exported": false,
+      "kind": "class",
+      "line": 3,
+      "name": "A",
+      "signature": "class A { public function go() {} }",
+    },
+  ],
+}
+`;
+
+exports[`parseFile > keeps the facts for python: imports with commas, defs, decorators, routes 1`] = `
+{
+  "envVars": [
+    {
+      "detail": "SECRET_KEY",
+      "kind": "env",
+      "line": 10,
+    },
+    {
+      "detail": "DB_URL",
+      "kind": "env",
+      "line": 14,
+    },
+  ],
+  "httpCalls": [
+    {
+      "line": 23,
+      "path": "/v1/things",
+    },
+  ],
+  "imports": [
+    {
+      "line": 2,
+      "spec": ".models",
+    },
+    {
+      "line": 3,
+      "spec": "flask",
+    },
+    {
+      "line": 1,
+      "spec": "os",
+    },
+    {
+      "line": 1,
+      "spec": "sys",
+    },
+    {
+      "line": 4,
+      "spec": "json",
+    },
+  ],
+  "infra": [
+    {
+      "detail": "requests.get('/v1/things')",
+      "kind": "http-client",
+      "line": 23,
+    },
+  ],
+  "isEntry": true,
+  "isTest": false,
+  "routes": [
+    {
+      "line": 12,
+      "method": "GET",
+      "path": "/items/{id}",
+    },
+    {
+      "line": 8,
+      "method": "ROUTE",
+      "path": "/x",
+    },
+    {
+      "line": 12,
+      "method": "GET",
+      "path": "/items/{id}",
+    },
+  ],
+  "security": [
+    {
+      "detail": "x = pickle.loads(data)",
+      "kind": "deserialization",
+      "line": 24,
+    },
+    {
+      "detail": "subprocess.run(cmd, shell=True)",
+      "kind": "command-exec",
+      "line": 25,
+    },
+    {
+      "detail": "subprocess.run(cmd, shell=True)",
+      "kind": "shell-true",
+      "line": 25,
+    },
+  ],
+  "symbols": [
+    {
+      "endLine": 6,
+      "exported": true,
+      "kind": "variable",
+      "line": 6,
+      "name": "app",
+      "signature": "app = Flask(__name__)",
+    },
+    {
+      "endLine": 10,
+      "exported": true,
+      "kind": "function",
+      "line": 9,
+      "name": "view",
+      "signature": "ROUTE /x → def view():",
+    },
+    {
+      "endLine": 14,
+      "exported": true,
+      "kind": "function",
+      "line": 13,
+      "name": "item",
+      "signature": "GET /items/{id} → async def item(id):",
+    },
+    {
+      "endLine": 20,
+      "exported": false,
+      "kind": "class",
+      "line": 16,
+      "name": "_Private",
+      "signature": "class _Private:",
+    },
+    {
+      "endLine": 18,
+      "exported": true,
+      "kind": "method",
+      "line": 17,
+      "name": "method",
+      "parent": "_Private",
+      "signature": "def method(self):",
+    },
+    {
+      "endLine": 20,
+      "exported": false,
+      "kind": "method",
+      "line": 19,
+      "name": "_hidden",
+      "parent": "_Private",
+      "signature": "def _hidden(self):",
+    },
+    {
+      "endLine": 22,
+      "exported": true,
+      "kind": "constant",
+      "line": 22,
+      "name": "MAX_SIZE",
+      "signature": "MAX_SIZE = 10",
+    },
+    {
+      "endLine": 24,
+      "exported": true,
+      "kind": "variable",
+      "line": 24,
+      "name": "x",
+      "signature": "x = pickle.loads(data)",
+    },
+  ],
+}
+`;
+
+exports[`parseFile > keeps the facts for ruby: classes and end ranges 1`] = `
+{
+  "envVars": [
+    {
+      "detail": "RB_KEY",
+      "kind": "env",
+      "line": 4,
+    },
+  ],
+  "httpCalls": [],
+  "imports": [
+    {
+      "line": 1,
+      "spec": "json",
+    },
+  ],
+  "infra": [],
+  "isEntry": false,
+  "isTest": false,
+  "routes": [
+    {
+      "line": 7,
+      "method": "GET",
+      "path": "/ping",
+    },
+  ],
+  "security": [],
+  "symbols": [
+    {
+      "endLine": 6,
+      "exported": false,
+      "kind": "class",
+      "line": 2,
+      "name": "User",
+      "signature": "class User",
+    },
+    {
+      "endLine": 5,
+      "exported": false,
+      "kind": "method",
+      "line": 3,
+      "name": "name",
+      "parent": "User",
+      "signature": "def name",
+    },
+  ],
+}
+`;
+
+exports[`parseFile > keeps the facts for rust: fns and uses 1`] = `
+{
+  "envVars": [
+    {
+      "detail": "RUST_X",
+      "kind": "env",
+      "line": 4,
+    },
+  ],
+  "httpCalls": [],
+  "imports": [
+    {
+      "line": 1,
+      "spec": "std::io",
+    },
+    {
+      "line": 2,
+      "spec": "crate::foo::bar",
+    },
+  ],
+  "infra": [],
+  "isEntry": false,
+  "isTest": false,
+  "routes": [],
+  "security": [],
+  "symbols": [
+    {
+      "endLine": 5,
+      "exported": true,
+      "kind": "function",
+      "line": 3,
+      "name": "run",
+      "signature": "pub fn run() {",
+    },
+    {
+      "endLine": 6,
+      "exported": false,
+      "kind": "type",
+      "line": 6,
+      "name": "Thing",
+      "signature": "struct Thing;",
+    },
+  ],
+}
+`;
+
+exports[`parseFile > keeps the facts for test path python 1`] = `
+{
+  "envVars": [],
+  "httpCalls": [],
+  "imports": [
+    {
+      "line": 1,
+      "spec": "pytest",
+    },
+  ],
+  "infra": [
+    {
+      "detail": "requests.get('/x')",
+      "kind": "http-client",
+      "line": 2,
+    },
+  ],
+  "isEntry": false,
+  "isTest": true,
+  "routes": [],
+  "security": [
+    {
+      "detail": "eval(a)",
+      "kind": "code-exec",
+      "line": 3,
+    },
+  ],
+  "symbols": [],
+}
+`;
+
+exports[`parseFile > keeps the facts for ts: security and infra signals 1`] = `
+{
+  "envVars": [],
+  "httpCalls": [],
+  "imports": [
+    {
+      "line": 1,
+      "spec": "child_process",
+    },
+    {
+      "line": 16,
+      "spec": "pg",
+    },
+    {
+      "line": 18,
+      "spec": "@aws-sdk/client-s3",
+    },
+    {
+      "line": 17,
+      "spec": "ioredis",
+    },
+  ],
+  "infra": [
+    {
+      "detail": "fetch(req.body.url);",
+      "kind": "http-client",
+      "line": 14,
+    },
+    {
+      "detail": "import pg from 'pg'; const pool = new Pool();",
+      "kind": "db:postgres",
+      "line": 16,
+    },
+    {
+      "detail": "const redis = require('ioredis');",
+      "kind": "cache:redis",
+      "line": 17,
+    },
+    {
+      "detail": "import { S3Client } from '@aws-sdk/client-s3';",
+      "kind": "storage",
+      "line": 18,
+    },
+  ],
+  "isEntry": false,
+  "isTest": false,
+  "routes": [],
+  "security": [
+    {
+      "detail": "import { exec } from 'child_process';",
+      "kind": "command-exec",
+      "line": 1,
+    },
+    {
+      "detail": "const r = eval(input);",
+      "kind": "code-exec",
+      "line": 2,
+    },
+    {
+      "detail": "child_process.execSync(cmd);",
+      "kind": "command-exec",
+      "line": 3,
+    },
+    {
+      "detail": "db.query(\`SELECT * FROM t WHERE id = \${id}\`);",
+      "kind": "sql-concat",
+      "line": 4,
+    },
+    {
+      "detail": "el.innerHTML = html;",
+      "kind": "xss-sink",
+      "line": 6,
+    },
+    {
+      "detail": "const h = createHash('md5');",
+      "kind": "weak-crypto",
+      "line": 7,
+    },
+    {
+      "detail": "const password = 'abcdefghijklmnop1234';",
+      "kind": "hardcoded-secret",
+      "line": 8,
+    },
+    {
+      "detail": "const k = AKIAABCDEFGHIJKLMNOP;",
+      "kind": "hardcoded-secret",
+      "line": 9,
+    },
+    {
+      "detail": "const agent = { rejectUnauthorized: false };",
+      "kind": "tls-disabled",
+      "line": 10,
+    },
+    {
+      "detail": "res.setHeader('Access-Control-Allow-Origin', '*');",
+      "kind": "cors-wildcard",
+      "line": 11,
+    },
+    {
+      "detail": "const t = jwt.sign(p, s);",
+      "kind": "auth",
+      "line": 12,
+    },
+    {
+      "detail": "fs.readFile(req.query.file);",
+      "kind": "path-traversal",
+      "line": 13,
+    },
+    {
+      "detail": "fetch(req.body.url);",
+      "kind": "ssrf",
+      "line": 14,
+    },
+    {
+      "detail": "res.redirect(req.query.next);",
+      "kind": "redirect",
+      "line": 15,
+    },
+  ],
+  "symbols": [
+    {
+      "endLine": 2,
+      "exported": false,
+      "kind": "variable",
+      "line": 2,
+      "name": "r",
+      "signature": "const r = eval(input);",
+    },
+    {
+      "endLine": 5,
+      "exported": false,
+      "kind": "variable",
+      "line": 5,
+      "name": "q",
+      "signature": "const q = 'SELECT * FROM users WHERE name=\\'' + name + '\\'' + x;",
+    },
+    {
+      "endLine": 7,
+      "exported": false,
+      "kind": "variable",
+      "line": 7,
+      "name": "h",
+      "signature": "const h = createHash('md5');",
+    },
+    {
+      "endLine": 8,
+      "exported": false,
+      "kind": "variable",
+      "line": 8,
+      "name": "password",
+      "signature": "const password = 'abcdefghijklmnop1234';",
+    },
+    {
+      "endLine": 9,
+      "exported": false,
+      "kind": "variable",
+      "line": 9,
+      "name": "k",
+      "signature": "const k = AKIAABCDEFGHIJKLMNOP;",
+    },
+    {
+      "endLine": 10,
+      "exported": false,
+      "kind": "variable",
+      "line": 10,
+      "name": "agent",
+      "signature": "const agent = { rejectUnauthorized: false };",
+    },
+    {
+      "endLine": 12,
+      "exported": false,
+      "kind": "variable",
+      "line": 12,
+      "name": "t",
+      "signature": "const t = jwt.sign(p, s);",
+    },
+    {
+      "endLine": 17,
+      "exported": false,
+      "kind": "variable",
+      "line": 17,
+      "name": "redis",
+      "signature": "const redis = require('ioredis');",
+    },
+    {
+      "endLine": 19,
+      "exported": false,
+      "kind": "variable",
+      "line": 19,
+      "name": "c",
+      "signature": "const c = new OpenAI();",
+    },
+    {
+      "endLine": 20,
+      "exported": false,
+      "kind": "variable",
+      "line": 20,
+      "name": "long",
+      "signature": "const long = 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    },
+  ],
+}
+`;
+
+exports[`parseFile > keeps the facts for ts: tests are not scanned for http calls 1`] = `
+{
+  "envVars": [],
+  "httpCalls": [],
+  "imports": [
+    {
+      "line": 1,
+      "spec": "./x",
+    },
+  ],
+  "infra": [
+    {
+      "detail": "fetch('/api/ping');",
+      "kind": "http-client",
+      "line": 2,
+    },
+  ],
+  "isEntry": false,
+  "isTest": true,
+  "routes": [],
+  "security": [
+    {
+      "detail": "const s = eval(code);",
+      "kind": "code-exec",
+      "line": 4,
+    },
+  ],
+  "symbols": [
+    {
+      "endLine": 4,
+      "exported": false,
+      "kind": "variable",
+      "line": 4,
+      "name": "s",
+      "signature": "const s = eval(code);",
+    },
+  ],
+}
+`;
+
+exports[`parseFile > keeps the facts for unknown language (null) 1`] = `
+{
+  "envVars": [],
+  "httpCalls": [],
+  "imports": [],
+  "infra": [],
+  "isEntry": false,
+  "isTest": false,
+  "routes": [],
+  "security": [],
+  "symbols": [],
+}
+`;
+
+exports[`parseFile > keeps the facts for unsupported but code-like language 1`] = `
+{
+  "envVars": [
+    {
+      "detail": "FOO_BAR",
+      "kind": "env",
+      "line": 3,
+    },
+  ],
+  "httpCalls": [],
+  "imports": [],
+  "infra": [],
+  "isEntry": false,
+  "isTest": false,
+  "routes": [],
+  "security": [
+    {
+      "detail": "eval(z)",
+      "kind": "code-exec",
+      "line": 2,
+    },
+  ],
+  "symbols": [],
+}
+`;

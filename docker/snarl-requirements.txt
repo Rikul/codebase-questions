@@ -165,9 +165,9 @@ pathspec==1.1.1 \
     --hash=sha256:17db5ecd524104a120e173814c90367a96a98d07c45b2e10c2f3919fff91bf5a \
     --hash=sha256:a00ce642f577bf7f473932318056212bc4f8bfdf53128c78bbd5af0b9b20b189
     # via snarl-code
-snarl-code==0.2.0 \
-    --hash=sha256:601506560c253ec0bc660ca1559b75fc553945db30efe3fe91f69b78cfa760bb \
-    --hash=sha256:7e77825e1c0d95c57747fb0bed416c28fef97a88492ddf95b749fdd304d91d4c
+snarl-code==0.2.1 \
+    --hash=sha256:a0bcccce19980bdd8280109c9253e7cf3620d01675ae9b84b8b2085f0df6818d \
+    --hash=sha256:d48cea6f08feda194dc50c4b4492e0330da0bdf70c923687cfa5e74f5f0ebc56
     # via -r docker/snarl.in
 tree-sitter==0.27.0 \
     --hash=sha256:09f8f1f9350a710f13db0580fcac1bb3ae263aabf4cf7c1ed39f476b853c8ee8 \

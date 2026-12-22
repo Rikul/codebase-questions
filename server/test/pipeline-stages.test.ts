@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ANALYSIS_STEPS } from '@cq/shared';
 import { openDb } from '../src/db/index.js';
 import { analyzeDirectory } from '../src/ingest/pipeline.js';
-import type { EmbeddingProvider } from '../src/llm/index.js';
+import type { EmbeddingProvider, LLMProvider } from '../src/llm/index.js';
 import { MockProvider } from '../src/llm/mock.js';
 
 const FIXTURE = path.join(import.meta.dirname, 'fixtures/sample-app');
@@ -36,7 +36,7 @@ async function run(
   const out: Run = { db, stages: [], messages: [], fractions: [], warnings: [], events: [], review: null };
   await analyzeDirectory(
     db,
-    new MockProvider(),
+    opts.llm ?? new MockProvider(),
     opts.embeddings ?? null,
     'r',
     opts.dir ?? FIXTURE,
@@ -55,13 +55,15 @@ async function run(
   return out;
 }
 
-const fakeEmbeddings = (fail = false): EmbeddingProvider & { calls: number } => ({
+const fakeEmbeddings = (fail = false): EmbeddingProvider & { calls: number; embedded: string[] } => ({
   name: 'fake',
   model: 'fake-1',
   dimensions: 2,
   calls: 0,
+  embedded: [],
   async embed(texts: string[]) {
     this.calls++;
+    this.embedded.push(...texts);
     if (fail) throw new Error('boom');
     return texts.map((t) => new Float32Array([t.length, 1]));
   },
@@ -109,10 +111,10 @@ describe('analyzeDirectory stages', () => {
     expect(q(`SELECT count(*) n FROM components WHERE repo_id='r'`).n).toBeGreaterThan(3);
   });
 
-  it('stores a summary for every file, and only marks model-written ones with a hash', () => {
+  it('stores a heuristic summary for files and no model-summary hash when the provider is the offline mock', () => {
     const rows = main.db.prepare(`SELECT summary, summary_hash FROM files WHERE repo_id='r'`).all() as any[];
-    expect(rows.every((r) => typeof r.summary === 'string' || r.summary === null)).toBe(true);
     expect(rows.some((r) => r.summary)).toBe(true);
+    expect(rows.every((r) => r.summary_hash === null)).toBe(true);
   });
 
   it('refuses a directory with no readable files', async () => {
@@ -179,5 +181,76 @@ describe('analyzeDirectory history', () => {
     expect(r.warnings.some((w) => w.startsWith('History indexing failed:'))).toBe(true);
     expect(r.stages).toContain('insights');
     expect(r.events).toEqual(['results', 'review-started', 'returned']);
+  });
+});
+
+/** A provider that is not the offline mock, so key files get model-written summaries; everything else uses the mock's heuristics. */
+function recordingLlm() {
+  const mock = new MockProvider();
+  const summarized: string[] = [];
+  const llm: LLMProvider = {
+    name: 'fake-llm',
+    model: 'fake-1',
+    complete: (o) => mock.complete(o),
+    stream: (o) => mock.stream(o),
+    runAgent: (o) => mock.runAgent(o),
+    async completeJSON(o) {
+      if (o.name !== 'file_summaries') return mock.completeJSON(o);
+      const paths = [...JSON.stringify(o.messages).matchAll(/=== FILE: (.+?) \(\d+ lines\) ===/g)].map((m) => m[1]);
+      summarized.push(...paths);
+      return o.schema.parse({ files: paths.map((p) => ({ path: p, summary: `model summary of ${p}` })) });
+    },
+  };
+  return { llm, summarized };
+}
+
+describe('analyzeDirectory re-analysis reuses earlier work', () => {
+  let dir = '';
+  beforeAll(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cq-reuse-'));
+    fs.cpSync(FIXTURE, dir, { recursive: true });
+  });
+  afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  it('keeps model summaries and vectors for unchanged files, and redoes only a changed file', async () => {
+    const db = openDb(':memory:');
+    const { llm, summarized } = recordingLlm();
+    const emb = fakeEmbeddings();
+    const embedded = () => emb.embedded.splice(0);
+
+    // First analysis: key files get a model summary (and a hash), chunks get vectors.
+    await run({ db, dir, llm, embeddings: emb });
+    const rows = () =>
+      db.prepare(`SELECT path, summary, summary_hash FROM files WHERE repo_id='r'`).all() as { path: string; summary: string; summary_hash: string | null }[];
+    const withHash = rows().filter((r) => r.summary_hash !== null);
+    expect(withHash.length).toBeGreaterThan(0);
+    expect(withHash.every((r) => r.summary === `model summary of ${r.path}`)).toBe(true);
+    expect(
+      rows()
+        .filter((r) => r.summary_hash === null)
+        .every((r) => !r.summary.startsWith('model summary')),
+    ).toBe(true);
+    expect([...new Set(summarized)].sort()).toEqual(withHash.map((r) => r.path).sort());
+    expect(embedded().length).toBeGreaterThan(0);
+    const before = new Map(rows().map((r) => [r.path, r]));
+    const vectorsBefore = (db.prepare(`SELECT count(embedding) n FROM chunks WHERE repo_id='r'`).get() as any).n;
+    summarized.length = 0;
+
+    // Nothing changed: no model summaries and no embeddings are requested again, and nothing is lost.
+    const again = await run({ db, dir, llm, embeddings: emb });
+    expect(summarized).toEqual([]);
+    expect(embedded()).toEqual([]);
+    expect(again.messages.some((m) => m.startsWith('embed:'))).toBe(false);
+    expect(new Map(rows().map((r) => [r.path, r]))).toEqual(before);
+    expect((db.prepare(`SELECT count(embedding) n FROM chunks WHERE repo_id='r'`).get() as any).n).toBe(vectorsBefore);
+
+    // One summarized file changes: only it is summarized and embedded again.
+    const changed = withHash[0].path;
+    fs.appendFileSync(path.join(dir, changed), '\n// changed\n');
+    await run({ db, dir, llm, embeddings: emb });
+    expect(summarized).toEqual([changed]);
+    expect([...new Set(embedded().map((t) => t.split('\n')[0]))]).toEqual([changed]);
+    expect(rows().find((r) => r.path === changed)!.summary_hash).not.toBe(before.get(changed)!.summary_hash);
+    expect(rows().filter((r) => r.path !== changed)).toEqual([...before.values()].filter((r) => r.path !== changed));
   });
 });

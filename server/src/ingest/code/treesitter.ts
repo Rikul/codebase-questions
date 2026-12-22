@@ -609,23 +609,27 @@ class TreeWalker {
   }
 
   run(): CodeFacts {
-    this.enter();
-    outer: for (;;) {
-      if (this.cursor.gotoFirstChild()) {
-        this.enter();
-        continue;
-      }
-      for (;;) {
-        this.exit();
-        if (this.cursor.gotoNextSibling()) {
+    try {
+      this.enter();
+      outer: for (;;) {
+        if (this.cursor.gotoFirstChild()) {
           this.enter();
-          continue outer;
+          continue;
         }
-        if (!this.cursor.gotoParent()) break outer;
+        for (;;) {
+          this.exit();
+          if (this.cursor.gotoNextSibling()) {
+            this.enter();
+            continue outer;
+          }
+          if (!this.cursor.gotoParent()) break outer;
+        }
       }
+      return this.out;
+    } finally {
+      // Always free the wasm-side cursor, even if a language handler throws.
+      this.cursor.delete();
     }
-    this.cursor.delete();
-    return this.out;
   }
 
   private nodeKey(): string {

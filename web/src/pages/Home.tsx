@@ -290,17 +290,6 @@ export function Home() {
         )}
       </div>
 
-      <div className="cat-grid">
-        {CATEGORIES.map((c) => (
-          <div key={c} className="card cat-card">
-            <div className="icon">{CATEGORY_META[c].icon}</div>
-            <b>{CATEGORY_META[c].label}</b>
-            <div className="muted small" style={{ marginTop: 4 }}>
-              {CAT_DESC[c]}
-            </div>
-          </div>
-        ))}
-      </div>
       {cfg && (
         <div className="muted small" style={{ marginTop: 18 }}>
           LLM: {cfg.provider} ({cfg.model}) · search: {cfg.embeddings ? `hybrid (${cfg.embeddings} embeddings)` : 'keyword'}

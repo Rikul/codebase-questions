@@ -7,7 +7,6 @@ import { getArchitecture, safeHelpUri, staticFindings } from '../routes/queries.
 import type { DB } from '../db/index.js';
 import { json } from '../db/index.js';
 import { agentGuidance, repositoryFacts } from '../llm/agent.js';
-import { SIGNAL_SEVERITY } from '../analyze/context.js';
 import type { ToolCaller } from '../llm/agent.js';
 import type { EmbeddingProvider, LLMProvider } from '../llm/index.js';
 import { agentWithFallback } from '../llm/index.js';
@@ -56,30 +55,6 @@ interface FileRow {
   meta: string | null;
 }
 
-function signalFindings(rows: FileRow[], limit: number): ReviewFinding[] {
-  const out: ReviewFinding[] = [];
-  for (const f of rows) {
-    const meta = json<any>(f.meta, {});
-    if (meta.isTest) continue;
-    for (const s of (meta.security ?? []) as { kind: string; line: number; detail: string }[]) {
-      const severity: ReviewSeverity | undefined = SIGNAL_SEVERITY[s.kind];
-      if (!severity || out.length >= limit) continue;
-      out.push({
-        severity,
-        kind: 'security',
-        title: `Possible ${s.kind.replace(/-/g, ' ')} in ${f.path.split('/').pop()}`,
-        path: f.path,
-        startLine: s.line,
-        endLine: s.line,
-        detail: `Static pattern match at [${f.path}:${s.line}-${s.line}]: \`${s.detail.replace(/`/g, "'")}\`. Confirm by reading the code; this may be a false positive.`,
-        source: 'static',
-        tool: 'patterns',
-      });
-    }
-  }
-  return out;
-}
-
 async function todoFindings(call: ToolCaller, prefix?: string): Promise<ReviewFinding[]> {
   const hits = ((await call('grep', { pattern: '\\b(TODO|FIXME|HACK|XXX)\\b', ...(prefix ? { path_prefix: prefix } : {}) }).catch(() => [])) ?? []) as {
     path: string;
@@ -100,14 +75,14 @@ async function todoFindings(call: ToolCaller, prefix?: string): Promise<ReviewFi
 function staticSummary(findings: ReviewFinding[], scope: string): string {
   const counts = REVIEW_SEVERITIES.map((s) => [s, findings.filter((f) => f.severity === s).length] as const).filter(([, n]) => n);
   return [
-    `Static review of ${scope}, built from pattern matches and file statistics (no LLM is configured, or the model run failed).`,
+    `Basic review of ${scope}, built from file statistics and TODO markers (no LLM is configured, or the model run failed).`,
     findings.length
-      ? `Found ${findings.length} item${findings.length === 1 ? '' : 's'}: ${counts.map(([s, n]) => `${n} ${s}`).join(', ')}. Pattern matches need confirming in the code.`
-      : 'No static warning signs were found.',
+      ? `Found ${findings.length} item${findings.length === 1 ? '' : 's'}: ${counts.map(([s, n]) => `${n} ${s}`).join(', ')}.`
+      : 'No warning signs were found.',
   ].join(' ');
 }
 
-/** Findings from external static analysis tools (not the built-in patterns) for the review prompt and merge. */
+/** Findings from external static analysis tools (not the built-in patterns) for the file review prompt. */
 function toolFindings(db: DB, repoId: string, opts: { path?: string; minSeverity: ReviewSeverity; limit: number }): StaticFinding[] {
   return staticFindings(db, repoId, { path: opts.path, minSeverity: opts.minSeverity, toolsOnly: true, limit: opts.limit }).findings;
 }
@@ -140,9 +115,20 @@ export function staticToReview(f: StaticFinding): ReviewFinding {
 }
 
 /**
- * Add tool findings the review does not already cover (same file, within a few lines), so a
- * confirmed issue from semgrep, gitleaks or osv-scanner always shows up in the review.
+ * Static analysis findings (tools and built-in patterns) the review does not already cover, in
+ * review form. They are not stored in the review: the Review tab shows them only when asked
+ * (its "Show static findings" button), rated high or above for the full review and medium or above
+ * for a file review.
  */
+export function staticForReview(db: DB, repoId: string, path: string | null): { findings: ReviewFinding[]; total: number } {
+  const review = stored(db, repoId, path ? fileKey(path) : FULL_KEY)?.review ?? { summaryMd: '', findings: [] };
+  const found = staticFindings(db, repoId, { path: path ?? undefined, minSeverity: path ? 'medium' : 'high', limit: path ? 200 : 50 });
+  const added = mergeStatic(review, found.findings).findings.filter((f) => f.source === 'static');
+  // Cleaned like review findings: no locations in unindexed files, no lines past the end.
+  return { findings: clean(new RepoIndex(db, repoId, null), { summaryMd: '', findings: added }).findings, total: found.total };
+}
+
+/** Add the tool findings the review does not already cover (same file, overlapping lines, or naming the rule). */
 export function mergeStatic(review: Review, findings: StaticFinding[]): Review {
   // Covered only by a review finding about the same issue, in the same file: one that names the
   // tool's rule or advisory id, or one of the same kind, at least as severe, whose line range
@@ -176,16 +162,25 @@ function stored(db: DB, repoId: string, key: string): { version: string; review:
   const row = db.prepare('SELECT version, content, created_at FROM reviews WHERE repo_id=? AND key=?').get(repoId, key) as any;
   if (!row) return null;
   const parsed = ReviewSchema.safeParse(json(row.content, null));
-  return parsed.success ? { version: row.version, review: parsed.data, createdAt: row.created_at } : null;
+  return parsed.success ? { version: row.version, review: withoutStatic(parsed.data), createdAt: row.created_at } : null;
 }
 
-/** Drop findings that point at files outside the repo, and keep line numbers inside the file. */
-/** Server-set fields come only from our own code: the model's copies are dropped. */
-function stripSource(review: Review, scripted = false): Review {
+/**
+ * Reviews stored before static findings moved behind the Review tab's button had them merged in,
+ * with a sentence in the summary saying so: both are left out when reading.
+ */
+function withoutStatic(review: Review): Review {
+  if (!review.findings.some((f) => f.source === 'static')) return review;
   return {
     ...review,
-    findings: review.findings.map(({ source, tool, ...rest }): ReviewFinding => ({ ...rest, ...(scripted && source ? { source, tool } : {}) })),
+    summaryMd: review.summaryMd.replace(/\n\nStatic analysis tools \([^)]*\) reported \d+ more findings?, listed with the tool's name\.$/, ''),
+    findings: review.findings.filter((f) => f.source !== 'static'),
   };
+}
+
+/** Server-set fields come only from our own code: the model's copies are dropped. */
+function stripSource(review: Review): Review {
+  return { ...review, findings: review.findings.map(({ source: _source, tool: _tool, ...rest }): ReviewFinding => rest) };
 }
 
 /**
@@ -293,8 +288,7 @@ async function runFull(
       onEvent: agentEventMapper(emit),
       scripted: async (call) => {
         const files = db.prepare('SELECT path, lines, summary, hash, meta FROM files WHERE repo_id=?').all(repoId) as FileRow[];
-        const findings = signalFindings(files, 20);
-        findings.push(...(await todoFindings(call)));
+        const findings = await todoFindings(call);
         for (const f of files
           .filter((x) => x.lines > 800 && !json<any>(x.meta, {}).isTest)
           .sort((a, b) => b.lines - a.lines)
@@ -322,11 +316,7 @@ async function runFull(
     },
     onWarn ?? ((w) => emit({ type: 'step', step: { id: 'fallback', label: w, tool: 'fallback', status: 'error' } })),
   );
-  // Merged tool findings go through clean() too, like the model's.
-  const review = clean(
-    ix,
-    mergeStatic(stripSource(scripted ?? (run.final as Review), Boolean(scripted)), toolFindings(db, repoId, { minSeverity: 'high', limit: 25 })),
-  );
+  const review = clean(ix, stripSource(scripted ?? (run.final as Review)));
   if (!db.prepare('SELECT 1 FROM repos WHERE id=?').get(repoId)) return;
   const createdAt = save(db, repoId, FULL_KEY, version, review);
   emit({ type: 'result', path: null, review, cached: false, createdAt });
@@ -373,8 +363,7 @@ async function runFile(
       onEvent: agentEventMapper(emit),
       scripted: async (call) => {
         await call('read_file', { path: p }).catch(() => undefined);
-        const findings = signalFindings([file], 12);
-        findings.push(...(await todoFindings(call, p)).filter((f) => f.path === p));
+        const findings = (await todoFindings(call, p)).filter((f) => f.path === p);
         if (file.lines > 800)
           findings.push({
             severity: 'low',
@@ -389,11 +378,7 @@ async function runFile(
     },
     (w) => emit({ type: 'step', step: { id: 'fallback', label: w, tool: 'fallback', status: 'error' } }),
   );
-  // Merged: every medium-or-worse tool finding in the file, not just the ones that fit in the prompt.
-  const review = clean(
-    ix,
-    mergeStatic(stripSource(scripted ?? (run.final as Review), Boolean(scripted)), toolFindings(db, repoId, { path: p, minSeverity: 'medium', limit: 200 })),
-  );
+  const review = clean(ix, stripSource(scripted ?? (run.final as Review)));
   if (!db.prepare('SELECT 1 FROM repos WHERE id=?').get(repoId)) return;
   const createdAt = save(db, repoId, key, file.hash, review);
   emit({ type: 'result', path: p, review, cached: false, createdAt });
@@ -494,7 +479,7 @@ export function listReviews(db: DB, repoId: string): ReviewEntry[] {
     .all(repoId) as any[];
   return rows.map((r) => {
     const review = json<Review | null>(r.content, null);
-    const findings = review?.findings ?? [];
+    const findings = (review?.findings ?? []).filter((f) => f.source !== 'static');
     const worst = findings.length ? findings.reduce((w, f) => (rank(f.severity) < rank(w) ? f.severity : w), findings[0].severity) : null;
     const path = r.key === FULL_KEY ? null : String(r.key).slice('file:'.length);
     return { path, createdAt: r.created_at, findings: findings.length, worst, stale: path ? r.hash !== r.version : r.version !== head };

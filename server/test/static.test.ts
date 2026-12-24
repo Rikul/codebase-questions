@@ -11,7 +11,7 @@ import { patternFindings, runStaticAnalysis, selectTools } from '../src/ingest/s
 import { EXTERNAL_TOOLS, FALLBACK_MEMORY_MS, rememberFallback, runExternalTool } from '../src/ingest/static/tools.js';
 import { findBinary, runTool, toolEnv } from '../src/ingest/static/run.js';
 import { parseFile } from '../src/ingest/parse.js';
-import { getReview, mergeStatic, startReview } from '../src/agent/review.js';
+import { getReview, listReviews, mergeStatic, staticForReview } from '../src/agent/review.js';
 import { RepoIndex, repoTools } from '../src/agent/tools.js';
 import { saveStaticFindings, staticFindings } from '../src/routes/queries.js';
 import { exportProject, importProject } from '../src/export/export.js';
@@ -308,19 +308,41 @@ describe('external tools in the pipeline', () => {
     expect(staticFindings(db, repoId, { minSeverity: 'high' }).findings.every((f) => ['critical', 'high'].includes(f.severity))).toBe(true);
   });
 
-  it('adds high-severity tool findings to the code review', () => {
+  it('keeps static findings out of the stored review, and lists them on request', () => {
     const review = getReview(db, repoId, null)!.review;
-    // The built-in pattern at line 10 is already in the (offline) review; semgrep's line 4 is added.
-    const atLine10 = review.findings.filter((f) => f.path === 'src/services/userService.ts' && f.startLine === 10);
-    expect(atLine10).toHaveLength(1);
-    expect(atLine10[0]).toMatchObject({ source: 'static', tool: 'patterns' });
-    expect(review.summaryMd).toMatch(/Static analysis tools \(.*semgrep.*\) reported 2 more findings/);
-    const fromTools = review.findings.filter((f) => f.source === 'static' && f.tool !== 'patterns');
-    expect(fromTools.map((f) => f.tool).sort()).toEqual(['gitleaks', 'semgrep']);
-    expect(fromTools.find((f) => f.tool === 'semgrep')).toMatchObject({ path: 'src/services/userService.ts', startLine: 4, kind: 'security' });
+    expect(review.findings.filter((f) => f.source === 'static')).toEqual([]);
+    expect(review.summaryMd).not.toMatch(/Static analysis tools/);
+
+    // The Review tab's button: high or above for the full review, patterns and tools, each with its tool name.
+    const { findings, total } = staticForReview(db, repoId, null);
+    expect(total).toBeGreaterThan(0);
+    expect(findings.every((f) => f.source === 'static' && f.tool && ['critical', 'high'].includes(f.severity))).toBe(true);
+    expect(findings.map((f) => f.tool)).toEqual(expect.arrayContaining(['gitleaks', 'semgrep', 'patterns']));
+    expect(findings.find((f) => f.tool === 'semgrep')).toMatchObject({ path: 'src/services/userService.ts', startLine: 4, kind: 'security' });
+    // A file review gets medium or above in that file.
+    const file = staticForReview(db, repoId, 'src/services/userService.ts').findings;
+    expect(file.length).toBeGreaterThan(0);
+    expect(file.every((f) => f.path === 'src/services/userService.ts' && f.severity !== 'low' && f.severity !== 'info')).toBe(true);
   });
 
-  it("cleans merged tool findings like the model's: no unindexed paths, no lines past the end", async () => {
+  it('hides static findings merged into reviews stored before, and leaves them out of the sidebar counts', () => {
+    const id = 'old-review';
+    db.prepare(`INSERT INTO repos (id, name, url, status) VALUES (?, 'old', 'upload:old', 'ready')`).run(id);
+    const old = {
+      summaryMd: "Model summary.\n\nStatic analysis tools (semgrep) reported 1 more finding, listed with the tool's name.",
+      findings: [
+        { severity: 'low', kind: 'bug', title: 'model', detail: 'x' },
+        { severity: 'high', kind: 'security', title: 'tool', detail: 'y', source: 'static', tool: 'semgrep' },
+      ],
+    };
+    db.prepare(`INSERT INTO reviews (repo_id, key, version, content, created_at) VALUES (?, 'full', 'v', ?, 't')`).run(id, JSON.stringify(old));
+    const review = getReview(db, id, null)!.review;
+    expect(review.summaryMd).toBe('Model summary.');
+    expect(review.findings.map((f) => f.title)).toEqual(['model']);
+    expect(listReviews(db, id)[0]).toMatchObject({ findings: 1, worst: 'low' });
+  });
+
+  it("cleans static findings like the model's: no unindexed paths, no lines past the end", async () => {
     const id = 'merge-clean';
     db.prepare(`INSERT INTO repos (id, name, url, status) VALUES (?, 'mc', 'upload:mc', 'running')`).run(id);
     await analyzeDirectory(db, new MockProvider(), null, id, FIXTURE, () => undefined);
@@ -334,14 +356,10 @@ describe('external tools in the pipeline', () => {
       ],
       [],
     );
-    await new Promise<void>((resolve, reject) => {
-      const run = startReview(db, new MockProvider(), null, id, null);
-      run.done.then(resolve, reject);
-    });
-    const review = getReview(db, id, null)!.review;
-    const osv = review.findings.find((f) => f.tool === 'osv-scanner')!;
+    const { findings } = staticForReview(db, id, null);
+    const osv = findings.find((f) => f.tool === 'osv-scanner')!;
     expect(osv.path).toBeUndefined();
-    const eof = review.findings.find((f) => f.tool === 'semgrep')!;
+    const eof = findings.find((f) => f.tool === 'semgrep')!;
     expect(eof.path).toBe('src/services/userService.ts');
     expect(eof.startLine).toBeUndefined();
   });

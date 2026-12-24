@@ -92,7 +92,9 @@ describe('analysis pipeline (offline provider)', () => {
 
   it('writes the full codebase review in the background step', () => {
     const full = getReview(db, repoId, null);
-    expect(full?.review.summaryMd).toMatch(/Static review/);
+    expect(full?.review.summaryMd).toMatch(/Basic review/);
+    // Static findings are not part of the review; the Review tab shows them on request.
+    expect(full?.review.findings.some((f) => f.source === 'static')).toBe(false);
     expect(listReviews(db, repoId)[0]).toMatchObject({ path: null });
   });
 

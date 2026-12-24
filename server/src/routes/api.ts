@@ -22,7 +22,7 @@ import { invalidateVectors } from '../qa/retrieve.js';
 import { fileContent, fileTree, getArchitecture, refactorReport, snippet, staticFindings } from './queries.js';
 import { clickableIdentifiers, explain } from '../agent/explain.js';
 import { listCommits, repoStats } from '../history/commits.js';
-import { getReview, listReviews, reviewRunning, runningFileReviews, streamReview } from '../agent/review.js';
+import { getReview, listReviews, reviewRunning, runningFileReviews, staticForReview, streamReview } from '../agent/review.js';
 import { answerOnDiagram } from '../agent/diagram.js';
 import { RepoIndex } from '../agent/tools.js';
 import { fileHistory, repoHistorySummary } from '../history/index.js';
@@ -503,6 +503,13 @@ export function apiRouter(db: DB, llm: LLMProvider, embeddings: EmbeddingProvide
   r.get('/repos/:id/reviews', (req, res) => {
     if (!getRepo(req, res)) return;
     res.json({ reviews: listReviews(db, req.params.id), running: { full: reviewRunning(req.params.id, null), files: runningFileReviews(req.params.id) } });
+  });
+
+  // Static findings the stored review does not cover; the Review tab asks for them with a button.
+  r.get('/repos/:id/review/static', (req, res) => {
+    if (!getRepo(req, res)) return;
+    const p = typeof req.query.path === 'string' && req.query.path ? req.query.path : null;
+    res.json(staticForReview(db, req.params.id, p));
   });
 
   r.get('/repos/:id/review', (req, res) => {

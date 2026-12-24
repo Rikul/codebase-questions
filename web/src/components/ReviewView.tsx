@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { AgentStep, Review, ReviewEvent, ReviewList, ReviewSeverity, StaticFindingList } from '@cq/shared';
+import type { AgentStep, Review, ReviewEvent, ReviewFinding, ReviewList, ReviewSeverity, StaticFindingList } from '@cq/shared';
 import { REVIEW_SEVERITIES } from '@cq/shared';
 import { api, streamPost } from '../lib/api';
 import { useRepo } from '../lib/repoContext';
@@ -21,6 +21,8 @@ export function ReviewView({ path }: { path: string | null }) {
   const [steps, setSteps] = useState<AgentStep[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<ReviewSeverity | null>(null);
+  /** Static findings are not part of a review: they are listed with it only after the user asks. */
+  const [showStatic, setShowStatic] = useState(false);
   const abort = useRef<AbortController | null>(null);
   const background = repo.status === 'enriching';
   const entries = list?.reviews ?? [];
@@ -83,6 +85,7 @@ export function ReviewView({ path }: { path: string | null }) {
     setError(null);
     setRunning(false);
     setFilter(null);
+    setShowStatic(false);
     if (path) run(false); // a file review starts (or loads, or joins) when opened
     return () => {
       abort.current?.abort();
@@ -111,22 +114,40 @@ export function ReviewView({ path }: { path: string | null }) {
   useEffect(() => {
     let active = true;
     setStatics(null);
-    // Only external tools: their findings are what the review merges (the built-in patterns are prompt hints).
-    api<StaticFindingList>(`/repos/${repo.id}/static-findings?toolsOnly=true&limit=1${path ? `&path=${encodeURIComponent(path)}` : ''}`)
+    api<StaticFindingList>(`/repos/${repo.id}/static-findings?limit=1${path ? `&path=${encodeURIComponent(path)}` : ''}`)
       .then((d) => active && setStatics(d))
       .catch(() => undefined);
     return () => {
       active = false;
     };
   }, [repo.id, repo.status, path]);
-  // Tool names come from the runs. An import can carry findings without runs, and this request loads
-  // only one finding, so then no names are shown rather than a partial list.
-  const staticTools = statics?.runs.filter((r) => r.status === 'ran' && r.tool !== 'patterns').map((r) => r.tool) ?? [];
+  const staticTools = statics?.runs.filter((r) => r.status === 'ran').map((r) => (r.tool === 'patterns' ? 'built-in patterns' : r.tool)) ?? [];
+
+  // The ones the review does not cover (high or above for the full review, medium or above for a
+  // file), shown below the review's own findings once the user clicks "Show".
+  const [extra, setExtra] = useState<ReviewFinding[] | null>(null);
+  const reviewedAt = result?.createdAt;
+  useEffect(() => {
+    let active = true;
+    setExtra(null);
+    if (!reviewedAt || !statics?.total) return;
+    api<{ findings: ReviewFinding[] }>(`/repos/${repo.id}/review/static${path ? `?path=${encodeURIComponent(path)}` : ''}`)
+      .then((d) => active && setExtra(d.findings))
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [repo.id, path, reviewedAt, statics?.total]);
 
   const files = entries.filter((e) => e.path);
   const full = entries.find((e) => !e.path);
   const review = result?.review;
-  const shown = review ? review.findings.filter((f) => !filter || f.severity === filter) : [];
+  // Most severe first, as the review itself is sorted; static ones carry their tool's chip.
+  const listed = review
+    ? [...review.findings, ...(showStatic && extra ? extra : [])].sort((a, b) => REVIEW_SEVERITIES.indexOf(a.severity) - REVIEW_SEVERITIES.indexOf(b.severity))
+    : [];
+  const shown = listed.filter((f) => !filter || f.severity === filter);
+  const staticShown = showStatic && extra ? extra.length : 0;
 
   return (
     <div className="chat">
@@ -203,11 +224,20 @@ export function ReviewView({ path }: { path: string | null }) {
           {statics && statics.total > 0 && (
             <div className="card insight small row" style={{ flexWrap: 'wrap' }}>
               <span className="grow">
-                ⚑ Static analysis tools{staticTools.length ? ` (${staticTools.join(', ')})` : ''} found <b>{statics.total}</b> item
+                ⚑ Static analysis{staticTools.length ? ` (${staticTools.join(', ')})` : ''} found <b>{statics.total}</b> item
                 {statics.total === 1 ? '' : 's'}
-                {path ? ' in this file' : ''}. Those rated {path ? 'medium' : 'high'} or above that the review did not already cover are included below, marked
-                with the tool's name.
+                {path ? ' in this file' : ''}. They are not part of the review
+                {review && extra
+                  ? extra.length
+                    ? `; ${extra.length} rated ${path ? 'medium' : 'high'} or above ${extra.length === 1 ? 'is' : 'are'} not covered by it.`
+                    : `, which already covers those rated ${path ? 'medium' : 'high'} or above.`
+                  : '.'}
               </span>
+              {review && extra && extra.length > 0 && (
+                <button className="btn sm" onClick={() => setShowStatic((v) => !v)}>
+                  {showStatic ? 'Hide static findings' : `Show ${extra.length} in review`}
+                </button>
+              )}
               <button className="btn sm" onClick={() => openStatic(path ?? undefined)}>
                 Open Static Analysis
               </button>
@@ -242,10 +272,11 @@ export function ReviewView({ path }: { path: string | null }) {
                 <div className="row" style={{ flexWrap: 'wrap', marginBottom: 8 }}>
                   <b className="grow">
                     {review.findings.length ? `${review.findings.length} finding${review.findings.length === 1 ? '' : 's'}` : 'No findings'}
+                    {staticShown > 0 && <span className="muted"> + {staticShown} from static analysis</span>}
                   </b>
                   <div className="sev-summary">
                     {REVIEW_SEVERITIES.map((s) => {
-                      const n = review.findings.filter((f) => f.severity === s).length;
+                      const n = listed.filter((f) => f.severity === s).length;
                       return n ? (
                         <button
                           key={s}

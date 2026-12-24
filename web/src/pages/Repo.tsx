@@ -193,7 +193,7 @@ export function Repo() {
   const uploading = isUploadUrl(repo.url);
   const settled = !busy && repo.status !== 'enriching';
   const canReanalyze = settled && (repo.url.startsWith('https://') || uploading);
-  // Export and Re-analyze live in the header's overflow menu so the bar stays short.
+  // Export, Pull latest and Re-analyze live in the header's overflow menu so the bar stays short.
   const menuItems: AppMenuItem[] = [
     {
       label: 'Export knowledge base',
@@ -207,16 +207,32 @@ export function Repo() {
       href: `/api/repos/${repo.id}/export?includeSource=true`,
       disabled: busy,
     },
+    // Uploaded files cannot change, so only a full re-run makes sense for them.
+    ...(uploading
+      ? []
+      : [
+          {
+            label: 'Pull latest',
+            hint: !settled
+              ? 'Available once the current analysis finishes'
+              : 'Fetch the latest commits and redo only what changed; with few changed files the labels, insights and review are kept',
+            disabled: !canReanalyze,
+            onClick: async () => {
+              await post(`/repos/${repo.id}/reanalyze`, { mode: 'update' });
+              load();
+            },
+          },
+        ]),
     {
-      label: 'Re-analyze',
+      label: uploading ? 'Re-analyze' : 'Full re-analysis',
       hint: !settled
         ? 'Available once the current analysis finishes'
         : uploading
           ? 'Rebuild from the uploaded files (unchanged file summaries are reused)'
-          : 'Fetch the latest commits and rebuild (unchanged file summaries are reused)',
+          : 'Fetch the latest commits and redo every step (unchanged file summaries are reused)',
       disabled: !canReanalyze,
       onClick: async () => {
-        await post(`/repos/${repo.id}/reanalyze`);
+        await post(`/repos/${repo.id}/reanalyze`, { mode: 'full' });
         load();
       },
     },

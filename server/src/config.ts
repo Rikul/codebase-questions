@@ -87,6 +87,11 @@ export const config = {
     historyDepth: num('HISTORY_DEPTH', 1000),
     /** Max commits indexed for file timelines. */
     historyIndexCommits: num('HISTORY_INDEX_COMMITS', 5000),
+    /**
+     * "Pull latest" with at most this many changed files (added, modified or deleted) keeps the
+     * diagram labels, insights and code review of the previous analysis instead of redoing them.
+     */
+    incrementalMaxChangedFiles: num('INCREMENTAL_MAX_CHANGED_FILES', 20),
   },
   staticAnalysis: {
     /**

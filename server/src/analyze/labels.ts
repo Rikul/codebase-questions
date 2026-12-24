@@ -21,14 +21,27 @@ const LabelsSchema = z.object({
 
 const BATCH = 40;
 
-export async function annotateComponents(ctx: RepoContext, arch: Architecture, concurrency: number): Promise<Architecture> {
+export type ComponentLabel = { label?: string; summary: string };
+
+/**
+ * `reuse` holds labels from the previous analysis by component id: those components keep them, and
+ * only the others are sent to the model (an incremental update).
+ */
+export async function annotateComponents(
+  ctx: RepoContext,
+  arch: Architecture,
+  concurrency: number,
+  reuse: Map<string, ComponentLabel> = new Map(),
+): Promise<Architecture> {
   if (ctx.llm.name === 'mock') return arch;
   const byId = new Map(arch.components.map((c) => [c.id, c]));
   const children = new Map<string, string[]>();
   for (const c of arch.components) if (c.parentId) (children.get(c.parentId) ?? children.set(c.parentId, []).get(c.parentId)!).push(c.name);
+  const found = new Map<string, { label: string; summary: string }>();
+  for (const [id, l] of reuse) if (byId.has(id)) found.set(id, { label: l.label ?? byId.get(id)!.name, summary: l.summary });
   // External systems (databases, APIs) already have descriptive names.
-  const targets = arch.components.filter((c) => c.paths.length || children.has(c.id));
-  if (!targets.length) return arch;
+  const targets = arch.components.filter((c) => (c.paths.length || children.has(c.id)) && !found.has(c.id));
+  if (!targets.length) return withLabels(arch, found);
 
   const describe = (id: string) => {
     const c = byId.get(id)!;
@@ -49,7 +62,6 @@ export async function annotateComponents(ctx: RepoContext, arch: Architecture, c
   const batches: string[][] = [];
   for (let i = 0; i < targets.length; i += BATCH) batches.push(targets.slice(i, i + BATCH).map((c) => c.id));
   const limit = pLimit(Math.max(1, concurrency));
-  const found = new Map<string, { label: string; summary: string }>();
   let done = 0;
   await Promise.all(
     batches.map((ids) =>
@@ -76,6 +88,10 @@ export async function annotateComponents(ctx: RepoContext, arch: Architecture, c
       }),
     ),
   );
+  return withLabels(arch, found);
+}
+
+function withLabels(arch: Architecture, found: Map<string, { label: string; summary: string }>): Architecture {
   if (!found.size) return arch;
   return {
     ...arch,

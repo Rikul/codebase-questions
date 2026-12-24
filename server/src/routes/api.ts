@@ -240,8 +240,10 @@ export function apiRouter(db: DB, llm: LLMProvider, embeddings: EmbeddingProvide
       return void res.status(409).json({ error: 'A code review is running; re-analyze when it finishes.' });
     // A re-run reads the checkout that re-analysis rewrites, and would save its older report over the new one.
     if (refreshing.has(row.id)) return void res.status(409).json({ error: 'The refactoring scores are being re-run; try again in a moment.' });
+    // 'update' (the default, Pull latest) redoes only what changed files need; 'full' redoes everything.
+    const mode = req.body?.mode === 'full' ? 'full' : 'update';
     invalidateVectors(row.id);
-    res.json({ jobId: enqueue(db, row.id) });
+    res.json({ jobId: enqueue(db, row.id, mode) });
   });
 
   r.get('/jobs/:id/events', (req, res) => {

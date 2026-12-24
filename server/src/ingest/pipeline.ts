@@ -12,6 +12,7 @@ import type { EmbeddingProvider, LLMProvider } from '../llm/index.js';
 import { startReview, waitForReview } from '../agent/review.js';
 import { staticArchitecture } from '../analyze/architecture.js';
 import { annotateComponents } from '../analyze/labels.js';
+import type { ComponentLabel } from '../analyze/labels.js';
 import type { RepoContext } from '../analyze/context.js';
 import { analyzeInsights } from '../analyze/insights.js';
 import { summarizeFiles } from '../analyze/summarize.js';
@@ -102,7 +103,14 @@ export async function createUploadRepo(
 
 // ---------- simple sequential job queue ----------
 
-const queue: { jobId: string; repoId: string }[] = [];
+/**
+ * 'update' (Pull latest) redoes only what the changed files need: nothing when no file changed, and
+ * with few changes the diagram labels, insights and code review are kept (see planAnalysis).
+ * 'full' redoes every step. Without a usable previous analysis, 'update' runs in full.
+ */
+export type AnalysisMode = 'full' | 'update';
+
+const queue: { jobId: string; repoId: string; mode: AnalysisMode }[] = [];
 let running = false;
 let deps: { db: DB; llm: LLMProvider; embeddings: EmbeddingProvider | null } | null = null;
 
@@ -114,11 +122,11 @@ export function initJobs(db: DB, llm: LLMProvider, embeddings: EmbeddingProvider
   db.prepare(`UPDATE repos SET status='failed', error='Interrupted by server restart' WHERE status IN ('queued','running')`).run();
 }
 
-export function enqueue(db: DB, repoId: string): string {
+export function enqueue(db: DB, repoId: string, mode: AnalysisMode = 'update'): string {
   const jobId = crypto.randomUUID();
   db.prepare('INSERT INTO jobs (id, repo_id, stage, status) VALUES (?, ?, ?, ?)').run(jobId, repoId, 'queued', 'queued');
   db.prepare(`UPDATE repos SET status='queued', error=NULL, current_job_id=?, updated_at=datetime('now') WHERE id=?`).run(jobId, repoId);
-  queue.push({ jobId, repoId });
+  queue.push({ jobId, repoId, mode });
   void drain();
   return jobId;
 }
@@ -128,8 +136,8 @@ async function drain() {
   running = true;
   try {
     while (queue.length) {
-      const { jobId, repoId } = queue.shift()!;
-      await runJob(deps.db, deps.llm, deps.embeddings, jobId, repoId);
+      const { jobId, repoId, mode } = queue.shift()!;
+      await runJob(deps.db, deps.llm, deps.embeddings, jobId, repoId, mode);
     }
   } finally {
     running = false;
@@ -160,8 +168,8 @@ function emitter(db: DB, jobId: string) {
   };
 }
 
-export async function runJob(db: DB, llm: LLMProvider, embeddings: EmbeddingProvider | null, jobId: string, repoId: string) {
-  return withJobLogs(jobId, repoId, () => executeJob(db, llm, embeddings, jobId, repoId));
+export async function runJob(db: DB, llm: LLMProvider, embeddings: EmbeddingProvider | null, jobId: string, repoId: string, mode: AnalysisMode = 'full') {
+  return withJobLogs(jobId, repoId, () => executeJob(db, llm, embeddings, jobId, repoId, mode));
 }
 
 type Emit = ReturnType<typeof emitter>;
@@ -213,14 +221,14 @@ function markEnriching(db: DB, repoId: string, emit: Emit) {
   emit('review', 'Results available; reviewing the code in the background', analysisProgress('review'));
 }
 
-function finishJob(db: DB, jobId: string, repoId: string, warnings: string[], started: number, emit: Emit) {
+function finishJob(db: DB, jobId: string, repoId: string, warnings: string[], started: number, emit: Emit, readyMessage = 'Ready') {
   db.prepare(`UPDATE repos SET status='ready', error=?, updated_at=datetime('now') WHERE id=?`).run(
     warnings.length ? warnings.slice(0, 5).join('\n') : null,
     repoId,
   );
   db.prepare(`UPDATE jobs SET status='done', progress=1 WHERE id=?`).run(jobId);
   log('info', 'analysis.job.completed', { durationMs: Date.now() - started, warningCount: warnings.length });
-  emit('done', warnings.length ? `Ready (with ${warnings.length} warning(s))` : 'Ready', 1, { done: true });
+  emit('done', warnings.length ? `${readyMessage} (with ${warnings.length} warning(s))` : readyMessage, 1, { done: true });
 }
 
 /**
@@ -243,9 +251,9 @@ function failJob(db: DB, jobId: string, repoId: string, err: unknown, started: n
   emit('failed', msg, 1, { done: true, error: msg });
 }
 
-async function executeJob(db: DB, llm: LLMProvider, embeddings: EmbeddingProvider | null, jobId: string, repoId: string) {
+async function executeJob(db: DB, llm: LLMProvider, embeddings: EmbeddingProvider | null, jobId: string, repoId: string, mode: AnalysisMode) {
   const started = Date.now();
-  log('info', 'analysis.job.started', { provider: llm.name, model: llm.model });
+  log('info', 'analysis.job.started', { provider: llm.name, model: llm.model, mode });
   const emit = emitter(db, jobId);
   const repo = db.prepare('SELECT * FROM repos WHERE id=?').get(repoId) as any;
   if (!repo) return;
@@ -254,9 +262,10 @@ async function executeJob(db: DB, llm: LLMProvider, embeddings: EmbeddingProvide
   const warnings: string[] = [];
   let review: Promise<void> | null = null;
   try {
+    const previousCommit: string | null = repo.commit_sha ?? null;
     const { dir, commit, history } = await fetchSource(repo, repoId, emit, warnings);
     db.prepare('UPDATE repos SET commit_sha=?, has_source=1 WHERE id=?').run(commit, repoId);
-    await analyzeDirectory(
+    const result = await analyzeDirectory(
       db,
       llm,
       embeddings,
@@ -272,8 +281,9 @@ async function executeJob(db: DB, llm: LLMProvider, embeddings: EmbeddingProvide
       (r) => {
         review = r;
       },
+      { mode, sameCommit: commit === previousCommit },
     );
-    const finish = () => finishJob(db, jobId, repoId, warnings, started, emit);
+    const finish = () => finishJob(db, jobId, repoId, warnings, started, emit, result.plan === 'unchanged' ? 'Already up to date' : 'Ready');
     // The background review runs outside the job queue, so other repositories are not held up.
     // The repo stays 'enriching' (re-analysis is refused) until it finishes.
     const pending = review as Promise<void> | null; // assigned by the callback above
@@ -316,11 +326,44 @@ interface ParsedRepo {
 }
 
 /** Scan, parse (regex, then real parsers), build the import graph and resolve references. */
-async function parseRepo(dir: string, progress: Progress, warn: Warn): Promise<ParsedRepo> {
+function scanStage(dir: string, progress: Progress): ScannedFile[] {
   progress('scan', 'Scanning files', 0.0);
   const files = scanRepo(dir, { maxFileBytes: config.ingest.maxFileBytes, maxFiles: config.ingest.maxRepoFiles });
   if (!files.length) throw new Error('No readable source files found in the repository');
+  return files;
+}
 
+/**
+ * How much of the analysis to redo:
+ * - 'full': every step (asked for, or no usable previous analysis, or many files changed);
+ * - 'partial': few files changed: the index, static analysis and summaries are rebuilt (unchanged
+ *   summaries and embeddings are reused as always), the diagram labels, insights and review are kept;
+ * - 'unchanged': same commit and same files: nothing to redo.
+ * A previous analysis is usable when it got as far as saving the diagram and insights.
+ */
+export type AnalysisPlan = 'full' | 'partial' | 'unchanged';
+
+function planAnalysis(
+  db: DB,
+  repoId: string,
+  files: ScannedFile[],
+  opts: { mode: AnalysisMode; sameCommit: boolean },
+): { plan: AnalysisPlan; changed: string[] } {
+  if (opts.mode === 'full') return { plan: 'full', changed: [] };
+  const count = (table: string) => (db.prepare(`SELECT count(*) n FROM ${table} WHERE repo_id=?`).get(repoId) as { n: number }).n;
+  if (!count('components') || !count('insights')) return { plan: 'full', changed: [] };
+  const before = new Map(
+    (db.prepare('SELECT path, hash FROM files WHERE repo_id=?').all(repoId) as { path: string; hash: string | null }[]).map((r) => [r.path, r.hash]),
+  );
+  if (!before.size) return { plan: 'full', changed: [] };
+  const changed = files.filter((f) => before.get(f.path) !== f.hash).map((f) => f.path);
+  const present = new Set(files.map((f) => f.path));
+  for (const p of before.keys()) if (!present.has(p)) changed.push(p);
+  if (!changed.length && opts.sameCommit) return { plan: 'unchanged', changed };
+  return { plan: changed.length <= config.ingest.incrementalMaxChangedFiles ? 'partial' : 'full', changed };
+}
+
+async function parseRepo(files: ScannedFile[], progress: Progress, warn: Warn): Promise<ParsedRepo> {
   progress('parse', `Parsing ${files.length} files`, 0);
   const facts = new Map<string, FileFacts>();
   for (const f of files) facts.set(f.path, parseFile(f.path, f.lang, f.content));
@@ -402,6 +445,11 @@ interface PreviousAnalysis {
   /** Embeddings by chunk text, for the same embedding model only. */
   vectors: Map<string, Buffer>;
   embeddingModel: string | null;
+  /** Component labels by id, kept by a partial update. */
+  labels: Map<string, ComponentLabel>;
+  /** Insights and suggested questions, kept by a partial update. */
+  insights: Parameters<typeof saveAnalysis>[3];
+  questions: Parameters<typeof saveAnalysis>[4];
 }
 
 /**
@@ -425,7 +473,27 @@ function readPreviousAnalysis(db: DB, repoId: string, embeddings: EmbeddingProvi
       vectors.set(chunkKey(r.path, r.content), r.embedding);
     }
   }
-  return { summaries, commitTypes, vectors, embeddingModel };
+  const labels = new Map<string, ComponentLabel>();
+  for (const r of db
+    .prepare(`SELECT id, json_extract(extra, '$.label') AS label, json_extract(extra, '$.summary') AS summary FROM components WHERE repo_id=?`)
+    .all(repoId) as { id: string; label: string | null; summary: string | null }[]) {
+    if (r.summary) labels.set(r.id, { label: r.label ?? undefined, summary: r.summary });
+  }
+  const insights = (
+    db.prepare('SELECT category, kind, title, body_md, severity, refs FROM insights WHERE repo_id=? ORDER BY position').all(repoId) as any[]
+  ).map((i) => ({
+    category: i.category,
+    kind: i.kind,
+    title: i.title,
+    bodyMd: i.body_md,
+    severity: i.severity ?? undefined,
+    refs: JSON.parse(i.refs ?? '[]'),
+  }));
+  const questions = db.prepare('SELECT category, question FROM suggested_questions WHERE repo_id=? ORDER BY rowid').all(repoId) as {
+    category: string;
+    question: string;
+  }[];
+  return { summaries, commitTypes, vectors, embeddingModel, labels, insights, questions };
 }
 
 /** What storing the search index found out, for the log, the progress message and embedding. */
@@ -591,17 +659,36 @@ async function summarizeStage(db: DB, repoId: string, ctx: RepoContext, previous
 }
 
 /** The static diagram with readable labels, then the insights and suggested questions; saves all of it. */
-async function architectureStage(db: DB, repoId: string, ctx: RepoContext, progress: Progress): Promise<Architecture> {
+async function architectureStage(
+  db: DB,
+  repoId: string,
+  ctx: RepoContext,
+  progress: Progress,
+  previous: PreviousAnalysis,
+  plan: { plan: AnalysisPlan; changed: string[] },
+): Promise<Architecture> {
+  const partial = plan.plan === 'partial';
   ctx.repo = { stats: repoStats(db, repoId), recent: listCommits(db, repoId, { limit: 40 }).commits };
+  // The diagram itself is static and always rebuilt; a partial update keeps the labels it already has.
   const { architecture: staticArch, owner: fileComp } = staticArchitecture(ctx);
   // Readable labels for the static components (names and structure stay as found in the code).
   progress('insights', 'Naming diagram components', 0);
   ctx.progress = (m) => progress('insights', m, 0);
-  const arch = await annotateComponents(ctx, staticArch, config.llm.concurrency);
+  const arch = await annotateComponents(ctx, staticArch, config.llm.concurrency, partial ? previous.labels : undefined);
 
-  progress('insights', 'Writing architecture, onboarding, security and API insights', 0);
-  ctx.progress = (m, p) => progress('insights', m, p);
-  const { insights, questions } = await analyzeInsights(ctx, defaultView(arch));
+  let insights: Parameters<typeof saveAnalysis>[3];
+  let questions: Parameters<typeof saveAnalysis>[4];
+  if (partial) {
+    // References to files that are gone are dropped; the rest of each insight is kept as written.
+    const present = new Set(ctx.files.map((f) => f.path));
+    insights = previous.insights.map((i) => ({ ...i, refs: (i.refs as { path?: string }[]).filter((r) => r.path && present.has(r.path)) }));
+    questions = previous.questions;
+    progress('insights', `Kept the previous insights (${plan.changed.length} file(s) changed)`, 1);
+  } else {
+    progress('insights', 'Writing architecture, onboarding, security and API insights', 0);
+    ctx.progress = (m, p) => progress('insights', m, p);
+    ({ insights, questions } = await analyzeInsights(ctx, defaultView(arch)));
+  }
 
   progress('store', 'Saving insights and architecture diagram', 0);
   saveAnalysis(db, repoId, arch, insights, questions);
@@ -672,10 +759,30 @@ export async function analyzeDirectory(
    * (the job queue) can move on while it runs. Without it, analyzeDirectory waits for the review.
    */
   onReviewStarted?: (review: Promise<void>) => void,
-): Promise<{ architecture: Architecture }> {
+  /**
+   * `mode` (default 'full'): see AnalysisMode. `sameCommit`: the checkout is at the commit analyzed
+   * last time, so an update with no changed files has nothing to do.
+   */
+  opts: { mode?: AnalysisMode; sameCommit?: boolean } = {},
+): Promise<{ architecture: Architecture | null; plan: AnalysisPlan; changed: string[] }> {
   const progress: Progress = (stage, message, fraction = 0) => reportProgress(stage, message, analysisProgress(stage, fraction));
   const repo = db.prepare('SELECT name FROM repos WHERE id=?').get(repoId) as { name: string };
-  const parsed = await parseRepo(dir, progress, warn);
+  const files = scanStage(dir, progress);
+  const plan = planAnalysis(db, repoId, files, { mode: opts.mode ?? 'full', sameCommit: opts.sameCommit ?? false });
+  log('info', 'analysis.plan', { plan: plan.plan, changed: plan.changed.length });
+  if (plan.plan === 'unchanged') {
+    progress('scan', 'No files changed since the last analysis; nothing to redo', 1);
+    return { architecture: null, ...plan };
+  }
+  if (opts.mode === 'update')
+    progress(
+      'scan',
+      plan.plan === 'partial'
+        ? `${plan.changed.length} file(s) changed; keeping the diagram labels, insights and code review`
+        : `${plan.changed.length ? `${plan.changed.length} files changed` : 'No usable previous analysis'}; analyzing everything`,
+      1,
+    );
+  const parsed = await parseRepo(files, progress, warn);
   const ctx = buildRepoContext(repo.name, parsed, llm, warn);
   const { staticResult, refactor } = await runStaticStage(dir, ctx, progress, warn);
 
@@ -683,13 +790,15 @@ export async function analyzeDirectory(
 
   ctx.history = repoHistorySummary(db, repoId);
   await summarizeStage(db, repoId, ctx, previous, progress, warn);
-  const arch = await architectureStage(db, repoId, ctx, progress);
+  const arch = await architectureStage(db, repoId, ctx, progress, previous, plan);
 
+  // A partial update keeps the previous code review; it shows as made for an older version and can be refreshed.
+  if (plan.plan === 'partial') return { architecture: arch, ...plan };
   onResultsReady();
   const review = backgroundReview(db, llm, embeddings, repoId, progress, warn);
   if (onReviewStarted) onReviewStarted(review);
   else await review;
-  return { architecture: arch };
+  return { architecture: arch, ...plan };
 }
 
 function countBy(xs: string[]): Record<string, number> {

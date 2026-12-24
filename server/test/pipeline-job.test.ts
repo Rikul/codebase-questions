@@ -86,6 +86,24 @@ describe('executeJob', () => {
     expect(row(db, 'SELECT commit_sha FROM repos WHERE id=?', repoId).commit_sha).toBe('def456');
   });
 
+  it('Pull latest with the same commit and no changed files finishes as already up to date', async () => {
+    const { db, repoId, jobId } = setup('https://github.com/acme/app');
+    sync.impl = async (dir) => (writeApp(dir), { commit: 'same1', history: null, updated: false, warnings: [] });
+    await runJob(db, new MockProvider(), null, jobId, repoId);
+    await settled(db, jobId);
+
+    const again = 'j-again';
+    db.prepare(`INSERT INTO jobs (id, repo_id, stage, status) VALUES (?, ?, 'queued', 'queued')`).run(again, repoId);
+    const later: JobEvent[] = [];
+    jobEvents.on(again, (e: JobEvent) => later.push(e));
+    sync.impl = async () => ({ commit: 'same1', history: null, updated: true, warnings: [] });
+    await runJob(db, new MockProvider(), null, again, repoId, 'update');
+    await settled(db, again);
+    expect(later.map((e) => e.stage).filter((s, i, a) => a.indexOf(s) === i)).toEqual(['clone', 'scan', 'done']);
+    expect(later.at(-1)).toMatchObject({ message: 'Already up to date', done: true });
+    expect(row(db, 'SELECT status FROM repos WHERE id=?', repoId).status).toBe('ready');
+  });
+
   it('keeps clone warnings, at most five, as the ready repository\u2019s note', async () => {
     const { db, repoId, jobId, events } = setup('https://github.com/acme/app');
     const warnings = Array.from({ length: 7 }, (_, i) => `clone warning ${i + 1}`);

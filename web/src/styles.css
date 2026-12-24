@@ -938,8 +938,95 @@ span.crumb {
 .code-block {
   border: 1px solid var(--border);
   border-radius: 8px;
-  overflow: hidden;
+  /* clip, not hidden: hidden would make this a scroll container and stop the header sticking. */
+  overflow: clip;
   background: var(--surface);
+}
+/* A full-height viewer scrolls with its page, so its header (title, Go to line) stays in view. */
+.code-block.full > .head {
+  position: sticky;
+  /* Sticky offsets start inside the scroller's padding; --sticky-inset covers that strip. */
+  top: calc(-1 * var(--sticky-inset, 0px));
+  z-index: 3;
+}
+/* Find in file: matched text is marked with the CSS Custom Highlight API; lines with matches also
+   get a marked line number, and the current match's line a tint. */
+.find-box {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.find-box input {
+  width: 150px;
+  padding: 2px 6px;
+  font: inherit;
+  font-size: 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+}
+.find-count {
+  color: var(--text-3);
+  white-space: nowrap;
+  font-size: 11.5px;
+}
+.find-count.none {
+  color: var(--danger);
+}
+.find-step {
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-2);
+  border-radius: 5px;
+  padding: 0 5px;
+  font-size: 9px;
+  line-height: 18px;
+  cursor: pointer;
+}
+.find-step:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.code-table tr.match td.ln {
+  color: var(--warn);
+  font-weight: 600;
+}
+.code-table tr.match-current {
+  background: color-mix(in srgb, var(--warn) 12%, transparent);
+}
+::highlight(code-find) {
+  background-color: color-mix(in srgb, var(--warn) 35%, transparent);
+}
+::highlight(code-find-current) {
+  background-color: color-mix(in srgb, var(--warn) 75%, transparent);
+  color: #000;
+}
+.goto-line input {
+  width: 104px;
+  padding: 2px 6px;
+  font: inherit;
+  font-size: 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+}
+/* One block of lines. Off-screen blocks skip layout and paint but stay searchable; the intrinsic
+   size (rows x line height) keeps the scrollbar right. max-content so long lines are not clipped. */
+.code-chunk {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 100% auto calc(var(--rows) * 12.5px * 1.55);
+  width: max-content;
+  min-width: 100%;
+}
+.code-table tr.flash {
+  animation: line-flash 1.6s ease-out;
+}
+@keyframes line-flash {
+  from {
+    background: color-mix(in srgb, var(--accent) 35%, transparent);
+  }
 }
 .code-block .head {
   display: flex;
@@ -972,7 +1059,8 @@ span.crumb {
 }
 .code-table td.ln {
   width: 1%;
-  min-width: 44px;
+  /* Same gutter width in every block of a file: digits of its last line number. */
+  min-width: max(24px, calc(var(--ln-ch, 3) * 1ch));
   padding: 0 10px;
   text-align: right;
   color: var(--text-3);
@@ -1161,6 +1249,74 @@ span.crumb {
 .suggest button:hover {
   border-color: var(--accent);
   color: var(--accent);
+}
+/* Suggested questions: a sidebar beside the insights, scrolling on its own. */
+.suggest-side {
+  width: 300px;
+  flex-shrink: 0;
+  overflow: auto;
+  padding: 24px 16px;
+  border-left: 1px solid var(--border);
+  background: var(--surface);
+}
+.suggest-side h4 {
+  font-size: 12px;
+  color: var(--text-3);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  margin-bottom: 10px;
+}
+.suggest-list {
+  display: grid;
+  gap: 6px;
+}
+.suggest-list button {
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-2);
+  border-radius: 8px;
+  padding: 8px 10px;
+  cursor: pointer;
+  text-align: left;
+  font-size: 13px;
+  line-height: 1.35;
+}
+.suggest-list button:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+/* Narrow screens: one row above the content that scrolls sideways. */
+@media (max-width: 860px) {
+  .insights-layout {
+    flex-direction: column;
+  }
+  /* min-width: 0 so the one-line row of questions scrolls instead of widening the page. */
+  .insights-layout,
+  .insights-main,
+  .suggest-side {
+    min-width: 0;
+  }
+  .suggest-side {
+    order: -1;
+    width: auto;
+    padding: 10px 12px;
+    border-left: 0;
+    border-bottom: 1px solid var(--border);
+  }
+  .suggest-side h4 {
+    display: none;
+  }
+  .suggest-list {
+    display: flex;
+    overflow-x: auto;
+  }
+  .suggest-list button {
+    flex-shrink: 0;
+    max-width: 280px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
 }
 .sev-summary {
   display: flex;
@@ -1563,6 +1719,7 @@ span.crumb {
   flex: 1;
   overflow: auto;
   padding: 16px;
+  --sticky-inset: 16px;
   min-width: 0;
 }
 .file-meta {

@@ -438,6 +438,18 @@ export function apiRouter(db: DB, llm: LLMProvider, embeddings: EmbeddingProvide
     await streamTask(res, (emit) => explain(db, llm, embeddings, row.id, parsed.data, emit));
   });
 
+  // Where a name clicked in the code viewer is defined, so the viewer can jump there.
+  r.get('/repos/:id/definition', (req, res) => {
+    if (!getRepo(req, res)) return;
+    const { path: p, line, name } = req.query;
+    if (typeof p !== 'string' || typeof name !== 'string' || !Number(line)) return void res.status(400).json({ error: 'path, line and name are required' });
+    try {
+      res.json(new RepoIndex(db, req.params.id).definitionOf(p, Number(line), name));
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
+    }
+  });
+
   r.get('/repos/:id/identifiers', (req, res) => {
     if (!getRepo(req, res)) return;
     const p = typeof req.query.path === 'string' ? req.query.path : '';

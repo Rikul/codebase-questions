@@ -135,6 +135,37 @@ export class RepoIndex {
       }));
   }
 
+  /**
+   * Where a name clicked in the code viewer is defined: the resolved reference at that line (imports
+   * included), else a definition of that name in the same file, else the repo's only definition of it.
+   * A package member gives its package; an unknown or ambiguous name gives null.
+   */
+  definitionOf(
+    path: string,
+    line: number,
+    name: string,
+  ): { path: string; line: number; endLine?: number; name: string } | { package: string; member?: string } | null {
+    const p = this.requireFile(path);
+    const base = name.split('.').pop()!;
+    const r = this.db
+      .prepare(`SELECT target_path, target_line, target_symbol FROM refs WHERE repo_id=? AND path=? AND line=? AND name=? ORDER BY kind='import' LIMIT 1`)
+      .get(this.repoId, p, line, base) as { target_path: string | null; target_line: number | null; target_symbol: string | null } | undefined;
+    if (r?.target_path?.startsWith('pkg:')) return { package: r.target_path.slice(4), member: r.target_symbol ?? undefined };
+    if (r?.target_path && r.target_line) {
+      const sym = this.findSymbol(r.target_path, r.target_symbol ?? base, r.target_line);
+      const exact = sym && sym.line === r.target_line ? sym : undefined;
+      return { path: r.target_path, line: r.target_line, endLine: exact?.endLine, name: exact?.name ?? base };
+    }
+    const own = this.symbols(p)
+      .filter((s) => s.name === base && s.kind !== 'route')
+      .sort((a, b) => Math.abs(a.line - line) - Math.abs(b.line - line))[0];
+    if (own) return { path: p, line: own.line, endLine: own.endLine, name: own.name };
+    const anywhere = this.db
+      .prepare(`SELECT path, line, end_line AS endLine, name FROM symbols WHERE repo_id=? AND name=? AND kind != 'route' LIMIT 2`)
+      .all(this.repoId, base) as { path: string; line: number; endLine: number | null; name: string }[];
+    return anywhere.length === 1 ? { ...anywhere[0], endLine: anywhere[0].endLine ?? undefined } : null;
+  }
+
   /** What the name at a location refers to, from the resolved references. */
   definitionAt(path: string, line: number, name: string) {
     const p = this.requireFile(path);

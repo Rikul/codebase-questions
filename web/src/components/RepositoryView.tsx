@@ -49,86 +49,88 @@ export function RepositoryView() {
     );
   const h = stats.history;
   return (
-    <div className="insights-main">
-      <div className="insights-inner">
-        <div className="row" style={{ alignItems: 'flex-end' }}>
-          <div className="grow">
-            <div className="muted small" style={{ fontWeight: 600 }}>
-              ⎇ Repository
-            </div>
-            <h2 style={{ fontSize: 22, letterSpacing: '-0.01em' }}>{repo.name}</h2>
-          </div>
-          <button className="btn primary" onClick={() => askAbout({ category: 'repository' })}>
-            Ask a repository question
-          </button>
-        </div>
-
-        <div className="stat-row">
-          <Stat label="Files" value={fmt(stats.files)} />
-          <Stat label="Lines" value={fmt(stats.lines)} />
-          {h && <Stat label="Commits" value={fmt(h.commits)} note={h.total > h.commits ? `of ${fmt(h.total)}` : h.shallow ? 'shallow clone' : undefined} />}
-          {h && <Stat label="Contributors" value={fmt(h.authors.length)} note={h.authors.length >= 12 ? 'top 12 shown' : undefined} />}
-          {h && <Stat label="Active" value={`${h.first?.slice(0, 7) ?? '?'} → ${h.last?.slice(0, 7) ?? '?'}`} />}
-        </div>
-
-        {stats.languages.length > 0 && <LanguageBar languages={stats.languages} total={stats.lines} />}
-        {h && h.months.length > 1 && (
-          <ActivityChart
-            months={h.months}
-            selected={params.get('cmonth')}
-            onSelect={(m) =>
-              setParams((p) => {
-                m ? p.set('cmonth', m) : p.delete('cmonth');
-                p.set('rview', 'commits');
-                return p;
-              })
-            }
-          />
-        )}
-
-        <div className="seg-tabs">
-          <button className={view === 'overview' ? 'active' : ''} onClick={() => setView('overview')}>
-            Overview
-          </button>
-          <button className={view === 'commits' ? 'active' : ''} onClick={() => setView('commits')}>
-            Commits{h ? ` (${fmt(h.commits)})` : ''}
-          </button>
-        </div>
-
-        {view === 'overview' && (
-          <>
-            {!overview && (
-              <div className="empty">
-                <span className="spinner" />
+    <>
+      <div className="insights-main">
+        <div className="insights-inner">
+          <div className="row" style={{ alignItems: 'flex-end' }}>
+            <div className="grow">
+              <div className="muted small" style={{ fontWeight: 600 }}>
+                ⎇ Repository
               </div>
-            )}
-            {overview && <SuggestedQuestions category="repository" questions={overview.questions} />}
-            {overview?.insights.map((ins, i) => (
-              <InsightCard key={ins.id ?? i} ins={ins} category="repository" />
-            ))}
-            {overview && !overview.insights.length && <div className="empty">No repository overview yet. Re-analyze to generate it.</div>}
-          </>
-        )}
-        {view === 'commits' &&
-          (h ? (
-            <CommitExplorer stats={h} />
-          ) : (
-            <div className="card insight">
-              {isUploadUrl(repo.url) ? (
-                <>
-                  This project was uploaded without git history, so there is no commit list. Upload it again with its <code>.git</code> folder included (a
-                  GitHub "Download ZIP" has none), or add it by Git URL.
-                </>
-              ) : (
-                <>
-                  No git history is available for this repository, so there is no commit list. Set <code>HISTORY_DEPTH</code> to 0 (full history) or a commit
-                  count, then re-analyze.
-                </>
-              )}
+              <h2 style={{ fontSize: 22, letterSpacing: '-0.01em' }}>{repo.name}</h2>
             </div>
-          ))}
+            <button className="btn primary" onClick={() => askAbout({ category: 'repository' })}>
+              Ask a repository question
+            </button>
+          </div>
+
+          <div className="stat-row">
+            <Stat label="Files" value={fmt(stats.files)} />
+            <Stat label="Lines" value={fmt(stats.lines)} />
+            {h && <Stat label="Commits" value={fmt(h.commits)} note={h.total > h.commits ? `of ${fmt(h.total)}` : h.shallow ? 'shallow clone' : undefined} />}
+            {h && <Stat label="Contributors" value={fmt(h.authors.length)} note={h.authors.length >= 12 ? 'top 12 shown' : undefined} />}
+            {h && <Stat label="Active" value={`${h.first?.slice(0, 7) ?? '?'} → ${h.last?.slice(0, 7) ?? '?'}`} />}
+          </div>
+
+          {stats.languages.length > 0 && <LanguageBar languages={stats.languages} total={stats.lines} />}
+          {h && h.months.length > 1 && (
+            <ActivityChart
+              months={h.months}
+              selected={params.get('cmonth')}
+              onSelect={(m) =>
+                setParams((p) => {
+                  m ? p.set('cmonth', m) : p.delete('cmonth');
+                  p.set('rview', 'commits');
+                  return p;
+                })
+              }
+            />
+          )}
+
+          <div className="seg-tabs">
+            <button className={view === 'overview' ? 'active' : ''} onClick={() => setView('overview')}>
+              Overview
+            </button>
+            <button className={view === 'commits' ? 'active' : ''} onClick={() => setView('commits')}>
+              Commits{h ? ` (${fmt(h.commits)})` : ''}
+            </button>
+          </div>
+
+          {view === 'overview' && (
+            <>
+              {!overview && (
+                <div className="empty">
+                  <span className="spinner" />
+                </div>
+              )}
+              {overview?.insights.map((ins, i) => (
+                <InsightCard key={ins.id ?? i} ins={ins} category="repository" />
+              ))}
+              {overview && !overview.insights.length && <div className="empty">No repository overview yet. Re-analyze to generate it.</div>}
+            </>
+          )}
+          {view === 'commits' &&
+            (h ? (
+              <CommitExplorer stats={h} />
+            ) : (
+              <div className="card insight">
+                {isUploadUrl(repo.url) ? (
+                  <>
+                    This project was uploaded without git history, so there is no commit list. Upload it again with its <code>.git</code> folder included (a
+                    GitHub "Download ZIP" has none), or add it by Git URL.
+                  </>
+                ) : (
+                  <>
+                    No git history is available for this repository, so there is no commit list. Set <code>HISTORY_DEPTH</code> to 0 (full history) or a commit
+                    count, then re-analyze.
+                  </>
+                )}
+              </div>
+            ))}
+        </div>
       </div>
-    </div>
+      {overview && <SuggestedQuestions category="repository" questions={overview.questions} />}
+    </>
   );
 }
 

@@ -1,5 +1,7 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { braceEnd, commentSpans, parenEnd } from '../src/ingest/parse.js';
+import { braceEnd, commentSpans, isAnalysisRuleFile, parenEnd, parseFile } from '../src/ingest/parse.js';
 
 const L = (s: string) => s.split('\n');
 const spans = (text: string, lang: string | null) => commentSpans(text, lang).map(([a, b]) => text.slice(a, b));
@@ -199,5 +201,25 @@ describe('parenEnd', () => {
 
   it('a block comment can span lines and hide a parenthesis', () => {
     expect(parenEnd(L('f( /* a\n ) b */\n)'), 0)).toBe(2);
+  });
+});
+
+describe('static analysis rule files', () => {
+  const bundled = fs.readFileSync(path.join(import.meta.dirname, '../rules/semgrep/security.yml'), 'utf8');
+
+  it('are not scanned for runtime signals: a rule matches its own pattern', () => {
+    expect(isAnalysisRuleFile('yaml', bundled)).toBe(true);
+    const facts = parseFile('server/rules/semgrep/security.yml', 'yaml', bundled);
+    expect(facts.security).toEqual([]);
+    expect(facts.infra).toEqual([]);
+  });
+
+  it('other YAML is still scanned, including files with a top-level rules: list', () => {
+    const ci = 'jobs:\n  build:\n    steps:\n      - run: curl -k https://x\n        env:\n          api_key: "abcdefghijklmnop1234"\n';
+    expect(parseFile('.github/workflows/ci.yml', 'yaml', ci).security.map((s) => s.kind)).toEqual(['hardcoded-secret']);
+    const role = 'kind: Role\nrules:\n  - apiGroups: [""]\n    resources: ["pods"]\n    verbs: ["get"]\n';
+    expect(isAnalysisRuleFile('yaml', role)).toBe(false);
+    // Same words as a rule file, but not YAML.
+    expect(isAnalysisRuleFile('python', bundled)).toBe(false);
   });
 });

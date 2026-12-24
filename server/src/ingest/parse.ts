@@ -332,8 +332,9 @@ export function parseFile(p: string, lang: string | null, content: string): File
     if (symFam) facts.symbols = findSymbols(text, fam, symFam);
   }
 
-  // Docs and data files: keep imports/symbols only (none), skip runtime signals.
-  if (!isCodeLang(lang)) return facts;
+  // Docs and data files: keep imports/symbols only (none), skip runtime signals. Static analysis
+  // rule files describe the code they look for (`pattern: eval($X)`), so they would match their own rules.
+  if (!isCodeLang(lang) || isAnalysisRuleFile(lang, text)) return facts;
 
   // Examples in comments are not routes or API calls.
   const comments = commentSpans(text, lang);
@@ -349,6 +350,20 @@ export function parseFile(p: string, lang: string | null, content: string): File
   facts.envVars = dedupeBy(facts.envVars, (s) => s.detail);
   facts.isEntry = isEntryPath(p, text);
   return facts;
+}
+
+/**
+ * A semgrep/opengrep rule file: YAML with a top-level `rules:` list whose entries have an `id`,
+ * `languages` and a pattern key. Recognized by content, wherever it is in the repo.
+ */
+export function isAnalysisRuleFile(lang: string | null, text: string): boolean {
+  return (
+    lang === 'yaml' &&
+    /^rules:\s*$/m.test(text) &&
+    /^\s*-?\s*id:/m.test(text) &&
+    /^\s*languages:/m.test(text) &&
+    /^\s*-?\s*(?:pattern|patterns|pattern-either|pattern-regex|pattern-sources|pattern-sinks):/m.test(text)
+  );
 }
 
 function isCodeLang(lang: string | null): boolean {

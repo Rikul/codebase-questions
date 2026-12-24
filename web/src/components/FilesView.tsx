@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FileNode, StaticFindingList } from '@cq/shared';
 import { api } from '../lib/api';
 import { useRepo } from '../lib/repoContext';
@@ -79,15 +79,18 @@ export interface FileTarget {
   symbol?: { name?: string; line?: number };
   startLine?: number;
   endLine?: number;
+  /** Line to scroll to, without highlighting it (a jump target, or where Back returns to). */
+  at?: number;
 }
 
 export function FilesView({ target }: { target: FileTarget | null }) {
-  const { repo, openCode, openFile } = useRepo();
+  const { repo, openCode, openFile, markFilePosition } = useRepo();
   const [tree, setTree] = useState<FileNode | null>(null);
   const [path, setPath] = useState<string | null>(null);
   /** Directory being shown (links can point at folders); exclusive with `path`. */
   const [dir, setDir] = useState<string | null>(null);
   const [range, setRange] = useState<{ path: string; start: number; end: number } | null>(null);
+  const [scrollAt, setScrollAt] = useState<{ path: string; line: number } | null>(null);
   const [file, setFile] = useState<any>(null);
   const [open, setOpen] = useState<Set<string>>(new Set());
   const [idents, setIdents] = useState<Set<string>>(new Set());
@@ -158,10 +161,12 @@ export function FilesView({ target }: { target: FileTarget | null }) {
     }
     setDir(null);
     setPath(p);
-    // Keep the current explanation when a plain link points into the file it already explains.
-    setSubject((s) => (target.symbol || s?.path !== p ? { path: p, symbol: target.symbol } : s));
+    // The URL says what the sidebar explains, so Back restores it: a symbol, or else the file. A link to
+    // lines in the file already explained (a citation) keeps the current explanation.
+    setSubject((s) => (target.symbol ? { path: p, symbol: target.symbol } : target.startLine && s?.path === p ? s : { path: p }));
     setShowExplain(true);
     setRange(target.startLine ? { path: p, start: target.startLine, end: target.endLine ?? target.startLine } : null);
+    setScrollAt(target.at ? { path: p, line: target.at } : null);
   }, [target, tree]);
   // Bring the linked file or folder into view in the tree.
   useEffect(() => {
@@ -190,11 +195,27 @@ export function FilesView({ target }: { target: FileTarget | null }) {
 
   // Opening a file goes through the URL so it gets a browser history entry.
   const selectFile = (p: string) => openFile(p);
-  // Navigating the explain panel to another file also opens that file.
+  // Explaining a symbol or a file goes through the URL (a history entry, so Back returns to the previous
+  // one) and scrolls to it. A selection is explained in place.
   const onSubject = (s: ExplainSubject) => {
-    if (s.path !== path && !s.snippet) return openFile(s.path, s.symbol);
+    if (!s.snippet) return openFile(s.path, s.symbol, s.symbol?.line);
     setSubject(s);
     setShowExplain(true);
+  };
+  // Clicking a name jumps to its definition, in this file or the one it is imported from. Unresolved
+  // names (package members, ambiguous names) are explained where they are.
+  const pathRef = useRef(path);
+  pathRef.current = path;
+  const onIdentifier = async (name: string, line: number) => {
+    const here = path;
+    if (!here) return;
+    const def = await api<{ path: string; line: number; name: string } | { package: string } | null>(
+      `/repos/${repo.id}/definition?path=${encodeURIComponent(here)}&line=${line}&name=${encodeURIComponent(name)}`,
+    ).catch(() => null);
+    if (pathRef.current !== here) return; // the user moved on meanwhile
+    markFilePosition(line);
+    if (def && 'path' in def) openFile(def.path, { name: def.name, line: def.line }, def.line);
+    else openFile(here, { name, line }, line);
   };
   const toggle = (p: string) =>
     setOpen((o) => {
@@ -205,6 +226,7 @@ export function FilesView({ target }: { target: FileTarget | null }) {
   const signals = useMemo(() => ((file?.meta?.security ?? []) as { kind: string; line: number }[]).filter((s) => s.kind !== 'auth'), [file]);
   const dirNode = dir != null && tree ? findNode(tree, dir) : null;
   const hl = range && range.path === path ? range : null;
+  const at = scrollAt && scrollAt.path === path ? scrollAt.line : null;
   const activeLine = subject?.path === path ? (subject?.symbol?.line ?? subject?.snippet?.startLine ?? null) : null;
 
   return (
@@ -332,7 +354,8 @@ export function FilesView({ target }: { target: FileTarget | null }) {
               highlightEnd={hl?.end ?? null}
               blame={blameOn ? blameData : null}
               onBlameClick={(sha) => openCommit(sha, file.path)}
-              onIdentifierClick={(name, line) => onSubject({ path: file.path, symbol: { name, line } })}
+              scrollLine={at}
+              onIdentifierClick={onIdentifier}
               onExplainSelection={(sel) => onSubject({ path: file.path, snippet: sel })}
             />
           </>

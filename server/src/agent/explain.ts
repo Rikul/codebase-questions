@@ -64,14 +64,20 @@ export function resolveTarget(ix: RepoIndex, req: ExplainRequest): { target: Exp
     };
   }
   if (req.symbol?.name || req.symbol?.line) {
-    const s = ix.findSymbol(path, req.symbol.name, req.symbol.line);
+    // With a name, only a definition of that name counts: findSymbol would otherwise fall back to the
+    // symbol around the line, so a call to an imported function explained the function making the call.
+    const base = req.symbol.name?.split('.').pop();
+    const found = ix.findSymbol(path, req.symbol.name, req.symbol.line);
+    const s = found && (!base || found.name === base) ? found : undefined;
     if (s)
       return {
         target: { kind: 'symbol', path, name: s.parent ? `${s.parent}.${s.name}` : s.name, symbolKind: s.kind, line: s.line, endLine: s.endLine },
         symbol: s,
       };
     if (req.symbol.name) {
-      // Not defined in this file: maybe an imported or local name. Explain where it is defined, if indexed.
+      // Not defined in this file: explain what it resolves to (an import, say), if the index knows.
+      const to = req.symbol.line ? ix.definitionOf(path, req.symbol.line, req.symbol.name) : null;
+      if (to && 'path' in to && to.path !== path) return resolveTarget(ix, { ...req, path: to.path, symbol: { name: to.name, line: to.line } });
       const def = ix.db.prepare('SELECT path FROM symbols WHERE repo_id=? AND name=? LIMIT 1').get(ix.repoId, req.symbol.name.split('.').pop()) as
         { path: string } | undefined;
       if (def && def.path !== path) return resolveTarget(ix, { ...req, path: def.path });

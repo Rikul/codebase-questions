@@ -8,7 +8,6 @@ import type { AskIntent, RepoCtx } from '../lib/repoContext';
 import { RepoContext } from '../lib/repoContext';
 import { useShell } from '../lib/shell';
 import { AppControls, type AppMenuItem } from '../components/AppControls';
-import { ArchDiagram } from '../components/ArchDiagram';
 import { Chat } from '../components/Chat';
 import { CommitModal } from '../components/CommitModal';
 import { FilesView, type FileTarget } from '../components/FilesView';
@@ -19,8 +18,9 @@ import { ReviewView } from '../components/ReviewView';
 import { StaticAnalysisView } from '../components/StaticAnalysisView';
 import { useJobProgress } from './Home';
 
+// The Architecture tab (components/ArchDiagram.tsx) is hidden for now: the diagram was not reliable
+// enough to show. Onboarding is the first tab instead.
 const TABS = [
-  { id: 'architecture', label: `${CATEGORY_META.architecture.icon} Architecture` },
   { id: 'onboarding', label: `${CATEGORY_META.onboarding.icon} Onboarding` },
   { id: 'security', label: `${CATEGORY_META.security.icon} Security` },
   { id: 'api', label: `${CATEGORY_META.api.icon} API & Libraries` },
@@ -70,7 +70,8 @@ export function Repo() {
   // Repo pages render the app controls in the header below instead of the top bar.
   const { onLogout, authDisabled } = useShell();
   const [params, setParams] = useSearchParams();
-  const tab = (params.get('tab') as TabId) || 'architecture';
+  // Unknown tabs (including the hidden 'architecture', from old links) open Onboarding.
+  const tab: TabId = TABS.find((t) => t.id === params.get('tab'))?.id ?? 'onboarding';
   const [repo, setRepo] = useState<RepoSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [intent, setIntent] = useState<AskIntent | null>(null);
@@ -107,6 +108,7 @@ export function Repo() {
         put('lines', t.startLine ? (t.endLine && t.endLine !== t.startLine ? `${t.startLine}-${t.endLine}` : String(t.startLine)) : undefined);
         put('sym', t.symbol?.name);
         put('symLine', t.symbol?.line ? String(t.symbol.line) : undefined);
+        put('at', t.at ? String(t.at) : undefined);
         return p;
       }),
     [setParams],
@@ -133,13 +135,25 @@ export function Repo() {
   );
   const reviewPath = params.get('rpath');
   const staticPath = params.get('spath');
-  const [fPath, fLines, fSym, fSymLine] = ['path', 'lines', 'sym', 'symLine'].map((k) => params.get(k));
+  const [fPath, fLines, fSym, fSymLine, fAt] = ['path', 'lines', 'sym', 'symLine', 'at'].map((k) => params.get(k));
   const fileTarget = useMemo<FileTarget | null>(() => {
     if (!fPath) return null;
     const [start, end] = (fLines ?? '').split('-').map(Number);
     const symbol = fSym || fSymLine ? { name: fSym ?? undefined, line: fSymLine ? Number(fSymLine) : undefined } : undefined;
-    return { path: fPath, symbol, startLine: start || undefined, endLine: end || start || undefined };
-  }, [fPath, fLines, fSym, fSymLine]);
+    return { path: fPath, symbol, startLine: start || undefined, endLine: end || start || undefined, at: Number(fAt) || undefined };
+  }, [fPath, fLines, fSym, fSymLine, fAt]);
+  // Replaces the current history entry (no new one): the next navigation pushes, and Back returns here.
+  const markFilePosition = useCallback(
+    (line: number) =>
+      setParams(
+        (p) => {
+          p.set('at', String(line));
+          return p;
+        },
+        { replace: true },
+      ),
+    [setParams],
+  );
   const [paths, setPaths] = useState<Set<string> | null>(null);
   const pathsKey = repo ? `${repo.id}:${repo.status}` : '';
   useEffect(() => {
@@ -166,11 +180,12 @@ export function Repo() {
           setTab('ask');
         },
         openCommit: (sha, path) => setCommit({ sha, path }),
-        openFile: (p, symbol) => showFile({ path: p, symbol }),
+        openFile: (p, symbol, at) => showFile({ path: p, symbol, at }),
+        markFilePosition,
         openReview,
         openStatic: (p?: string) => openStatic(p),
       },
-    [repo, paths, setTab, showFile, openReview, openStatic],
+    [repo, paths, setTab, showFile, markFilePosition, openReview, openStatic],
   );
 
   if (error)
@@ -294,7 +309,6 @@ export function Repo() {
               ))}
             </nav>
             <div className="repo-body">
-              {tab === 'architecture' && <ArchDiagram />}
               {(['onboarding', 'security', 'api'] as Category[]).includes(tab as Category) && (
                 <div className="insights-layout">
                   <InsightsView category={tab as Category} />

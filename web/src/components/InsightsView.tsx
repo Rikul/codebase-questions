@@ -34,68 +34,71 @@ export function InsightsView({ category }: { category: Category }) {
   }
   const meta = CATEGORY_META[category];
   return (
-    <div className="insights-main">
-      <div className="insights-inner">
-        <div className="row" style={{ alignItems: 'flex-end' }}>
-          <div className="grow">
-            <div className="muted small" style={{ fontWeight: 600 }}>
-              {meta.icon} Knowledge base
+    <>
+      <div className="insights-main">
+        <div className="insights-inner">
+          <div className="row" style={{ alignItems: 'flex-end' }}>
+            <div className="grow">
+              <div className="muted small" style={{ fontWeight: 600 }}>
+                {meta.icon} Knowledge base
+              </div>
+              <h2 style={{ fontSize: 22, letterSpacing: '-0.01em' }}>{meta.label}</h2>
             </div>
-            <h2 style={{ fontSize: 22, letterSpacing: '-0.01em' }}>{meta.label}</h2>
+            <button className="btn primary" onClick={() => askAbout({ category })}>
+              Ask a {meta.short.toLowerCase()} question
+            </button>
           </div>
-          <button className="btn primary" onClick={() => askAbout({ category })}>
-            Ask a {meta.short.toLowerCase()} question
-          </button>
-        </div>
-        {category === 'security' && findings.length > 0 && (
-          <div className="card insight">
-            <div className="row" style={{ flexWrap: 'wrap' }}>
-              <b className="grow">
-                {findings.length} potential finding{findings.length > 1 ? 's' : ''}
-              </b>
-              <div className="sev-summary">
-                {SEV_ORDER.map((s) => {
-                  const n = findings.filter((f) => (f.severity ?? 'info') === s).length;
-                  return n ? (
-                    <span key={s} className={`sev ${s}`}>
-                      {n} {s}
-                    </span>
-                  ) : null;
-                })}
+          {category === 'security' && findings.length > 0 && (
+            <div className="card insight">
+              <div className="row" style={{ flexWrap: 'wrap' }}>
+                <b className="grow">
+                  {findings.length} potential finding{findings.length > 1 ? 's' : ''}
+                </b>
+                <div className="sev-summary">
+                  {SEV_ORDER.map((s) => {
+                    const n = findings.filter((f) => (f.severity ?? 'info') === s).length;
+                    return n ? (
+                      <span key={s} className={`sev ${s}`}>
+                        {n} {s}
+                      </span>
+                    ) : null;
+                  })}
+                </div>
+              </div>
+              <div className="muted small" style={{ marginTop: 6 }}>
+                Findings come from code-pattern detection plus model review. Check each one against the cited code before acting on it.
               </div>
             </div>
-            <div className="muted small" style={{ marginTop: 6 }}>
-              Findings come from code-pattern detection plus model review. Check each one against the cited code before acting on it.
-            </div>
-          </div>
-        )}
-        <SuggestedQuestions category={category} questions={data.questions} />
-        {insights.map((ins, i) => (
-          <InsightCard key={ins.id ?? i} ins={ins} category={category} />
-        ))}
-        {!insights.length && <div className="empty">No insights for this category.</div>}
+          )}
+          {insights.map((ins, i) => (
+            <InsightCard key={ins.id ?? i} ins={ins} category={category} />
+          ))}
+          {!insights.length && <div className="empty">No insights for this category.</div>}
+        </div>
       </div>
-    </div>
+      <SuggestedQuestions category={category} questions={data.questions} />
+    </>
   );
 }
 
-/** Suggested questions for a category; each one opens Ask and sends it. */
+/**
+ * Suggested questions for a category, as a sidebar next to the page (a sibling of `.insights-main`
+ * inside `.insights-layout`), so they do not push the content down. Each one opens Ask and sends it.
+ */
 export function SuggestedQuestions({ category, questions }: { category: Category; questions: { question: string }[] }) {
   const { askAbout } = useRepo();
   if (!questions.length) return null;
   return (
-    <div className="card insight">
-      <h4 className="muted small" style={{ textTransform: 'uppercase', letterSpacing: '.06em', marginBottom: 8 }}>
-        Suggested questions
-      </h4>
-      <div className="suggest">
+    <aside className="suggest-side" aria-label="Suggested questions">
+      <h4>Suggested questions</h4>
+      <div className="suggest-list">
         {questions.map((q, i) => (
           <button key={i} onClick={() => askAbout({ category, question: q.question, autoSend: true })}>
             {q.question}
           </button>
         ))}
       </div>
-    </div>
+    </aside>
   );
 }
 

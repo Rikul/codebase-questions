@@ -1,18 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import type { JobEvent, RepoSummary } from '@cq/shared';
-import { CATEGORIES } from '@cq/shared';
 import { api, post } from '../lib/api';
-import { CATEGORY_META, sourceLabel, timeAgo } from '../lib/format';
+import { sourceLabel, timeAgo } from '../lib/format';
 import { folderFiles, uploadSource } from '../lib/upload';
-
-const CAT_DESC = {
-  architecture: 'An interactive component diagram: click components and connections to see code evidence.',
-  onboarding: 'Setup steps, entry points, a suggested reading order and project conventions.',
-  security: 'Attack surface, auth, injection sinks and secrets, with severity-ranked findings.',
-  api: 'Public interfaces, HTTP endpoints and how third-party libraries are used at runtime.',
-  repository: 'Size, languages, activity and contributors, how the code evolved, and a commit explorer filtered by type and size.',
-};
 
 export function useJobProgress(jobId: string | null, onDone?: () => void) {
   const [ev, setEv] = useState<JobEvent | null>(null);

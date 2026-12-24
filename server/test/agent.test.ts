@@ -6,7 +6,7 @@ import { analyzeDirectory } from '../src/ingest/pipeline.js';
 import { MockProvider } from '../src/llm/mock.js';
 import { AnthropicProvider } from '../src/llm/anthropic.js';
 import { OpenAIProvider } from '../src/llm/openai.js';
-import { explain } from '../src/agent/explain.js';
+import { explain, resolveTarget } from '../src/agent/explain.js';
 import { RepoIndex, repoTools } from '../src/agent/tools.js';
 import { answerOnDiagram } from '../src/agent/diagram.js';
 import { getArchitecture } from '../src/routes/queries.js';
@@ -35,6 +35,21 @@ describe('agent features', () => {
     await analyzeDirectory(db, mock, null, 'r', FIXTURE, () => undefined);
   });
   afterAll(() => fake?.close());
+
+  it('resolves a clicked name to its definition: imported, same file, package, unknown', () => {
+    const ix = new RepoIndex(db, 'r');
+    // `getUser(...)` at line 7 of the routes file is imported from the user service.
+    expect(ix.definitionOf('src/routes/users.ts', 7, 'getUser')).toMatchObject({ path: 'src/services/userService.ts', line: 3, name: 'getUser' });
+    expect(ix.definitionOf('src/routes/users.ts', 4, 'Router')).toMatchObject({ package: 'express' });
+    expect(ix.definitionOf('src/routes/users.ts', 7, 'noSuchName')).toBeNull();
+    expect(() => ix.definitionOf('../etc/passwd', 1, 'x')).toThrow();
+  });
+
+  it('explains an imported name as its definition, not the function that calls it', () => {
+    const ix = new RepoIndex(db, 'r');
+    const { target } = resolveTarget(ix, { path: 'src/routes/users.ts', symbol: { name: 'getUser', line: 7 } });
+    expect(target).toMatchObject({ kind: 'symbol', path: 'src/services/userService.ts', name: 'getUser', line: 3 });
+  });
 
   it('tools are confined to the repository', async () => {
     const tools = repoTools(new RepoIndex(db, 'r'));

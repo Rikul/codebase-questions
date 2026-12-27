@@ -32,7 +32,6 @@ describe('markdown fields filled by a model', () => {
     const parsed = ExplanationSchema.parse({
       what: wrapped('What it is'),
       howItFits: { markdown: 'How it fits' },
-      whenUsed: 'When used',
       contains: [],
       callers: [],
       callees: [],
@@ -41,7 +40,6 @@ describe('markdown fields filled by a model', () => {
     expect(parsed).toMatchObject({
       what: 'What it is',
       howItFits: 'How it fits',
-      whenUsed: 'When used',
       history: { created: 'Created in abc123', evolution: 'Changed' },
     });
   });

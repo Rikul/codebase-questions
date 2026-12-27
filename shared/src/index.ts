@@ -369,11 +369,10 @@ const LinkSchema = z.object({
 });
 
 export const ExplanationSchema = z.object({
-  what: markdownField('What it is and its single main responsibility (markdown, 2-4 sentences, cite [path:start-end])'),
-  howItFits: markdownField('How it fits with the rest of the project: component, layer, who depends on it and what it depends on (markdown)'),
-  whenUsed: markdownField(
-    'When it is used at runtime: startup, per HTTP request (which routes), from a job, in tests, build time... Trace the chain (markdown)',
+  what: markdownField(
+    'Three short markdown paragraphs, citing [path:start-end]: what it is and its main responsibility; "**When:**" what makes it run or load; "**Why:**" the reason it exists',
   ),
+  howItFits: markdownField('How it fits with the rest of the project: component, layer, who depends on it and what it depends on (markdown)'),
   contains: z
     .array(z.object({ name: z.string(), kind: z.string(), line: z.number().int().optional(), description: z.string() }))
     .describe('Important functions/classes/variables it contains (for a symbol: its key parameters, fields, or inner steps)'),

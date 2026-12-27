@@ -114,8 +114,16 @@ export class RepoIndex {
   findSymbol(path: string, name?: string, line?: number): SymbolRow | undefined {
     const syms = this.symbols(path);
     const base = name?.split('.').pop();
-    const byName = base ? syms.filter((s) => s.name === base || `${s.parent}.${s.name}` === name) : [];
-    if (byName.length) return line ? byName.sort((a, b) => Math.abs(a.line - line) - Math.abs(b.line - line))[0] : byName[0];
+    const named = base ? syms.filter((s) => s.name === base || s.name === name) : [];
+    // `A.render` is A's when it has one, not the render that starts nearest.
+    const qualified = named.filter((s) => s.name === name || `${s.parent}.${s.name}` === name);
+    const byName = qualified.length ? qualified : named;
+    if (byName.length) {
+      if (!line) return byName[0];
+      // The line can be inside the definition (a call it makes) as well as its first.
+      const around = byName.filter((s) => s.line <= line && s.endLine >= line);
+      return (around.length ? around : byName).sort((a, b) => Math.abs(a.line - line) - Math.abs(b.line - line))[0];
+    }
     if (line) {
       let best: SymbolRow | undefined;
       for (const s of syms) if (s.line <= line && s.endLine >= line && (!best || s.line >= best.line)) best = s;

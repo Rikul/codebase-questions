@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import type { AgentStep, AgentStreamEvent, Explanation, ExplanationProse, ExplainEvent, ExplainFacts, ExplainRequest, ExplainTarget } from '@cq/shared';
-import { ExplanationProseSchema, ExplanationSchema } from '@cq/shared';
+import { ExplanationProseSchema, ExplanationSchema, unwrapMarkdown } from '@cq/shared';
 import type { DB } from '../db/index.js';
 import type { AgentEvent, ToolCaller } from '../llm/agent.js';
 import { agentGuidance, repositoryFacts } from '../llm/agent.js';
@@ -35,15 +35,17 @@ ${agentGuidance(MAX_STEPS)}
 The callers, callees and entry-point call paths were computed by static analysis (parsers and the type checker) and are given under "Static call graph"; they are attached to your result automatically, so do not list them. Use them as facts, and look further with call_graph, call_paths or trace_flow when you need more than one level.
 
 Answer these and submit them with submit_explanation:
-1. what — what it is and its main responsibility.
+1. what — three short paragraphs:
+   - what it is and its main responsibility (no label).
+   - "**When:**" what makes it run or load, and under which conditions: at startup, on which HTTP routes or user actions, from which jobs/CLI commands, only in tests, at build time. Start from the call paths given; use call_paths, list_entry_points or importer_chain if they are not enough. The reader sees the call paths separately, so describe the situations instead of listing the steps.
+   - "**Why:**" the reason it exists: the problem it solves, what would break or be harder without it, and why it is done this way when the code shows it. Base this on the code, comments, docs and commit messages; if the reason is only your inference, say so, and do not invent one.
 2. howItFits — its place in the project: component/layer, what depends on it, what it depends on (from the static call graph and imports).
-3. whenUsed — when it runs or is loaded: at startup, on which HTTP routes, from which jobs/CLI commands, only in tests, at build time. Start from the call paths given; use call_paths, list_entry_points or importer_chain if they are not enough.
-4. contains — its important functions/classes/variables (for a symbol: key parameters, fields or internal steps).
-5. history — when it was created and how it evolved: call file_history (files) or symbol_history (functions/classes/selections), and commit_details on the 1-3 most significant commits to explain WHY it changed. Omit history if the tools report no git history.
+3. contains — its important functions/classes/variables (for a symbol: key parameters, fields or internal steps).
+4. history — when it was created and how it evolved: call file_history (files) or symbol_history (functions/classes/selections), and commit_details on the 1-3 most significant commits to explain WHY it changed. Omit history if the tools report no git history.
 
 Also fill, when they apply: signature (for functions/methods/classes), examples (1-3 representative call sites, taken from the callers), and gotchas (side effects, error handling, concurrency or security pitfalls you saw in the code).
 
-Rules: read the target code first, then make independent lookups (history, deeper call graph) in the same round. Keep each prose field to 2-4 sentences (markdown allowed). Where the static call graph marks an edge "name-only", treat it as a guess. If something cannot be determined statically (dynamic dispatch, reflection, string-based routing, framework callbacks), say so.`;
+Rules: read the target code first, then make independent lookups (history, deeper call graph) in the same round. Keep each paragraph of "what" to 1-3 sentences and every other prose field to 2-4 (markdown allowed). Where the static call graph marks an edge "name-only", treat it as a guess. If something cannot be determined statically (dynamic dispatch, reflection, string-based routing, framework callbacks), say so.`;
 
 function cacheKey(t: ExplainTarget, snippet?: string) {
   if (t.kind === 'file') return `file:${t.path}`;
@@ -68,7 +70,8 @@ export function resolveTarget(ix: RepoIndex, req: ExplainRequest): { target: Exp
     // symbol around the line, so a call to an imported function explained the function making the call.
     const base = req.symbol.name?.split('.').pop();
     const found = ix.findSymbol(path, req.symbol.name, req.symbol.line);
-    const s = found && (!base || found.name === base) ? found : undefined;
+    // `base` drops a receiver (`Foo.bar`); a route's name can hold a dot of its own (`GET /robots.txt`).
+    const s = found && (!base || found.name === base || found.name === req.symbol.name) ? found : undefined;
     if (s)
       return {
         target: { kind: 'symbol', path, name: s.parent ? `${s.parent}.${s.name}` : s.name, symbolKind: s.kind, line: s.line, endLine: s.endLine },
@@ -90,6 +93,12 @@ export function resolveTarget(ix: RepoIndex, req: ExplainRequest): { target: Exp
 type Links = Pick<Explanation, 'callers' | 'callees'> & { paths: string[]; pathsNote?: string };
 
 const MAX_LINKS = 25;
+/** Call paths shown in the panel and given to the model. */
+const MAX_PATHS = 25;
+/** Most caller queries for one file's paths, and the least each of its definitions gets while they last. */
+const MAX_FILE_EXPANDED = 1500;
+const MIN_EXPANDED = 40;
+const CUT_NOTE = 'The search was cut short before it reached a route or entry point: there are too many callers, or too long a chain, to follow.';
 
 /** The node whose callers/callees describe the target: the symbol, the snippet's enclosing symbol, or the file. */
 function targetNode(g: CallGraph, target: ExplainTarget, symbol: SymbolRow | undefined): SymbolNode | null {
@@ -134,8 +143,8 @@ export function staticLinks(ix: RepoIndex, target: ExplainTarget, symbol: Symbol
 
   if (node) {
     const range: [number, number] | undefined = target.kind === 'snippet' && target.line ? [target.line, target.endLine ?? target.line] : undefined;
-    const p = g.paths(node, { max: 3 });
-    return { callers: callerLinks(node), callees: calleeLinks(node, range), paths: p.paths, pathsNote: p.note };
+    const p = g.paths(node, { max: MAX_PATHS + 1 });
+    return { callers: callerLinks(node), callees: calleeLinks(node, range), ...cappedPaths(p.paths, p.cut, p.note) };
   }
   // A file (or a selection outside any symbol): uses of its definitions from other files, and what it uses elsewhere.
   const file = g.resolve(undefined, target.path);
@@ -205,25 +214,76 @@ export function staticLinks(ix: RepoIndex, target: ExplainTarget, symbol: Symbol
     for (const i of ix.imports(target.path))
       if (callees.length < MAX_LINKS && 'path' in i && i.path && !callees.some((c) => c.path === i.path))
         callees.push({ path: i.path, why: 'imported module' });
-  // How the file's code is reached: paths to a few exported definitions, then to its top-level code. This
-  // runs on every request (cached ones too), so all searches share one budget of caller queries.
-  const paths: string[] = [];
-  let pathsNote: string | undefined;
-  const budget = { left: MAX_EXPANDED };
-  const used = ix
-    .symbols(target.path)
-    .filter((s) => s.exported || s.kind === 'route')
-    .slice(0, 3);
-  for (const s of used) {
-    if (paths.length >= 3 || budget.left <= 0) break;
-    for (const p of g.paths(g.node(s), { max: 2, budget }).paths) if (paths.length < 3 && !paths.includes(p)) paths.push(p);
+  return { callers, callees, ...filePaths(ix, g, file) };
+}
+
+/** Paths as the panel and the model get them, with a note when there are (or may be) more. */
+function cappedPaths(paths: string[], cut: boolean, note?: string): Pick<Links, 'paths' | 'pathsNote'> {
+  const more =
+    paths.length > MAX_PATHS
+      ? `Only the first ${MAX_PATHS} paths are shown.`
+      : cut && paths.length
+        ? 'The search was cut short at its limits, so there may be more paths.'
+        : undefined;
+  // A search cut short with nothing to show says so in its own note.
+  return { paths: paths.slice(0, MAX_PATHS), pathsNote: [note, note && cut ? undefined : more].filter(Boolean).join(' ') || undefined };
+}
+
+/** A call path up to its first step in `file`; null if it starts there, which says nothing about how the file is reached. */
+function pathIntoFile(path: string, file: string): string | null {
+  let start = 0;
+  for (const arrow of [...path.matchAll(/ --\(.*?\)--> /g), null]) {
+    const end = arrow ? arrow.index : path.length;
+    const step = path.slice(start, end);
+    if (step.includes(` [${file}:`) || step.endsWith(` [${file}]`)) return start ? path.slice(0, end) : null;
+    start = end + (arrow?.[0].length ?? 0);
   }
-  if (!paths.length && budget.left > 0) {
-    const p = g.paths(file, { max: 3, budget });
-    paths.push(...p.paths);
-    pathsNote = p.note;
+  return path;
+}
+
+/**
+ * How a file's code is reached: paths from routes and entry points in other files to its exported
+ * definitions, each ending where it enters the file; without any, paths to its top-level code (its
+ * importers). This runs on every request (cached ones too), so the searches share one budget of caller queries.
+ */
+function filePaths(ix: RepoIndex, g: CallGraph, file: SymbolNode): Pick<Links, 'paths' | 'pathsNote'> {
+  const budget = { left: MAX_FILE_EXPANDED };
+  const paths = new Set<string>();
+  const outermost = new Set<string>();
+  let outermostNote: string | undefined;
+  let cut = false;
+  const used = ix.symbols(file.path).filter((s) => s.exported);
+  for (const [i, s] of used.entries()) {
+    if (paths.size > MAX_PATHS) break;
+    if (budget.left <= 0) {
+      cut = true;
+      break;
+    }
+    // An even share of what is left, so one widely used definition does not starve the others, but enough to get somewhere.
+    const share = { left: Math.min(budget.left, Math.max(MIN_EXPANDED, Math.ceil(budget.left / (used.length - i)))) };
+    const before = share.left;
+    const found = g.paths(g.node(s), { max: MAX_PATHS + 1, budget: share });
+    budget.left -= before - share.left;
+    cut ||= found.cut;
+    for (const p of found.paths) {
+      const end = pathIntoFile(p, file.path);
+      if (end) (found.rooted ? paths : outermost).add(end);
+    }
+    if (!found.rooted && found.paths.length) outermostNote ??= found.note;
   }
-  return { callers, callees, paths, pathsNote };
+  const length = (p: string) => p.split('--> ').length;
+  if (paths.size)
+    return cappedPaths(
+      [...paths].sort((x, y) => length(x) - length(y)),
+      cut,
+    );
+  // Its own budget: the searches above can have used theirs up.
+  const top = g.paths(file, { max: MAX_PATHS + 1, budget: { left: MAX_EXPANDED } });
+  if (top.rooted || !outermost.size) {
+    const note = cut && !top.paths.length ? CUT_NOTE : top.note;
+    return cappedPaths(top.paths, cut || top.cut, note);
+  }
+  return cappedPaths([...outermost], cut, cut ? CUT_NOTE : outermostNote);
 }
 
 function describeLinks(l: Links): string {
@@ -261,7 +321,7 @@ function startingContext(ix: RepoIndex, target: ExplainTarget, symbol: SymbolRow
     parts.push(`# Selected code (${target.path}:${target.line ?? '?'}-${target.endLine ?? '?'})\n\`\`\`\n${(snippet ?? '').slice(0, 6000)}\n\`\`\``);
     if (symbol) parts.push(`The selection is inside \`${symbol.parent ? symbol.parent + '.' : ''}${symbol.name}\` (lines ${symbol.line}-${symbol.endLine}).`);
     parts.push(
-      'Explain the SELECTED CODE, answering all six questions for it: what it does, how it fits, when it runs, what it contains, who reaches it and what it calls, and its history (use symbol_history with start_line/end_line).',
+      'Explain the SELECTED CODE, covering what it does, when it runs and why it is there, how it fits, what it contains, and its history (use symbol_history with start_line/end_line).',
     );
   }
   // The last part is the instruction; everything before it is repository content.
@@ -318,61 +378,44 @@ async function scriptedHistory(call: ToolCaller, target: ExplainTarget, symbol: 
 async function scriptedBase(call: ToolCaller, target: ExplainTarget, symbol: SymbolRow | undefined, links: Links): Promise<ExplanationProse> {
   const info = await call('file_info', { path: target.path });
   const outline: SymbolRow[] = await call('list_symbols', { path: target.path });
-  const chainsRaw = await call('importer_chain', { path: target.path });
-  const chains: string[] = Array.isArray(chainsRaw) ? chainsRaw : [];
   const comp = info.component ? `It belongs to the **${info.component.name}** component (${info.component.type}).` : '';
   const routes = (info.routes ?? []) as { method: string; path: string; line: number }[];
   const role = info.isTest ? 'a test file' : info.isEntryPoint ? 'an entry point' : routes.length ? 'a route/handler module' : 'a module';
   const files = (xs: { path: string }[]) => new Set(xs.map((x) => x.path)).size;
 
-  const whenParts: string[] = [];
-  if (info.isEntryPoint) whenParts.push('It is an entry point, so it runs when the program starts.');
-  if (info.isTest) whenParts.push('It runs only under the test runner.');
-  if (target.kind === 'file' && routes.length)
-    whenParts.push(
-      `It handles HTTP requests: ${routes
-        .slice(0, 8)
-        .map((r) => `\`${r.method} ${r.path}\` [${target.path}:${r.line}]`)
-        .join(', ')}.`,
-    );
-  if (links.paths.length)
-    whenParts.push(
-      `It is reached through: ${links.paths
-        .slice(0, 3)
-        .map((p) => `\`${p}\``)
-        .join('; ')}.`,
-    );
-  if (chains.length)
-    whenParts.push(
-      `It is loaded through ${chains
-        .slice(0, 3)
-        .map((c) =>
-          c
-            .split(' → ')
-            .map((x) => `\`${x}\``)
-            .join(' → '),
-        )
-        .join('; ')}.`,
-    );
-  if (!whenParts.length)
-    whenParts.push(
-      links.pathsNote ??
-        (info.importedBy.length
-          ? `It is loaded when ${info.importedBy
-              .slice(0, 5)
-              .map((i: any) => `\`${i.path}\``)
-              .join(', ')} import it.`
-          : 'No importer or entry point reaches it statically; it may be loaded dynamically, by configuration, or be unused.'),
-    );
+  // When it runs, from the routes and entry points that reach it. Why it exists is not something static analysis knows.
+  const starts = links.paths.map((p) => p.split(' [')[0].replace(/^\(top level of (.*)\)$/, '$1'));
+  const listed = (names: string[]) => {
+    const all = [...new Set(names)];
+    return `${all
+      .slice(0, 5)
+      .map((s) => `\`${s}\``)
+      .join(', ')}${all.length > 5 ? ` or ${all.length - 5} more` : ''}`;
+  };
+  const whenFile = [
+    info.isEntryPoint && 'when the program starts',
+    routes.length > 0 && `on requests to ${listed(routes.map((r) => `${r.method} ${r.path}`))}`,
+  ].filter(Boolean);
+  const when = info.isTest
+    ? 'only under the test runner.'
+    : symbol?.kind === 'route'
+      ? 'on every matching HTTP request.'
+      : target.kind === 'file' && whenFile.length
+        ? `${whenFile.join(', and ')}.`
+        : starts.length
+          ? `${listed(starts)} run${new Set(starts).size === 1 ? 's' : ''}.`
+          : '';
+  const withWhen = (what: string) => (when ? `${what.trim()}\n\n**When:** ${when}` : what.trim());
 
   if (target.kind === 'file') {
     return {
-      what: `\`${target.path}\` is ${role} (${info.lang ?? 'text'}, ${info.lines} lines). ${String(info.summary ?? '')
-        .replace(/^[\w-]+ file \(\d+ lines\)\.\s*/i, '')
-        .replace(/^(Entry point|Test file) \(\d+ lines\)\.\s*/, '')}`.trim(),
+      what: withWhen(
+        `\`${target.path}\` is ${role} (${info.lang ?? 'text'}, ${info.lines} lines). ${String(info.summary ?? '')
+          .replace(/^[\w-]+ file \(\d+ lines\)\.\s*/i, '')
+          .replace(/^(Entry point|Test file) \(\d+ lines\)\.\s*/, '')}`,
+      ),
       howItFits:
         `${comp} ${files(links.callers)} file(s) use it and it imports ${info.imports.filter((i: any) => i.path).length} internal module(s) and ${info.imports.filter((i: any) => i.package).length} package(s).`.trim(),
-      whenUsed: whenParts.join(' '),
       contains: staticContains(outline, target, symbol),
       gotchas: (info.securitySignals ?? []).slice(0, 5).map((s: any) => `Security-relevant pattern (${s.kind}) at line ${s.line}; review it.`),
     };
@@ -381,22 +424,14 @@ async function scriptedBase(call: ToolCaller, target: ExplainTarget, symbol: Sym
   // Symbol or snippet.
   const name = target.kind === 'symbol' ? target.name! : symbol ? symbol.name : undefined;
   const sym = symbol;
-  const routeOf = sym?.kind === 'route' ? `This is the handler for \`${sym.name}\`, so it runs on every matching HTTP request.` : '';
-  const callerSyms = [...new Set(links.callers.map((c) => c.symbol).filter(Boolean))].slice(0, 5);
   return {
-    what:
+    what: withWhen(
       target.kind === 'snippet'
         ? `Selected code in \`${target.path}\` (lines ${target.line}-${target.endLine})${sym ? `, inside \`${sym.name}\`` : ''}.`
         : `\`${name}\` is a ${target.symbolKind ?? 'symbol'} in \`${target.path}\`${sym ? ` [${target.path}:${sym.line}-${sym.endLine}]` : ''}${sym?.exported ? ', exported for use by other modules' : ''}.`,
+    ),
     howItFits:
       `${comp} ${links.callers.length ? `It is used by ${links.callers.length} caller(s) in ${files(links.callers)} file(s)` : 'No static references were found outside its definition'}${links.callees.length ? ` and calls or uses ${links.callees.length} other definition(s) or package(s)` : ''}.`.trim(),
-    whenUsed: [
-      routeOf,
-      callerSyms.length ? `It runs when ${callerSyms.map((s) => `\`${s}\``).join(', ')} run${callerSyms.length === 1 ? 's' : ''}.` : '',
-      ...whenParts,
-    ]
-      .filter(Boolean)
-      .join(' '),
     contains: staticContains(outline, target, symbol),
     signature: sym?.signature ?? undefined,
     examples: links.callers.slice(0, 3).map((c) => ({ path: c.path, line: c.line, note: c.why })),
@@ -462,7 +497,7 @@ export async function explain(
   if (!req.refresh) {
     const hit = db.prepare('SELECT content, file_hash, created_at FROM explanations WHERE repo_id=? AND key=?').get(repoId, key) as any;
     if (hit && hit.file_hash === version) {
-      const parsed = ExplanationSchema.safeParse(JSON.parse(hit.content));
+      const parsed = ExplanationSchema.safeParse(withSavedWhen(JSON.parse(hit.content)));
       if (parsed.success) {
         // Callers and callees are static facts: always the current call graph, even for a cached explanation.
         const explanation = cleanExplanation(ix, { ...parsed.data, callers: links.callers, callees: links.callees });
@@ -483,7 +518,7 @@ export async function explain(
         name: 'explanation',
         schema: ExplanationProseSchema,
         description:
-          'Submit the finished explanation (what, howItFits, whenUsed, contains, plus signature/examples/gotchas when they apply; history only if git history is available). Callers and callees are added from static analysis.',
+          'Submit the finished explanation (what, howItFits, contains, plus signature/examples/gotchas when they apply; history only if git history is available). Callers and callees are added from static analysis.',
       },
       onEvent: agentEventMapper(emit),
       scripted: async (call) => ({ final: await scripted(call, target, symbol, links) }),
@@ -497,6 +532,16 @@ export async function explain(
               ON CONFLICT(repo_id, key) DO UPDATE SET file_hash=excluded.file_hash, content=excluded.content, created_at=excluded.created_at`,
   ).run(repoId, key, version, JSON.stringify(explanation));
   emit({ type: 'result', explanation, cached: false, createdAt: new Date().toISOString() });
+}
+
+/**
+ * Explanations saved before `what` covered when the code runs have that in a field of its own: add it to
+ * `what`. The offline ones that only spelled out call paths are left out, as the Flow tab lists those.
+ */
+function withSavedWhen(saved: any): unknown {
+  const when = unwrapMarkdown(saved?.whenUsed);
+  if (typeof when !== 'string' || !when.trim() || when.includes(' --(')) return saved;
+  return { ...saved, what: `${unwrapMarkdown(saved.what)}\n\n**When:** ${when.trim()}` };
 }
 
 /** Keep caller/callee links pointing at real files (or package names). */

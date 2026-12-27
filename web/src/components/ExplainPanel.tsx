@@ -15,7 +15,6 @@ export interface ExplainSubject {
 const QUESTIONS = [
   { key: 'what', title: 'What is it?' },
   { key: 'howItFits', title: 'How does it fit in?' },
-  { key: 'whenUsed', title: 'When is it used?' },
 ] as const;
 
 function Section({ title, count, children, defaultOpen = true }: { title: string; count?: number; children: React.ReactNode; defaultOpen?: boolean }) {

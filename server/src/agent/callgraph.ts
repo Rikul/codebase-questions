@@ -59,8 +59,19 @@ const label = (n: SymbolNode) => (n.topLevel ? `(top level of ${n.path})` : n.na
 const at = (n: SymbolNode) => (n.topLevel ? n.path : `${n.path}:${n.line}${n.endLine > n.line ? `-${n.endLine}` : ''}`);
 export const nodeKey = (n: { path: string; line: number }) => `${n.path}:${n.line}`;
 
+export interface CallPaths {
+  paths: string[];
+  /** Whether the paths start at a route or entry point, not just at the outermost callers found. */
+  rooted: boolean;
+  /** The search stopped at its limits, so there may be more paths. */
+  cut: boolean;
+  note?: string;
+}
+
 export class CallGraph {
   private entryFiles: Set<string> | null = null;
+  /** Callers already read by path searches: definitions of one file are mostly reached through the same ones. */
+  private pathCallers = new Map<string, Caller[]>();
   private handlerKeys: Set<string> | null = null;
   private routeData: { inline: any[]; files: { path: string; routes: any[]; isTest: boolean }[] } | null = null;
   private symCache = new Map<string, SymbolRow[]>();
@@ -333,7 +344,7 @@ export class CallGraph {
    * How execution reaches `target`: call chains found walking callers upward until a route
    * handler, top-level code of an entry point, or (if `from` is given) that symbol.
    */
-  paths(target: SymbolNode, opts: { from?: SymbolNode; max?: number; maxDepth?: number; budget?: { left: number } } = {}): { paths: string[]; note?: string } {
+  paths(target: SymbolNode, opts: { from?: SymbolNode; max?: number; maxDepth?: number; budget?: { left: number } } = {}): CallPaths {
     const max = opts.max ?? 5;
     const maxDepth = opts.maxDepth ?? 12;
     const fromKey = opts.from ? nodeKey(opts.from) : null;
@@ -346,12 +357,19 @@ export class CallGraph {
     // targets pass one budget so the bound holds across all of them.
     const budget = opts.budget ?? { left: MAX_EXPANDED };
     let visited = 0;
+    const expanded = new Set<Step>();
     for (let d = 0; d < maxDepth && frontier.length && found.length < max && visited < 3000 && budget.left > 0; d++) {
       const nextFrontier: Step[] = [];
       for (const s of frontier) {
         if (budget.left <= 0 || visited >= 3000) break;
-        budget.left--;
-        const { callers } = this.callers(s.node, 60);
+        const key = nodeKey(s.node) + (s.node.topLevel ? '@top' : '');
+        let callers = this.pathCallers.get(key);
+        if (!callers) {
+          budget.left--;
+          callers = this.callers(s.node, 60).callers;
+          this.pathCallers.set(key, callers);
+        }
+        expanded.add(s);
         if (!callers.length) dangling.push(s);
         for (const c of callers) {
           visited++;
@@ -366,22 +384,28 @@ export class CallGraph {
         }
         if (found.length >= max) break;
       }
-      frontier = nextFrontier;
+      // What the budget left unexpanded stays in the frontier, so the search counts as cut short.
+      frontier = [...frontier.filter((s) => !expanded.has(s)), ...nextFrontier];
     }
+    const cut = found.length < max && frontier.length > 0;
     const render = (s: Step) => {
       const parts: string[] = [];
       for (let x: Step | null = s; x; x = x.next) parts.push(`${label(x.node)} [${at(x.node)}]${x.via ? ` --(${x.via})-->` : ''}`);
       return parts.join(' ');
     };
-    if (found.length) return { paths: found.map(render) };
+    if (found.length) return { paths: found.map(render), rooted: true, cut };
     const tops = opts.from ? [] : dangling.filter((s) => s.node !== target).slice(0, max);
     return {
       paths: tops.map(render),
-      note: opts.from
-        ? `No static call chain from ${label(opts.from)} reaches ${label(target)}.`
-        : tops.length
-          ? 'No chain reaches a route or entry point statically; these are the outermost callers found (they may be called by a framework, a test, or dynamically).'
-          : `${label(target)} has no static callers. It may be an entry point, called by a framework or by name, or unused.`,
+      rooted: false,
+      cut,
+      note: cut
+        ? `The search from ${label(target)} was cut short before it reached ${opts.from ? label(opts.from) : 'a route or entry point'}: there are too many callers, or too long a chain, to follow.`
+        : opts.from
+          ? `No static call chain from ${label(opts.from)} reaches ${label(target)}.`
+          : tops.length
+            ? 'No chain reaches a route or entry point statically; these are the outermost callers found (they may be called by a framework, a test, or dynamically).'
+            : `${label(target)} has no static callers. It may be an entry point, called by a framework or by name, or unused.`,
     };
   }
 

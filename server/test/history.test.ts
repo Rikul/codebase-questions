@@ -188,7 +188,6 @@ describe('git history', async () => {
             input: {
               what: 'w',
               howItFits: 'h',
-              whenUsed: 'u',
               contains: [],
               callers: [],
               callees: [],

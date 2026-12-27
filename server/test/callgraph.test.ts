@@ -1,7 +1,9 @@
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { CallGraph } from '../src/agent/callgraph.js';
-import { staticLinks } from '../src/agent/explain.js';
+import { explain, resolveTarget, staticLinks } from '../src/agent/explain.js';
 import { RepoIndex, repoTools } from '../src/agent/tools.js';
 import { openDb } from '../src/db/index.js';
 import { buildImportGraph } from '../src/ingest/graph.js';
@@ -10,7 +12,9 @@ import { buildRefs } from '../src/ingest/refs.js';
 import { extractCode } from '../src/ingest/code/index.js';
 import { treeSitterExtract } from '../src/ingest/code/treesitter.js';
 import { analyzeDirectory } from '../src/ingest/pipeline.js';
+import { AnthropicProvider } from '../src/llm/anthropic.js';
 import { MockProvider } from '../src/llm/mock.js';
+import { startFakeApi } from './fakeApi.js';
 
 const POLYGLOT = path.join(import.meta.dirname, 'fixtures/polyglot');
 const SAMPLE = path.join(import.meta.dirname, 'fixtures/sample-app');
@@ -394,5 +398,131 @@ describe('routes in comments', () => {
   it('treats # as a comment in Python but not inside strings', () => {
     const text = ['# @app.get("/old")', '@app.get("/users#x")', 'def users():', '    return []'].join('\n');
     expect([...new Set(parseFile('app.py', 'python', text).routes.map((r) => r.path))]).toEqual(['/users#x']);
+  });
+});
+
+describe('call paths into a file', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cq-paths-'));
+  const names = ['one', 'two', 'three', 'four', 'five'];
+  const many = Array.from({ length: 30 }, (_, i) => i);
+  fs.writeFileSync(path.join(dir, 'package.json'), '{"name":"x","dependencies":{"express":"4"}}');
+  fs.writeFileSync(
+    path.join(dir, 'lib.ts'),
+    `function inner() { return 1; }\n${names.map((n) => `export function ${n}() { return inner(); }`).join('\n')}\nexport function twice() { return one(); }\n`,
+  );
+  fs.writeFileSync(path.join(dir, 'busy.ts'), 'export function busy() { return 1; }\n');
+  fs.writeFileSync(
+    path.join(dir, 'routes.ts'),
+    [
+      `import express from 'express';`,
+      `import { ${names.join(', ')}, twice } from './lib';`,
+      `import { busy } from './busy';`,
+      `const app = express();`,
+      ...names.map((n) => `app.get('/${n}', (req, res) => {\n  res.json(${n}());\n});`),
+      `app.get('/twice', (req, res) => {\n  res.json(twice());\n});`,
+      ...many.map((i) => `app.get('/busy${i}', (req, res) => {\n  res.json(busy());\n});`),
+    ].join('\n'),
+  );
+  const { db, ready } = setup('f', dir);
+  beforeAll(() => ready);
+  afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const links = (p: string) => staticLinks(new RepoIndex(db, 'f'), { kind: 'file', path: p }, undefined);
+
+  it('covers every exported definition, ending each path where it enters the file', () => {
+    const { paths, pathsNote } = links('lib.ts');
+    expect(paths.map((p) => p.split(' [')[0]).sort()).toEqual([...names, 'twice'].map((n) => `GET /${n}`).sort());
+    // GET /twice enters at twice(); its call to one() inside the file is not a second path.
+    expect(paths.filter((p) => p.startsWith('GET /twice '))).toEqual([expect.stringMatching(/--> twice \[lib\.ts:\d+\]$/)]);
+    expect(pathsNote).toBeUndefined();
+  });
+
+  it('says when there are more paths than it lists', () => {
+    const { paths, pathsNote } = links('busy.ts');
+    expect(paths).toHaveLength(25);
+    expect(pathsNote).toMatch(/first 25/);
+  });
+
+  it('gives the model the same paths, and says there are more', async () => {
+    const fake = await startFakeApi();
+    try {
+      fake.anthropic.push([{ tool: 'submit_explanation', input: { what: 'w', howItFits: 'h', contains: [] } }]);
+      await explain(db, new AnthropicProvider('k', 'claude-test', 'claude-test', fake.base), null, 'f', { path: 'busy.ts' }, () => undefined);
+      const prompt = JSON.stringify(fake.requests[0].body.messages);
+      expect(prompt.match(/- GET \/busy\d+ \[[^\]]*\] --\(/g)).toHaveLength(25);
+      expect(prompt).toContain('Only the first 25 paths are shown.');
+    } finally {
+      await fake.close();
+    }
+  });
+});
+
+describe('explaining code with lookalikes and many callers', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cq-many-'));
+  const write = (name: string, text: string) => fs.writeFileSync(path.join(dir, name), text);
+  const range = (n: number) => Array.from({ length: n }, (_, i) => i);
+  write('package.json', '{"name":"x","dependencies":{"express":"4"}}');
+  write('target.ts', 'export function target() { return 1; }\n');
+  // A.render calls target() on its last line, right before B.render starts.
+  write(
+    'views.ts',
+    `import { target } from './target';\nexport class A {\n  render() {\n${'    void 0;\n'.repeat(40)}    return target();\n  }\n}\nexport class B {\n  render() {\n    return 2;\n  }\n}\n`,
+  );
+  // 150 exports, each used through its own chain of 5 functions that ends at a route.
+  write(
+    'many.ts',
+    range(150)
+      .map((i) => `export function e${i}() { return ${i}; }`)
+      .join('\n'),
+  );
+  write(
+    'chains.ts',
+    `import { ${range(150)
+      .map((i) => `e${i}`)
+      .join(', ')} } from './many';\n` +
+      range(150)
+        .map(
+          (i) =>
+            `function a${i}() { return e${i}(); }\nfunction b${i}() { return a${i}(); }\nfunction c${i}() { return b${i}(); }\nexport function d${i}() { return c${i}(); }`,
+        )
+        .join('\n'),
+  );
+  write(
+    'routes.ts',
+    `import express from 'express';\nimport { d0, d149 } from './chains';\nconst router = express.Router();\nrouter.get('/first', (req, res) => {\n  res.json(d0());\n});\nrouter.get('/last', (req, res) => {\n  res.json(d149());\n});\nexport default router;\n`,
+  );
+  write('index.ts', `import express from 'express';\nimport router from './routes';\nconst app = express();\napp.use(router);\napp.listen(1);\n`);
+  const { db, ready } = setup('m', dir);
+  beforeAll(() => ready);
+  afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const ix = () => new RepoIndex(db, 'm');
+
+  it('resolves a caller to its own method, not a same-named one nearer the call', () => {
+    const caller = staticLinks(ix(), { kind: 'file', path: 'target.ts' }, undefined).callers[0];
+    expect(caller.symbol).toBe('A.render');
+    const at = (name: string) => resolveTarget(ix(), { path: caller.path, symbol: { name, line: caller.line } }).target.name;
+    expect(at('A.render')).toBe('A.render');
+    expect(at('render')).toBe('A.render');
+    expect(at('B.render')).toBe('B.render');
+  });
+
+  it('reaches routes from every one of many used exports', () => {
+    const { paths } = staticLinks(ix(), { kind: 'file', path: 'many.ts' }, undefined);
+    expect(paths.map((p) => p.split(' [')[0])).toEqual(expect.arrayContaining(['GET /first', 'GET /last']));
+  });
+
+  it('says when a search was cut short instead of that there is no path', () => {
+    const g = new CallGraph(ix());
+    const e149 = g.resolve('e149');
+    const short = g.paths(e149, { budget: { left: 2 } });
+    expect(short).toMatchObject({ paths: [], rooted: false, cut: true, note: expect.stringMatching(/cut short/) });
+    expect(new CallGraph(ix()).paths(e149)).toMatchObject({ rooted: true, cut: false });
+  });
+
+  it('names the routes a route file handles, offline', async () => {
+    let what = '';
+    await explain(db, new MockProvider(), null, 'm', { path: 'routes.ts' }, (e) => {
+      if (e.type === 'result') what = e.explanation.what;
+    });
+    expect(what).toContain('**When:** on requests to `GET /first`, `GET /last`.');
   });
 });

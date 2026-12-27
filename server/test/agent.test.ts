@@ -19,7 +19,6 @@ const FIXTURE = path.join(import.meta.dirname, 'fixtures/sample-app');
 const VALID = {
   what: 'Service with user queries [src/services/userService.ts:3-12]',
   howItFits: 'Used by the routes.',
-  whenUsed: 'On GET /users requests.',
   contains: [{ name: 'getUser', kind: 'function', line: 3, description: 'loads one user' }],
   callers: [{ path: 'src/routes/users.ts', line: 7, why: 'route calls getUser' }],
   callees: [
@@ -82,6 +81,16 @@ describe('agent features', () => {
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
+  it('explains a route with a dot in its path as the route', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cq-route-'));
+    fs.writeFileSync(path.join(dir, 'app.js'), "const app = require('express')();\napp.get('/robots.txt', (req, res) => res.send('x'));\n");
+    db.prepare(`INSERT INTO repos (id, name, url, status) VALUES ('dots', 'acme/dots', 'https://x/y', 'ready')`).run();
+    await analyzeDirectory(db, mock, null, 'dots', dir, () => undefined);
+    const { target } = resolveTarget(new RepoIndex(db, 'dots'), { path: 'app.js', symbol: { name: 'GET /robots.txt', line: 2 } });
+    expect(target).toMatchObject({ kind: 'symbol', name: 'GET /robots.txt', symbolKind: 'route' });
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
   it('explains an imported name as its definition, not the function that calls it', () => {
     const ix = new RepoIndex(db, 'r');
     const { target } = resolveTarget(ix, { path: 'src/routes/users.ts', symbol: { name: 'getUser', line: 7 } });
@@ -105,12 +114,38 @@ describe('agent features', () => {
     const res = events.find((e) => e.type === 'result');
     if (res?.type !== 'result') throw new Error('no result');
     expect(res.cached).toBe(false);
-    expect(res.explanation.whenUsed).toMatch(/src\/index\.ts/);
     expect(res.explanation.contains.map((c) => c.name)).toEqual(['getUser', 'searchUsers']);
     expect(res.explanation.callers.some((c) => c.path === 'src/routes/users.ts' && c.symbol === 'GET /users/:id')).toBe(true);
     const again: ExplainEvent[] = [];
     await explain(db, mock, null, 'r', { path: 'src/services/userService.ts' }, (e) => again.push(e));
     expect(again.find((e) => e.type === 'result')).toMatchObject({ cached: true });
+    expect(res.explanation.what).toMatch(/\*\*When:\*\* `GET \/users/);
+  });
+
+  it('shows when the code runs from explanations saved with it in a separate field', async () => {
+    const req = { path: 'src/services/userService.ts' };
+    const what = async () => {
+      const events: ExplainEvent[] = [];
+      await explain(db, mock, null, 'r', req, (e) => events.push(e));
+      const res = events.find((e) => e.type === 'result') as Extract<ExplainEvent, { type: 'result' }>;
+      expect(res.cached).toBe(true);
+      return res.explanation.what;
+    };
+    await explain(db, mock, null, 'r', req, () => undefined);
+    const key = `file:${req.path}`;
+    const { content } = db.prepare(`SELECT content FROM explanations WHERE repo_id='r' AND key=?`).get(key) as { content: string };
+    const save = (whenUsed: string) =>
+      db
+        .prepare(`UPDATE explanations SET content=? WHERE repo_id='r' AND key=?`)
+        .run(JSON.stringify({ ...JSON.parse(content), what: 'User queries.', whenUsed }), key);
+    try {
+      save('On every profile page load.');
+      expect(await what()).toBe('User queries.\n\n**When:** On every profile page load.');
+      save('It is reached through: `GET /users [a.ts:1-2] --(a.ts:2)--> getUser [b.ts:1-2]`.');
+      expect(await what()).toBe('User queries.');
+    } finally {
+      db.prepare(`UPDATE explanations SET content=? WHERE repo_id='r' AND key=?`).run(content, key);
+    }
   });
 
   it('sends the static facts before the model starts, and before a cached result', async () => {
@@ -166,6 +201,7 @@ describe('agent features', () => {
     expect(second[1].content).toContain('src/routes/users.ts');
     expect(fake.requests[2].body.messages.at(-1).content[0]).toMatchObject({ is_error: true });
     expect(fake.requests[0].body.tools.map((t: any) => t.name)).toContain('submit_explanation');
+    expect(JSON.stringify(fake.requests[0].body.system)).toMatch(/\*\*When:\*\*.*\*\*Why:\*\*/);
     expect(events.some((e) => e.type === 'reset')).toBe(true);
     const res = events.find((e) => e.type === 'result') as Extract<ExplainEvent, { type: 'result' }>;
     expect(res.explanation.what).toBe(VALID.what);

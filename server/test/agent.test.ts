@@ -48,6 +48,21 @@ describe('agent features', () => {
     expect(() => ix.definitionOf('../etc/passwd', 1, 'x')).toThrow();
   });
 
+  it('stops a grep pattern that takes too long, and keeps the server responsive for the next one', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cq-grep-'));
+    fs.writeFileSync(path.join(dir, 'a.txt'), `${'a'.repeat(40)}b\nplain line\n`);
+    db.prepare(`INSERT INTO repos (id, name, url, status) VALUES ('slow', 'acme/slow', 'https://x/y', 'ready')`).run();
+    await analyzeDirectory(db, mock, null, 'slow', dir, () => undefined);
+    const ix = new RepoIndex(db, 'slow');
+    const started = Date.now();
+    expect(() => ix.grep('(a+)+$')).toThrow(/simpler/);
+    expect(Date.now() - started).toBeLessThan(10_000);
+    expect(ix.grep('PLAIN')).toEqual([{ path: 'a.txt', line: 2, code: 'plain line' }]);
+    expect(ix.grep('PLAIN', undefined, false)).toEqual([]);
+    expect(() => ix.grep('(')).toThrow(/Invalid regex/);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
   it('does not call a file clean in the offline review when static analysis flagged it', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cq-clean-'));
     fs.writeFileSync(path.join(dir, 'risky.js'), 'export function run(c) {\n  return eval(c);\n}\n');

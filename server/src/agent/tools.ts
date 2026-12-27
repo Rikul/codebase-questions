@@ -1,3 +1,4 @@
+import vm from 'node:vm';
 import { z } from 'zod';
 import type { SizeBucket } from '@cq/shared';
 import { CATEGORIES, COMMIT_TYPES, defaultView, REVIEW_KINDS, REVIEW_SEVERITIES, SIZE_BUCKETS } from '@cq/shared';
@@ -27,6 +28,30 @@ export interface SymbolRow {
 }
 
 /** Repo-scoped, read-only data access shared by tools, explainers and diagrams. */
+/**
+ * Grep patterns come from the model, which a repository can try to steer, and JavaScript regexes have no
+ * time limit: a pattern like (a+)+$ would hold up every request. Only a vm script can be stopped, so the
+ * scan runs in one. This is for the time limit, not isolation: the script is fixed and gets plain data.
+ */
+const GREP_BUDGET_MS = 3000;
+const GREP_SCRIPT = new vm.Script(`(() => {
+  const re = new RegExp(pattern, flags);
+  const out = [];
+  const seen = new Set();
+  for (const r of rows) {
+    const lines = String(r.content).split('\\n');
+    for (let i = 0; i < lines.length && out.length < limit; i++) {
+      if (!re.test(lines[i])) continue;
+      const k = r.path + ':' + (r.start_line + i);
+      if (seen.has(k)) continue;
+      seen.add(k);
+      out.push({ path: r.path, line: r.start_line + i, code: lines[i].trim().slice(0, 200) });
+    }
+    if (out.length >= limit) break;
+  }
+  return JSON.stringify(out);
+})()`);
+
 export class RepoIndex {
   constructor(
     readonly db: DB,
@@ -247,9 +272,9 @@ export class RepoIndex {
   }
 
   grep(pattern: string, prefix?: string, ignoreCase = true, limit = 60) {
-    let re: RegExp;
+    const flags = ignoreCase ? 'i' : '';
     try {
-      re = new RegExp(pattern, ignoreCase ? 'i' : '');
+      new RegExp(pattern, flags);
     } catch (e) {
       throw new Error(`Invalid regex: ${(e as Error).message}`, { cause: e });
     }
@@ -260,20 +285,13 @@ export class RepoIndex {
             .all(this.repoId, `${this.normalize(prefix)}%`)
         : this.db.prepare(`SELECT path, start_line, content FROM chunks WHERE repo_id=? ORDER BY path, start_line`).all(this.repoId)
     ) as any[];
-    const out: { path: string; line: number; code: string }[] = [];
-    const seen = new Set<string>();
-    for (const r of rows) {
-      const lines = String(r.content).split('\n');
-      for (let i = 0; i < lines.length && out.length < limit; i++) {
-        if (!re.test(lines[i])) continue;
-        const k = `${r.path}:${r.start_line + i}`;
-        if (seen.has(k)) continue;
-        seen.add(k);
-        out.push({ path: r.path, line: r.start_line + i, code: lines[i].trim().slice(0, 200) });
-      }
-      if (out.length >= limit) break;
+    try {
+      const found = GREP_SCRIPT.runInNewContext({ rows, pattern, flags, limit }, { timeout: GREP_BUDGET_MS }) as string;
+      return JSON.parse(found) as { path: string; line: number; code: string }[];
+    } catch (e) {
+      if ((e as { code?: string }).code !== 'ERR_SCRIPT_EXECUTION_TIMEOUT') throw e;
+      throw new Error(`This pattern took over ${GREP_BUDGET_MS / 1000}s to run; use a simpler one.`, { cause: e });
     }
-    return out;
   }
 
   fileInfo(path: string) {

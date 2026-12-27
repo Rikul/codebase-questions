@@ -74,19 +74,6 @@ export class OpenAIProvider implements LLMProvider {
     return opts.schema.parse(extractJSON(res.choices[0]?.message?.content ?? ''));
   }
 
-  async *stream(opts: CompleteOptions): AsyncIterable<string> {
-    const stream = await this.client.chat.completions.create({
-      model: this.pick(opts.fast),
-      messages: toMessages(opts),
-      max_completion_tokens: opts.maxTokens ?? 4096,
-      stream: true,
-    });
-    for await (const chunk of stream) {
-      const t = chunk.choices[0]?.delta?.content;
-      if (t) yield t;
-    }
-  }
-
   async runAgent<T>(opts: AgentOptions<T>): Promise<AgentResult<T>> {
     const session = new AgentSession(opts);
     const maxSteps = opts.maxSteps ?? 14;

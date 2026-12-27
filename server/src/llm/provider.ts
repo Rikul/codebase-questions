@@ -13,9 +13,6 @@ export interface CompleteOptions {
   maxTokens?: number;
   /** Use the cheaper/faster model if one is configured. */
   fast?: boolean;
-  temperature?: number;
-  /** Deterministic offline result, used by the mock provider (no API key) and as a fallback. */
-  mock?: () => string;
 }
 
 export interface JSONOptions<T> extends CompleteOptions {
@@ -32,7 +29,6 @@ export interface LLMProvider {
   readonly model: string;
   complete(opts: CompleteOptions): Promise<string>;
   completeJSON<T>(opts: JSONOptions<T>): Promise<T>;
-  stream(opts: CompleteOptions): AsyncIterable<string>;
   /** Tool-use loop: the model inspects the codebase with tools, then answers (or submits structured output). */
   runAgent<T>(opts: AgentOptions<T>): Promise<AgentResult<T>>;
 }

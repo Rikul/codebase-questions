@@ -87,12 +87,9 @@ describe('AnthropicProvider', () => {
     const marks = JSON.stringify(body).match(/cache_control/g) ?? [];
     expect(marks.length).toBeLessThanOrEqual(4);
   });
-  it('uses the fast model when asked, and streams text', async () => {
+  it('uses the fast model when asked', async () => {
     await p().complete({ system: 's', messages: [{ role: 'user', content: 'q' }], fast: true });
     expect(seen.at(-1).body.model).toBe('claude-fast');
-    let text = '';
-    for await (const t of p().stream({ system: 's', messages: [{ role: 'user', content: 'q' }] })) text += t;
-    expect(text).toBe('Hello world');
   });
 });
 

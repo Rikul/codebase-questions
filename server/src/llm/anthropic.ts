@@ -79,18 +79,6 @@ export class AnthropicProvider implements LLMProvider {
     return opts.schema.parse(block.input);
   }
 
-  async *stream(opts: CompleteOptions): AsyncIterable<string> {
-    const stream = this.client.messages.stream({
-      model: this.pick(opts.fast),
-      max_tokens: opts.maxTokens ?? 4096,
-      system: opts.system,
-      messages: opts.messages,
-    });
-    for await (const ev of stream) {
-      if (ev.type === 'content_block_delta' && ev.delta.type === 'text_delta') yield ev.delta.text;
-    }
-  }
-
   async runAgent<T>(opts: AgentOptions<T>): Promise<AgentResult<T>> {
     const session = new AgentSession(opts);
     const maxSteps = opts.maxSteps ?? 14;

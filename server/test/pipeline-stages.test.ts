@@ -192,8 +192,7 @@ function recordingLlm() {
   const llm: LLMProvider = {
     name: 'fake-llm',
     model: 'fake-1',
-    complete: (o) => mock.complete(o),
-    stream: (o) => mock.stream(o),
+    complete: () => mock.complete(),
     runAgent: (o) => mock.runAgent(o),
     async completeJSON(o) {
       if (o.name !== 'file_summaries') return mock.completeJSON(o);

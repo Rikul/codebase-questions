@@ -3,7 +3,7 @@ import express from 'express';
 import type { Request, Response } from 'express';
 import multer from 'multer';
 import type { AskEvent, AskRequest, Category, CommitType, JobEvent, ReviewSeverity, SizeBucket } from '@cq/shared';
-import { CategorySchema, REVIEW_SEVERITIES, defaultExpanded, descendants, findConnection, focusView } from '@cq/shared';
+import { CategorySchema, MAX_CITED, MAX_CITED_PATHS, REVIEW_SEVERITIES, defaultExpanded, descendants, findConnection, focusView } from '@cq/shared';
 import { z } from 'zod';
 import type { Auth } from '../auth.js';
 import { COOKIE_NAME, mintCode } from '../auth.js';
@@ -19,6 +19,7 @@ import { repoDir } from '../paths.js';
 import type { EmbeddingProvider, LLMProvider } from '../llm/index.js';
 import { answerQuestion } from '../qa/answer.js';
 import { invalidateVectors } from '../qa/retrieve.js';
+import { citedSymbols } from './citedSymbols.js';
 import { fileContent, fileTree, getArchitecture, refactorReport, snippet, staticFindings } from './queries.js';
 import { clickableIdentifiers, explain } from '../agent/explain.js';
 import { listCommits, repoStats } from '../history/commits.js';
@@ -48,6 +49,17 @@ const ExplainSchema = z.object({
   symbol: z.object({ name: z.string().max(200).optional(), line: z.number().int().optional() }).optional(),
   snippet: z.object({ text: z.string().min(1).max(20_000), startLine: z.number().int().optional(), endLine: z.number().int().optional() }).optional(),
   refresh: z.boolean().optional(),
+});
+const CitedPathSchema = z.string().min(1).max(1000);
+const CitedSchema = z.object({
+  cited: z
+    .array(
+      z.union([
+        z.object({ path: CitedPathSchema, startLine: z.number().int().positive(), endLine: z.number().int().positive() }),
+        z.object({ name: z.string().min(1).max(200), paths: z.array(CitedPathSchema).max(MAX_CITED_PATHS) }),
+      ]),
+    )
+    .max(MAX_CITED),
 });
 const ReviewRequestSchema = z.object({ path: z.string().min(1).max(1000).optional(), refresh: z.boolean().optional() });
 const QuestionSchema = z.object({ question: z.string().min(1).max(1000), refresh: z.boolean().optional() });
@@ -452,6 +464,14 @@ export function apiRouter(db: DB, llm: LLMProvider, embeddings: EmbeddingProvide
     } catch (err) {
       res.status(400).json({ error: (err as Error).message });
     }
+  });
+
+  // Which functions the line ranges of citations, findings and scores, and the names in prose, are about, so links can open them.
+  r.post('/repos/:id/cited-symbols', (req, res) => {
+    if (!getRepo(req, res)) return;
+    const parsed = CitedSchema.safeParse(req.body);
+    if (!parsed.success) return void res.status(400).json({ error: parsed.error.issues[0].message });
+    res.json(citedSymbols(new RepoIndex(db, req.params.id), parsed.data.cited));
   });
 
   r.get('/repos/:id/identifiers', (req, res) => {

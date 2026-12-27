@@ -52,6 +52,17 @@ const GREP_SCRIPT = new vm.Script(`(() => {
   return JSON.stringify(out);
 })()`);
 
+const symbolRow = (s: any): SymbolRow => ({
+  path: s.path,
+  name: s.name,
+  kind: s.kind,
+  line: s.line,
+  endLine: s.end_line ?? s.line,
+  exported: Boolean(s.exported),
+  parent: s.parent,
+  signature: s.signature,
+});
+
 export class RepoIndex {
   constructor(
     readonly db: DB,
@@ -91,16 +102,12 @@ export class RepoIndex {
   }
 
   symbols(path: string): SymbolRow[] {
-    return (this.db.prepare('SELECT * FROM symbols WHERE repo_id=? AND path=? ORDER BY line').all(this.repoId, path) as any[]).map((s) => ({
-      path: s.path,
-      name: s.name,
-      kind: s.kind,
-      line: s.line,
-      endLine: s.end_line ?? s.line,
-      exported: Boolean(s.exported),
-      parent: s.parent,
-      signature: s.signature,
-    }));
+    return this.db.prepare('SELECT * FROM symbols WHERE repo_id=? AND path=? ORDER BY line').all(this.repoId, path).map(symbolRow);
+  }
+
+  /** Definitions of a name (without its class) anywhere in the repository. */
+  definitions(name: string): SymbolRow[] {
+    return this.db.prepare('SELECT * FROM symbols WHERE repo_id=? AND name=? ORDER BY path, line').all(this.repoId, name).map(symbolRow);
   }
 
   /** Innermost symbol in a file by name and/or containing line. */

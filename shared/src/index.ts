@@ -289,6 +289,29 @@ export interface Citation {
   endLine: number;
 }
 
+/** A definition's name in prose, with the files mentioned beside it. */
+export interface CitedName {
+  name: string;
+  paths: string[];
+}
+
+/** The definition a line range or a name refers to, so links can name and open the function instead of lines. */
+export interface CitedSymbol {
+  path: string;
+  /** Qualified for members (`Billing.charge`). */
+  name: string;
+  kind: string;
+  line: number;
+  /** The range is only part of the definition (a call inside it, say), so its lines still matter. */
+  partial: boolean;
+  /** Other definitions the range covers. */
+  more: number;
+}
+/** Most ranges and names POST /repos/:id/cited-symbols resolves at once. */
+export const MAX_CITED = 500;
+/** Most files given with a name. */
+export const MAX_CITED_PATHS = 10;
+
 export interface ChatMessage {
   id: number;
   role: 'user' | 'assistant';

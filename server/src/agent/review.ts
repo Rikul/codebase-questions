@@ -72,14 +72,28 @@ async function todoFindings(call: ToolCaller, prefix?: string): Promise<ReviewFi
   }));
 }
 
-function staticSummary(findings: ReviewFinding[], scope: string): string {
+/** The static analysis findings offered in a review: high and above for the full review, medium and above for a file. */
+const staticMinSeverity = (path: string | null): ReviewSeverity => (path ? 'medium' : 'high');
+
+/** `path` is the reviewed file, or null for the codebase. Static findings are not part of this review, but must not read as a clean bill of health. */
+function staticSummary(db: DB, repoId: string, findings: ReviewFinding[], scope: string, path: string | null): string {
+  const minSeverity = staticMinSeverity(path);
+  const fromTools = staticFindings(db, repoId, { path: path ?? undefined, minSeverity, limit: 1 }).total;
+  const toolNote = fromTools
+    ? `Static analysis reported ${fromTools} finding${fromTools === 1 ? '' : 's'} rated ${minSeverity} or above, listed separately.`
+    : '';
   const counts = REVIEW_SEVERITIES.map((s) => [s, findings.filter((f) => f.severity === s).length] as const).filter(([, n]) => n);
   return [
     `Basic review of ${scope}, built from file statistics and TODO markers (no LLM is configured, or the model run failed).`,
     findings.length
       ? `Found ${findings.length} item${findings.length === 1 ? '' : 's'}: ${counts.map(([s, n]) => `${n} ${s}`).join(', ')}.`
-      : 'No warning signs were found.',
-  ].join(' ');
+      : fromTools
+        ? 'This basic review found nothing itself.'
+        : 'No warning signs were found.',
+    toolNote,
+  ]
+    .filter(Boolean)
+    .join(' ');
 }
 
 /** Findings from external static analysis tools (not the built-in patterns) for the file review prompt. */
@@ -122,7 +136,7 @@ export function staticToReview(f: StaticFinding): ReviewFinding {
  */
 export function staticForReview(db: DB, repoId: string, path: string | null): { findings: ReviewFinding[]; total: number } {
   const review = stored(db, repoId, path ? fileKey(path) : FULL_KEY)?.review ?? { summaryMd: '', findings: [] };
-  const found = staticFindings(db, repoId, { path: path ?? undefined, minSeverity: path ? 'medium' : 'high', limit: path ? 200 : 50 });
+  const found = staticFindings(db, repoId, { path: path ?? undefined, minSeverity: staticMinSeverity(path), limit: path ? 200 : 50 });
   const added = mergeStatic(review, found.findings).findings.filter((f) => f.source === 'static');
   // Cleaned like review findings: no locations in unindexed files, no lines past the end.
   return { findings: clean(new RepoIndex(db, repoId, null), { summaryMd: '', findings: added }).findings, total: found.total };
@@ -310,7 +324,7 @@ async function runFull(
             detail: `None of the ${files.length} files look like tests, so changes are not checked automatically. Start with tests for the entry points and core logic.`,
           });
         }
-        scripted = { summaryMd: staticSummary(findings, 'the codebase'), findings: sortFindings(findings) };
+        scripted = { summaryMd: staticSummary(db, repoId, findings, 'the codebase', null), findings: sortFindings(findings) };
         return { final: scripted };
       },
     },
@@ -372,7 +386,7 @@ async function runFile(
             path: p,
             detail: `This file has ${file.lines} lines; consider splitting it by responsibility.`,
           });
-        scripted = { summaryMd: staticSummary(findings, `\`${p}\``), findings: sortFindings(findings) };
+        scripted = { summaryMd: staticSummary(db, repoId, findings, `\`${p}\``, p), findings: sortFindings(findings) };
         return { final: scripted };
       },
     },

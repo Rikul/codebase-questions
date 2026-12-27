@@ -1,12 +1,15 @@
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { DiagramEvent, ExplainEvent } from '@cq/shared';
+import type { DiagramEvent, ExplainEvent, ReviewEvent } from '@cq/shared';
 import { openDb } from '../src/db/index.js';
 import { analyzeDirectory } from '../src/ingest/pipeline.js';
 import { MockProvider } from '../src/llm/mock.js';
 import { AnthropicProvider } from '../src/llm/anthropic.js';
 import { OpenAIProvider } from '../src/llm/openai.js';
 import { explain, resolveTarget } from '../src/agent/explain.js';
+import { streamReview } from '../src/agent/review.js';
 import { RepoIndex, repoTools } from '../src/agent/tools.js';
 import { answerOnDiagram } from '../src/agent/diagram.js';
 import { getArchitecture } from '../src/routes/queries.js';
@@ -43,6 +46,25 @@ describe('agent features', () => {
     expect(ix.definitionOf('src/routes/users.ts', 4, 'Router')).toMatchObject({ package: 'express' });
     expect(ix.definitionOf('src/routes/users.ts', 7, 'noSuchName')).toBeNull();
     expect(() => ix.definitionOf('../etc/passwd', 1, 'x')).toThrow();
+  });
+
+  it('does not call a file clean in the offline review when static analysis flagged it', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cq-clean-'));
+    fs.writeFileSync(path.join(dir, 'risky.js'), 'export function run(c) {\n  return eval(c);\n}\n');
+    fs.writeFileSync(path.join(dir, 'calm.js'), 'export const one = 1;\n');
+    db.prepare(`INSERT INTO repos (id, name, url, status) VALUES ('flagged', 'acme/flagged', 'https://x/y', 'ready')`).run();
+    await analyzeDirectory(db, mock, null, 'flagged', dir, () => undefined);
+    const summary = async (p: string) => {
+      const events: ReviewEvent[] = [];
+      await streamReview(db, mock, null, 'flagged', { path: p, refresh: true }, (e) => events.push(e));
+      const r = events.find((e) => e.type === 'result');
+      return r?.type === 'result' ? r.review.summaryMd : '';
+    };
+    const risky = await summary('risky.js');
+    expect(risky).not.toMatch(/No warning signs/);
+    expect(risky).toMatch(/Static analysis reported 1 finding rated medium or above/);
+    expect(await summary('calm.js')).toMatch(/No warning signs/);
+    fs.rmSync(dir, { recursive: true, force: true });
   });
 
   it('explains an imported name as its definition, not the function that calls it', () => {

@@ -80,7 +80,7 @@ function skipString(src: string, i: number, lang: string | null): Skipped {
       parts.push(' ');
       j++;
     }
-    if (!multiline && src[j] === '\n') break; // unterminated string
+    if (!multiline && src[j] === '\n') return { text: parts.join(''), next: j }; // unterminated: the line break stays
     parts.push(src[j] === '\n' ? '\n' : ' ');
     j++;
   }

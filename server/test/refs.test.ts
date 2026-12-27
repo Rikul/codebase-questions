@@ -174,7 +174,12 @@ describe('stripNonCode', () => {
     expect(code(stripNonCode('a = `x\ny` + b', 'typescript'))).toBe('a_=_\n_+_b');
   });
 
-  it.todo('keeps the line break that ends an unterminated single-line string (it is currently blanked, shifting later line numbers)');
+  it('keeps the line break that ends an unterminated single-line string, so later lines keep their numbers', () => {
+    const src = "<p>don't</p>\nfoo()\nit's\nbar()";
+    const out = stripNonCode(src, 'vue');
+    expect(out).toHaveLength(src.length);
+    expect(out.split('\n').map((l) => l.trim())).toEqual(['<p>don', 'foo()', 'it', 'bar()']);
+  });
 
   it('is not fooled by a comment marker inside a string, or a quote inside a comment', () => {
     expect(code(stripNonCode("s = '//' + t // it's", 'typescript'))).toBe('s_=_+_t_');

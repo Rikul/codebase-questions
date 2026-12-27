@@ -4,6 +4,7 @@ import { REVIEW_SEVERITIES } from '@cq/shared';
 import { api, streamPost } from '../lib/api';
 import { useRepo } from '../lib/repoContext';
 import { AgentTrace, upsertStep } from './AgentTrace';
+import { CodeRef } from './CodeRef';
 import { Markdown } from './Markdown';
 
 type Result = { review: Review; createdAt: string; cached: boolean };
@@ -334,10 +335,7 @@ export function ReviewView({ path }: { path: string | null }) {
                   </div>
                   {f.path && (
                     <div style={{ marginBottom: 6 }}>
-                      <button className="cite" onClick={() => openCode(f.path!, f.startLine, f.endLine)}>
-                        {f.path}
-                        {f.startLine ? `:${f.startLine}${f.endLine && f.endLine !== f.startLine ? `-${f.endLine}` : ''}` : ''}
-                      </button>
+                      <CodeRef path={f.path} startLine={f.startLine} endLine={f.endLine} exact />
                     </div>
                   )}
                   <Markdown>{f.detail}</Markdown>

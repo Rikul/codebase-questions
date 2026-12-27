@@ -3,6 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import type { RefactorFile, RefactorReport } from '@cq/shared';
 import { api, post } from '../lib/api';
 import { useRepo } from '../lib/repoContext';
+import { CodeName } from './CodeRef';
 import { HotspotChart } from './HotspotChart';
 
 type Tab = 'files' | 'functions' | 'classes' | 'hotspots';
@@ -206,19 +207,19 @@ export function RefactorView() {
   const summary = report?.summary;
 
   // snarl also scores files the index leaves out; those cannot be opened.
-  const link = (path: string, label: ReactNode, start?: number, end?: number) =>
+  const link = (path: string, label: ReactNode) =>
     paths?.has(path) ? (
-      <button className="plain-btn link" onClick={() => openCode(path, start, end)}>
+      <button className="plain-btn link" onClick={() => openCode(path)}>
         {label}
       </button>
     ) : (
       label
     );
-  /** A function or class with its location on a second line, so long paths do not widen the table. */
+  /** A function or class, which opens it, with its file on a second line, so long paths do not widen the table. */
   const named = (u: Fn | Cls) => (
     <>
-      <div>{u.name}</div>
-      <div className="rf-loc">{link(u.path, breakable(`${u.path}:${u.startLine}`), u.startLine, u.endLine)}</div>
+      <div>{paths?.has(u.path) ? <CodeName name={u.name} path={u.path} startLine={u.startLine} endLine={u.endLine} /> : u.name}</div>
+      <div className="rf-loc">{link(u.path, breakable(u.path))}</div>
     </>
   );
   const askButton = (u: Fn | Cls, what: string) => (
@@ -226,9 +227,9 @@ export function RefactorView() {
       className="btn sm ghost"
       onClick={() =>
         askAbout({
-          question: `How should I refactor ${what} ${u.name} at ${u.path}:${u.startLine}-${u.endLine}?${u.reasons.length ? ` It was flagged for: ${u.reasons.join(', ')}.` : ''}`,
+          question: `How should I refactor ${what} ${u.name} in ${u.path}?${u.reasons.length ? ` It was flagged for: ${u.reasons.join(', ')}.` : ''}`,
           autoSend: true,
-          focus: { path: u.path, label: `${u.path}:${u.startLine}-${u.endLine}` },
+          focus: { path: u.path, symbol: { line: u.startLine }, label: u.name },
         })
       }
     >

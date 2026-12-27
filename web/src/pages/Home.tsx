@@ -1,36 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import type { JobEvent, RepoSummary } from '@cq/shared';
+import type { RepoSummary } from '@cq/shared';
 import { api, post } from '../lib/api';
 import { sourceLabel, timeAgo } from '../lib/format';
 import { folderFiles, uploadSource } from '../lib/upload';
-
-export function useJobProgress(jobId: string | null, onDone?: () => void) {
-  const [ev, setEv] = useState<JobEvent | null>(null);
-  const done = useRef(onDone);
-  done.current = onDone;
-  useEffect(() => {
-    setEv(null);
-    if (!jobId) return;
-    const es = new EventSource(`/api/jobs/${jobId}/events`);
-    let stage: string | null = null;
-    es.onmessage = (m) => {
-      const e = JSON.parse(m.data) as JobEvent;
-      setEv(e);
-      // Results become readable when the job enters the background code-review stage; refresh once.
-      const entered = e.stage !== stage;
-      stage = e.stage;
-      if (entered && e.stage === 'review' && !e.done) done.current?.();
-      if (e.done) {
-        es.close();
-        done.current?.();
-      }
-    };
-    es.onerror = () => es.close();
-    return () => es.close();
-  }, [jobId]);
-  return ev;
-}
+import { useJobProgress } from '../lib/useJobProgress';
 
 function RepoRow({ repo, onChange }: { repo: RepoSummary; onChange: () => void }) {
   const active = repo.status === 'running' || repo.status === 'queued' || repo.status === 'enriching';
@@ -116,10 +90,17 @@ export function Home() {
     }
   };
 
+  const listed = useRef(false);
   const load = () =>
     api<RepoSummary[]>('/repos')
-      .then(setRepos)
-      .catch((e) => setError(e.message));
+      .then((r) => {
+        listed.current = true;
+        setRepos(r);
+      })
+      // With a list showing, a failed refresh is not worth an error: the next one replaces it.
+      .catch((e) => {
+        if (!listed.current) setError(e.message);
+      });
   useEffect(() => {
     load();
     api<any>('/config')

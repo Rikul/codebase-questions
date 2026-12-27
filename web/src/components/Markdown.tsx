@@ -1,17 +1,23 @@
 import ReactMarkdown, { defaultUrlTransform } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { unwrapMarkdown } from '@cq/shared';
-import { linkCitations, pathResolver } from '../lib/citations';
+import { linkCitations, pathResolver, pathsIn } from '../lib/citations';
 import { useRepo } from '../lib/repoContext';
+import { CodeRef, NamedRef } from './CodeRef';
 
 const PATH_LIKE = /^((?:[\w@.~-]+\/)*[\w@.-]+\.[A-Za-z0-9]{1,8})(?::(\d+)(?:-(\d+))?)?$/;
+
+/** `name`, `Class.member`, `name()` or `name(a, b)`. */
+const NAME_LIKE = /^([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)?)(?:\([^()]*\))?$/;
 
 const lineOf = (v?: string) => (v ? Number(v) : undefined);
 
 export function Markdown({ children }: { children: string }) {
-  const { openCode, paths } = useRepo();
+  const { paths } = useRepo();
   const md = String(unwrapMarkdown(children));
   const resolve = pathResolver(paths, md);
+  // Citations are rewritten within their line, so these are the lines the rendered text comes from.
+  const lines = md.split('\n');
   return (
     <div className="md">
       <ReactMarkdown
@@ -21,13 +27,16 @@ export function Markdown({ children }: { children: string }) {
           a({ href, children: kids }) {
             if (href?.startsWith('cite:')) {
               const [, enc, s, e, label] = href.split(':');
-              const p = decodeURIComponent(enc);
-              // Label as the citation was written (as link text, `__init__.py` would render as bold
-              // "init"); the full path is in the tooltip.
+              // What was cited, as written: the path can be a partial one, and there can be more line ranges.
+              const [, written, lines] = /^(.*?)(?::([\d\s,-]+))?$/.exec(decodeURIComponent(label))!;
               return (
-                <button className="cite" title={p} onClick={() => openCode(p, lineOf(s), lineOf(e))}>
-                  {label ? decodeURIComponent(label) : s ? `${p}:${s}${e && e !== s ? `-${e}` : ''}` : p}
-                </button>
+                <CodeRef
+                  path={decodeURIComponent(enc)}
+                  startLine={lineOf(s)}
+                  endLine={lineOf(e)}
+                  shownPath={written}
+                  lines={lines?.includes(',') ? lines : undefined}
+                />
               );
             }
             return (
@@ -40,7 +49,7 @@ export function Markdown({ children }: { children: string }) {
           img({ alt }) {
             return <span className="muted">[image{alt ? `: ${alt}` : ''}]</span>;
           },
-          code({ className, children: kids }) {
+          code({ className, children: kids, node }) {
             const text = String(kids ?? '');
             if (!className && !text.includes('\n')) {
               const m = text.match(PATH_LIKE);
@@ -49,12 +58,11 @@ export function Markdown({ children }: { children: string }) {
               const target = m && (resolve ? resolve(m[1]) : text.includes('/') || m[2] ? m[1] : null);
               if (m && target) {
                 const [, , s, e] = m;
-                return (
-                  <button className="cite" title={target} onClick={() => openCode(target, lineOf(s), lineOf(e ?? s))}>
-                    {text}
-                  </button>
-                );
+                return <CodeRef path={target} startLine={lineOf(s)} endLine={lineOf(e ?? s)} shownPath={m[1]} />;
               }
+              const name = NAME_LIKE.exec(text)?.[1];
+              if (name && name.length > 1)
+                return <NamedRef text={text} name={name} paths={resolve ? pathsIn(lines[(node?.position?.start.line ?? 0) - 1] ?? '', resolve) : []} />;
             }
             return <code className={className}>{kids}</code>;
           },

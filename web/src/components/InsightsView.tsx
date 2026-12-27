@@ -3,6 +3,7 @@ import type { Category, Insight } from '@cq/shared';
 import { api } from '../lib/api';
 import { CATEGORY_META } from '../lib/format';
 import { useRepo } from '../lib/repoContext';
+import { CodeRefs } from './CodeRef';
 import { Markdown } from './Markdown';
 
 const SEV_ORDER = ['critical', 'high', 'medium', 'low', 'info'];
@@ -104,7 +105,7 @@ export function SuggestedQuestions({ category, questions }: { category: Category
 
 /** One knowledge-base section: title, markdown body, code references and an "Ask more" button. */
 export function InsightCard({ ins, category }: { ins: Insight; category: Category }) {
-  const { askAbout, openCode } = useRepo();
+  const { askAbout } = useRepo();
   return (
     <article className="card insight">
       <div className="insight-head">
@@ -117,12 +118,7 @@ export function InsightCard({ ins, category }: { ins: Insight; category: Categor
       <Markdown>{ins.bodyMd}</Markdown>
       {ins.refs.length > 0 && (
         <div className="refs">
-          {ins.refs.slice(0, 12).map((r, j) => (
-            <button key={j} className="cite" onClick={() => openCode(r.path, r.startLine, r.endLine)} title={r.note}>
-              {r.path}
-              {r.startLine ? `:${r.startLine}` : ''}
-            </button>
-          ))}
+          <CodeRefs refs={ins.refs} max={12} />
         </div>
       )}
     </article>

@@ -1,59 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigationType } from 'react-router-dom';
 import type { FileNode, StaticFindingList } from '@cq/shared';
 import { api } from '../lib/api';
-import { useRepo } from '../lib/repoContext';
+import { RepoContext, useRepo } from '../lib/repoContext';
+import type { RepoUrl } from '../lib/repoUrl';
 import { CodeViewer } from './CodeViewer';
-import { ExplainPanel, type ExplainSubject } from './ExplainPanel';
-
-function TreeNode({
-  node,
-  depth,
-  selected,
-  onSelect,
-  open,
-  toggle,
-}: {
-  node: FileNode;
-  depth: number;
-  selected: string | null;
-  onSelect: (p: string) => void;
-  open: Set<string>;
-  toggle: (p: string) => void;
-}) {
-  const name = node.path.split('/').pop() || '/';
-  if (node.type === 'file') {
-    return (
-      <div
-        className={`tree-row ${selected === node.path ? 'active' : ''}`}
-        data-path={node.path}
-        style={{ paddingLeft: 8 + depth * 14 }}
-        onClick={() => onSelect(node.path)}
-        title={node.summary ?? node.path}
-      >
-        <span className="caret" />
-        {name}
-      </div>
-    );
-  }
-  const isOpen = open.has(node.path);
-  return (
-    <>
-      {depth >= 0 && (
-        <div
-          className={`tree-row ${selected === node.path ? 'active' : ''}`}
-          data-path={node.path}
-          style={{ paddingLeft: 8 + depth * 14 }}
-          onClick={() => toggle(node.path)}
-        >
-          <span className="caret">{isOpen ? '▾' : '▸'}</span>
-          <b style={{ fontWeight: 550 }}>{name}</b>
-        </div>
-      )}
-      {(isOpen || depth < 0) &&
-        node.children?.map((c) => <TreeNode key={c.path} node={c} depth={depth + 1} selected={selected} onSelect={onSelect} open={open} toggle={toggle} />)}
-    </>
-  );
-}
+import { ExplainPanel, type CodeFlag, type ExplainSubject } from './ExplainPanel';
+import { FileExplorer, PathBar } from './FileExplorer';
 
 function findNode(node: FileNode, p: string): FileNode | null {
   if (node.path === p || (!p && node.type === 'dir')) return node;
@@ -66,13 +19,6 @@ function findNode(node: FileNode, p: string): FileNode | null {
   return null;
 }
 
-/** Paths of a path's ancestor directories, plus the path itself when includeSelf. */
-function ancestors(p: string, includeSelf = false): string[] {
-  const parts = p.split('/');
-  const n = includeSelf ? parts.length : parts.length - 1;
-  return parts.slice(0, n).map((_, i) => parts.slice(0, i + 1).join('/'));
-}
-
 /** A file (or directory) to show, optionally explaining a symbol or highlighting a line range. A new object re-applies it. */
 export interface FileTarget {
   path: string;
@@ -83,23 +29,35 @@ export interface FileTarget {
   at?: number;
 }
 
-export function FilesView({ target }: { target: FileTarget | null }) {
-  const { repo, openCode, openFile, markFilePosition } = useRepo();
+/** On narrow screens the details panel covers the code (same width as in styles.css). */
+const isNarrow = () => window.matchMedia('(max-width: 860px)').matches;
+
+/** The explorer, or (when the URL names a file) its source with the details panel beside it. */
+export function FilesView({ url }: { url: RepoUrl }) {
+  const { fileTarget: target, showFile, markFilePosition, fileHref } = url;
+  const ctx = useRepo();
+  const { repo, openCommit, openReview, openStatic } = ctx;
   const [tree, setTree] = useState<FileNode | null>(null);
-  const [path, setPath] = useState<string | null>(null);
-  /** Directory being shown (links can point at folders); exclusive with `path`. */
-  const [dir, setDir] = useState<string | null>(null);
-  const [range, setRange] = useState<{ path: string; start: number; end: number } | null>(null);
-  const [scrollAt, setScrollAt] = useState<{ path: string; line: number } | null>(null);
+  const [treeError, setTreeError] = useState<string | null>(null);
+  const [jumps, setJumps] = useState(0);
   const [file, setFile] = useState<any>(null);
-  const [open, setOpen] = useState<Set<string>>(new Set());
   const [idents, setIdents] = useState<Set<string>>(new Set());
   const [subject, setSubject] = useState<ExplainSubject | null>(null);
-  const [showExplain, setShowExplain] = useState(true);
+  const [showDetails, setShowDetails] = useState(() => !isNarrow());
   const [blameOn, setBlameOn] = useState(false);
   const [blameData, setBlameData] = useState<any[] | null>(null);
   const [blameNote, setBlameNote] = useState<string | null>(null);
-  const { openCommit, openReview, openStatic } = useRepo();
+  const view = useRef<HTMLDivElement>(null);
+  // A ref: switching the panel's tab also changes it, and must not reset what the panel explains.
+  const wentBack = useRef(false);
+  wentBack.current = useNavigationType() === 'POP';
+
+  const targetPath = target ? target.path.replace(/^\.?\//, '').replace(/\/+$/, '') : '';
+  const node = useMemo(() => (tree ? findNode(tree, targetPath) : null), [tree, targetPath]);
+  const dir = node?.type === 'dir' ? node : null;
+  /** The open file; null while the explorer is shown, or until the tree tells files from folders. */
+  const path = tree && !dir ? targetPath : null;
+
   // Findings from external static analysis tools (the built-in patterns show as ⚠ chips from the file's meta).
   const [toolHits, setToolHits] = useState<
     { tool: string; ruleId: string; severity: string; startLine?: number | null; endLine?: number | null; message: string }[]
@@ -133,52 +91,29 @@ export function FilesView({ target }: { target: FileTarget | null }) {
   }, [blameOn, path, repo.id]);
 
   useEffect(() => {
-    api<FileNode>(`/repos/${repo.id}/files`).then((t) => {
-      setTree(t);
-      setOpen((o) =>
-        o.size
-          ? o
-          : new Set(
-              t.children
-                ?.filter((c) => c.type === 'dir')
-                .slice(0, 1)
-                .map((c) => c.path),
-            ),
-      );
-    });
+    let active = true;
+    api<FileNode>(`/repos/${repo.id}/files`).then(
+      (t) => active && setTree(t),
+      (e) => active && setTreeError((e as Error).message),
+    );
+    return () => {
+      active = false;
+    };
   }, [repo.id]);
-  // Apply a link target once the tree is loaded, so we can tell files from directories.
+  // The URL says what the panel explains, so Back restores it: a symbol, or else the file. A link to lines
+  // in the file of an explained selection (which is not in the URL) keeps that explanation.
   useEffect(() => {
-    if (!target || !tree) return;
-    const p = target.path.replace(/^\.?\//, '').replace(/\/+$/, '');
-    if (findNode(tree, p)?.type === 'dir') {
-      setDir(p);
-      setPath(null);
-      setSubject(null);
-      setRange(null);
-      setOpen((o) => new Set([...o, ...ancestors(p, true)]));
-      return;
-    }
-    setDir(null);
-    setPath(p);
-    // The URL says what the sidebar explains, so Back restores it: a symbol, or else the file. A link to
-    // lines in the file already explained (a citation) keeps the current explanation.
-    setSubject((s) => (target.symbol ? { path: p, symbol: target.symbol } : target.startLine && s?.path === p ? s : { path: p }));
-    setShowExplain(true);
-    setRange(target.startLine ? { path: p, start: target.startLine, end: target.endLine ?? target.startLine } : null);
-    setScrollAt(target.at ? { path: p, line: target.at } : null);
-  }, [target, tree]);
-  // Bring the linked file or folder into view in the tree.
+    if (!path || !target) return setSubject(null);
+    setSubject((s) =>
+      target.symbol ? { path, symbol: target.symbol } : target.startLine && !wentBack.current && s?.snippet && s.path === path ? s : { path },
+    );
+    if (target.symbol) setShowDetails(true);
+    else if (target.startLine && isNarrow()) setShowDetails(false);
+  }, [target, path]);
   useEffect(() => {
-    const sel = path ?? dir;
-    if (sel == null) return;
-    const t = window.setTimeout(() => document.querySelector(`.tree [data-path="${CSS.escape(sel)}"]`)?.scrollIntoView({ block: 'nearest' }), 0);
-    return () => window.clearTimeout(t);
-  }, [path, dir, tree]);
-  useEffect(() => {
-    if (!path) return;
     setFile(null);
-    setOpen((o) => new Set([...o, ...ancestors(path)]));
+    setIdents(new Set());
+    if (!path) return;
     let active = true;
     api<any>(`/repos/${repo.id}/files?path=${encodeURIComponent(path)}`).then(
       (f) => active && setFile(f),
@@ -186,182 +121,188 @@ export function FilesView({ target }: { target: FileTarget | null }) {
     );
     api<string[]>(`/repos/${repo.id}/identifiers?path=${encodeURIComponent(path)}`).then(
       (l) => active && setIdents(new Set(l)),
-      () => active && setIdents(new Set()),
+      () => undefined,
     );
     return () => {
       active = false;
     };
   }, [repo.id, path]);
 
-  // Opening a file goes through the URL so it gets a browser history entry.
-  const selectFile = (p: string) => openFile(p);
-  // Explaining a symbol or a file goes through the URL (a history entry, so Back returns to the previous
-  // one) and scrolls to it. A selection is explained in place.
-  const onSubject = (s: ExplainSubject) => {
-    if (!s.snippet) return openFile(s.path, s.symbol, s.symbol?.line);
-    setSubject(s);
-    setShowExplain(true);
+  /** Record the line in the middle of the screen on this history entry, so Back returns to it. */
+  const markPosition = () => {
+    const box = view.current?.querySelector('.code-scroll')?.getBoundingClientRect();
+    if (!box) return;
+    const middle = box.top + box.height / 2;
+    const rows = view.current!.querySelectorAll<HTMLElement>('tr[data-ln]');
+    // Rows are in order, so the one in the middle can be found without measuring every row.
+    let [lo, hi] = [0, rows.length - 1];
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (rows[mid].getBoundingClientRect().bottom < middle) lo = mid + 1;
+      else hi = mid;
+    }
+    if (rows[lo]) markFilePosition(Number(rows[lo].dataset.ln));
+  };
+  // Opening anything goes through the URL, so it gets a history entry.
+  const go = (t: FileTarget) => {
+    const same =
+      target &&
+      t.path === target.path &&
+      t.startLine === target.startLine &&
+      (t.endLine ?? t.startLine) === target.endLine &&
+      (t.symbol ? t.symbol.name === target.symbol?.name && t.symbol.line === target.symbol?.line : !target.symbol || Boolean(t.startLine));
+    // Already here: another entry would make Back do nothing.
+    if (same) {
+      showFile(t, { replace: true });
+      setJumps((n) => n + 1);
+      // An explained selection is not in the URL, so the URL not changing does not mean the panel shows this.
+      if (t.symbol || !t.startLine) setSubject({ path: path!, symbol: t.symbol });
+      return;
+    }
+    markPosition();
+    showFile(t);
+  };
+  // What a pending definition lookup goes by when it is answered: the latest render's go() and target (null
+  // once the view is gone), and whether something else was clicked since.
+  const latest = useRef<{ go: typeof go; target: typeof target } | null>(null);
+  useEffect(() => {
+    latest.current = { go, target };
+    return () => {
+      latest.current = null;
+    };
+  });
+  const lookups = useRef(0);
+  // A selection is explained in place.
+  const explainSelection = (snippet: ExplainSubject['snippet']) => {
+    lookups.current++;
+    setSubject({ path: path!, snippet });
+    setShowDetails(true);
   };
   // Clicking a name jumps to its definition, in this file or the one it is imported from. Unresolved
   // names (package members, ambiguous names) are explained where they are.
-  const pathRef = useRef(path);
-  pathRef.current = path;
   const onIdentifier = async (name: string, line: number) => {
     const here = path;
     if (!here) return;
+    const lookup = ++lookups.current;
     const def = await api<{ path: string; line: number; name: string } | { package: string } | null>(
       `/repos/${repo.id}/definition?path=${encodeURIComponent(here)}&line=${line}&name=${encodeURIComponent(name)}`,
     ).catch(() => null);
-    if (pathRef.current !== here) return; // the user moved on meanwhile
-    markFilePosition(line);
-    if (def && 'path' in def) openFile(def.path, { name: def.name, line: def.line }, def.line);
-    else openFile(here, { name, line }, line);
+    const now = latest.current;
+    if (!now || now.target !== target || lookups.current !== lookup) return; // the user moved on meanwhile
+    const to = def && 'path' in def ? { path: def.path, name: def.name, line: def.line } : { path: here, name, line };
+    now.go({ path: to.path, symbol: { name: to.name, line: to.line }, at: to.line });
+    // The name clicked can be the symbol already explained, with the panel hidden.
+    setShowDetails(true);
   };
-  const toggle = (p: string) =>
-    setOpen((o) => {
-      const n = new Set(o);
-      n.has(p) ? n.delete(p) : n.add(p);
-      return n;
-    });
-  const signals = useMemo(() => ((file?.meta?.security ?? []) as { kind: string; line: number }[]).filter((s) => s.kind !== 'auth'), [file]);
-  const dirNode = dir != null && tree ? findNode(tree, dir) : null;
-  const hl = range && range.path === path ? range : null;
-  const at = scrollAt && scrollAt.path === path ? scrollAt.line : null;
-  const activeLine = subject?.path === path ? (subject?.symbol?.line ?? subject?.snippet?.startLine ?? null) : null;
 
+  const flags = useMemo<CodeFlag[]>(
+    () => [
+      ...((file?.meta?.security ?? []) as { kind: string; line: number; detail?: string }[])
+        .filter((s) => s.kind !== 'auth')
+        .map((s) => ({ label: `Flagged pattern: ${s.kind}`, kind: s.kind, line: s.line, detail: s.detail })),
+      ...toolHits.map((h) => ({
+        label: h.message,
+        line: h.startLine ?? undefined,
+        endLine: h.endLine ?? undefined,
+        detail: `${h.tool} · ${h.severity} · ${h.ruleId}`,
+      })),
+    ],
+    [file, toolHits],
+  );
+  // Citations in the panel open through go() too, so Back returns to where they were clicked.
+  const panelCtx = { ...ctx, openCode: (p: string) => go({ path: p }), openTarget: go };
+
+  if (treeError) return <div className="error-box grow">Could not load the files: {treeError}</div>;
+  if (!tree)
+    return (
+      <div className="empty grow">
+        <span className="spinner" />
+      </div>
+    );
+  if (dir) return <FileExplorer key={dir.path} repoName={repo.name} tree={tree} dir={dir} hrefFor={fileHref} />;
+  if (!path) return null;
+
+  const parent = findNode(tree, path.split('/').slice(0, -1).join('/'));
+  const siblings = (parent?.children ?? []).filter((c) => c.type === 'file');
+  const hist = file?.meta?.history;
+  const highlighted = target?.startLine ?? null;
+  const activeLine = subject?.path === path ? (subject.symbol?.line ?? subject.snippet?.startLine ?? null) : null;
   return (
     <div className="files">
-      <div className="tree">
-        {tree ? <TreeNode node={tree} depth={-1} selected={path ?? dir} onSelect={selectFile} open={open} toggle={toggle} /> : <span className="spinner" />}
-      </div>
-      <div className="file-view">
-        {dirNode && (
-          <div className="file-meta">
-            <h3 style={{ fontFamily: 'var(--mono)', fontSize: 15, wordBreak: 'break-all' }}>{dirNode.path || repo.name}/</h3>
-            <div className="small muted">
-              {dirNode.children?.length ?? 0} item{dirNode.children?.length === 1 ? '' : 's'}. Pick a file to explain it.
+      <PathBar repoName={repo.name} path={path} file={{ tree, siblings }} hrefFor={fileHref} onLeave={markPosition}>
+        <button
+          className={`btn sm ${blameOn ? 'on' : ''}`}
+          aria-pressed={blameOn}
+          onClick={() => setBlameOn((b) => !b)}
+          title="Show who last changed each line"
+        >
+          Blame
+        </button>
+        <button className="btn sm" onClick={() => openReview(path)} title="Review this file for bugs, security and design issues">
+          Review
+        </button>
+        <button className={`btn sm ${showDetails ? 'on' : ''}`} aria-pressed={showDetails} onClick={() => setShowDetails((s) => !s)}>
+          Details
+        </button>
+      </PathBar>
+      <div className="file-work">
+        <div className="file-view" ref={view}>
+          {!file && (
+            <div className="empty">
+              <span className="spinner" />
             </div>
-            <div style={{ marginTop: 10 }}>
-              {(dirNode.children ?? []).map((c) => (
-                <button key={c.path} className="link-row" onClick={() => (c.type === 'dir' ? openCode(c.path) : selectFile(c.path))}>
-                  <span className="mono small">
-                    {c.path.split('/').pop()}
-                    {c.type === 'dir' ? '/' : ''}
-                  </span>
-                  {c.summary && <span className="muted small"> — {c.summary}</span>}
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
-        {!path && !dirNode && <div className="empty">Pick a file. You'll get an explanation of what it is, where it fits, when it runs, and who calls it.</div>}
-        {path && !file && (
-          <div className="empty">
-            <span className="spinner" />
-          </div>
-        )}
-        {file?.error && <div className="error-box">Could not load {path}</div>}
-        {file && !file.error && (
-          <>
-            <div className="file-meta">
-              <div className="row">
-                <h3 className="grow" style={{ fontFamily: 'var(--mono)', fontSize: 15, wordBreak: 'break-all' }}>
-                  {file.path}
-                </h3>
-                <button className={`btn sm ${blameOn ? 'primary' : ''}`} onClick={() => setBlameOn((b) => !b)} title="Show who last changed each line">
-                  {blameOn ? '✓ Blame' : 'Blame'}
-                </button>
-                <button className="btn sm" onClick={() => openReview(file.path)} title="Review this file for bugs, security and design issues">
-                  ✓ Review
-                </button>
-                {!showExplain && (
-                  <button
-                    className="btn sm"
-                    onClick={() => {
-                      setShowExplain(true);
-                      setSubject({ path: file.path });
-                    }}
-                  >
-                    ✦ Explain
-                  </button>
-                )}
-              </div>
-              {file.meta?.history && (
-                <div className="small muted hist-line">
-                  {file.meta.history.uncertain ? 'Created on or before ' : 'Created '}
-                  <button className="plain-btn link" onClick={() => openCommit(file.meta.history.createdSha, file.meta.history.createdPath ?? file.path)}>
-                    {String(file.meta.history.createdAt).slice(0, 10)}
-                  </button>{' '}
-                  by {file.meta.history.createdBy}
-                  {' · '}last changed{' '}
-                  <button className="plain-btn link" onClick={() => openCommit(file.meta.history.lastSha, file.path)}>
-                    {String(file.meta.history.lastAt).slice(0, 10)}
-                  </button>{' '}
-                  by {file.meta.history.lastBy}
-                  {' · '}
-                  {file.meta.history.commits} commit{file.meta.history.commits === 1 ? '' : 's'}
-                </div>
-              )}
-              {blameNote && <div className="small muted">{blameNote}</div>}
-              <div className="row" style={{ flexWrap: 'wrap', gap: 6 }}>
-                {file.meta?.isEntry && <span className="chip">entry point</span>}
-                {file.meta?.isTest && <span className="chip">test</span>}
-                {(file.meta?.routes ?? []).slice(0, 8).map((r: any, i: number) => (
-                  <button key={i} className="cite" onClick={() => openCode(file.path, r.line, r.line)}>
-                    {r.method} {r.path}
-                  </button>
-                ))}
-                {signals.slice(0, 8).map((s, i) => (
-                  <button
-                    key={`s${i}`}
-                    className="chip"
-                    style={{ cursor: 'pointer', color: 'var(--danger)' }}
-                    onClick={() => openCode(file.path, s.line, s.line)}
-                  >
-                    ⚠ {s.kind}:{s.line}
-                  </button>
-                ))}
-                {toolHits.slice(0, 8).map((h, i) => (
-                  <button
-                    key={`t${i}`}
-                    className={`chip tool-chip`}
-                    style={{ cursor: 'pointer' }}
-                    title={`${h.tool} ${h.ruleId} (${h.severity}): ${h.message}`}
-                    onClick={() => (h.startLine ? openCode(file.path, h.startLine, h.endLine ?? h.startLine) : openStatic(file.path))}
-                  >
-                    ⚑ {h.tool}
-                    {h.startLine ? `:${h.startLine}` : ''}
-                  </button>
-                ))}
-                {(toolHits.length > 0 || signals.length > 0) && (
-                  <button className="plain-btn link small" onClick={() => openStatic(file.path)}>
-                    Static analysis →
-                  </button>
-                )}
-                <span className="muted small">
-                  Click an underlined name to explain it, or select code and choose <b>Explain selection</b>.
-                </span>
-              </div>
-            </div>
+          )}
+          {file?.error && <div className="error-box">Could not load {path}</div>}
+          {blameOn && blameNote && <div className="small muted file-note">{blameNote}</div>}
+          {file && !file.error && (
             <CodeViewer
               code={file.content}
               lang={file.lang}
               full
-              title={`${file.content.split('\n').length} lines · ${file.lang ?? 'text'}`}
+              title={
+                <>
+                  {file.content.split('\n').length} lines · {file.lang ?? 'text'}
+                  {file.meta?.isEntry && ' · entry point'}
+                  {file.meta?.isTest && ' · test'}
+                  {hist && (
+                    <>
+                      {' · changed '}
+                      <button className="plain-btn link" onClick={() => openCommit(hist.lastSha, file.path)}>
+                        {String(hist.lastAt).slice(0, 10)}
+                      </button>{' '}
+                      by {hist.lastBy}
+                    </>
+                  )}
+                </>
+              }
               identifiers={idents}
-              activeLine={activeLine}
-              highlightStart={hl?.start ?? null}
-              highlightEnd={hl?.end ?? null}
+              activeLine={activeLine === highlighted ? null : activeLine}
+              highlightStart={highlighted}
+              highlightEnd={target?.endLine ?? null}
               blame={blameOn ? blameData : null}
               onBlameClick={(sha) => openCommit(sha, file.path)}
-              scrollLine={at}
+              scrollLine={target?.at ?? null}
+              scrollAgain={jumps}
               onIdentifierClick={onIdentifier}
-              onExplainSelection={(sel) => onSubject({ path: file.path, snippet: sel })}
+              onExplainSelection={explainSelection}
             />
-          </>
+          )}
+        </div>
+        {subject && showDetails && (
+          <RepoContext.Provider value={panelCtx}>
+            <ExplainPanel
+              key={JSON.stringify(subject)}
+              subject={subject}
+              flags={flags}
+              tab={url.detail}
+              onTab={url.setDetail}
+              onOpen={go}
+              onStatic={() => openStatic(path)}
+              onClose={() => setShowDetails(false)}
+            />
+          </RepoContext.Provider>
         )}
       </div>
-      {subject && showExplain && <ExplainPanel key={JSON.stringify(subject)} subject={subject} onSubject={onSubject} onClose={() => setShowExplain(false)} />}
     </div>
   );
 }

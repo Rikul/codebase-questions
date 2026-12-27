@@ -8,8 +8,10 @@ interface Props {
   firstLine?: number;
   highlightStart?: number | null;
   highlightEnd?: number | null;
-  /** Line to scroll into view (centered) without highlighting it. */
+  /** Line to scroll into view (centered) without highlighting it, instead of to the highlight. */
   scrollLine?: number | null;
+  /** Change this to scroll to the same line again. */
+  scrollAgain?: number;
   full?: boolean;
   title?: React.ReactNode;
   actions?: React.ReactNode;
@@ -151,6 +153,7 @@ export function CodeViewer({
   highlightStart,
   highlightEnd,
   scrollLine,
+  scrollAgain,
   full,
   title,
   actions,
@@ -229,10 +232,6 @@ export function CodeViewer({
     }
   }, []);
 
-  useEffect(() => {
-    if (highlightStart) scrollToLine(highlightStart, false);
-  }, [highlightStart, code, scrollToLine]);
-
   // Find in file. All lines are in the page, so matches cover the whole file.
   const [query, setQuery] = useState('');
   const [current, setCurrent] = useState(0);
@@ -298,8 +297,10 @@ export function CodeViewer({
     };
   }, [matches, current, query.length]);
   useEffect(() => {
-    if (scrollLine && !highlightStart) scrollToLine(scrollLine, false);
-  }, [scrollLine, highlightStart, code, scrollToLine]);
+    // scrollLine wins: it is where the user was when they left (Back), which can be away from the highlight.
+    const line = scrollLine ?? highlightStart;
+    if (line) scrollToLine(line, false);
+  }, [scrollLine, scrollAgain, highlightStart, code, scrollToLine]);
 
   const lineOfNode = (n: Node | null): number | null => {
     const el = n instanceof Element ? n : n?.parentElement;

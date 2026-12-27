@@ -47,6 +47,12 @@ export function pathResolver(paths: Set<string> | null, md: string): Resolve | u
   };
 }
 
+/** The repository files mentioned in a piece of text. */
+export function pathsIn(text: string, resolve: Resolve): string[] {
+  const found = (text.match(/[\w@.~/-]+\.[A-Za-z0-9]{1,8}(?![\w/])/g) ?? []).map(resolve);
+  return [...new Set(found.filter((p) => p !== null))];
+}
+
 /** The `cite:` link target the renderer turns into a button: file, lines, and the label to show. */
 export const citeHref = (path: string, s: string | undefined, e: string | undefined, label: string) =>
   `cite:${encodeURIComponent(path)}:${s ?? ''}:${e ?? s ?? ''}:${encodeURIComponent(label)}`;

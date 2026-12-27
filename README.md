@@ -14,26 +14,26 @@ Open <http://localhost:3000> and enter the 16-character code.
 
 ### Explain any file, symbol or selection
 
-The **Files** tab (and every code popup opened from a citation) has an explanation panel that answers five questions about whatever you point at:
+The **Files** tab opens on a file explorer with a search box. Opening a file shows its source under its path: each folder in the path is a link, and the file name lists the other files in its folder. The details panel beside the code has tabs (Overview, Contains, Called by, Calls, Flow, Gotchas, Examples, History) and answers five questions about whatever you point at:
 
-1. **What is it?**
+1. **What is it?** Also when it runs and why it exists (the why needs a model).
 2. **How does it fit in** with the rest of the project?
-3. **When is it used?** For example at startup, on which HTTP routes, from jobs, or only in tests. It traces import chains from entry points.
+3. **How is it reached?** The Flow tab lists the call paths from HTTP routes and entry points (up to 25), following imports when nothing calls it directly.
 4. **What does it contain?** Its functions, classes and variables. Click one to explain it.
-5. **Who calls it, and what does it call?** Callers and callees come from a static call graph (the TypeScript type checker for JS/TS, tree-sitter for Python, Go, Java, Kotlin, Rust, Ruby, PHP, C#, C and C++), not from the model, and link to the exact lines.
+5. **Who calls it, and what does it call?** Callers and callees come from a static call graph (the TypeScript type checker for JS/TS, tree-sitter for Python, Go, Java, Kotlin, Rust, Ruby, PHP, C#, C and C++), not from the model, and link to the exact lines. Clicking a caller opens the calling line and moves the panel to that caller; the browser's Back button returns to the previous file, tab and position.
 
-Click any underlined name in the code to explain that symbol. Select a few lines and choose **Explain selection** to explain just that code. Explanations are cached per file version and included in exports.
+Links to code in the other tabs (insights, Ask answers, reviews, static analysis, refactoring) are named after the function, class or route they are about, and open it with its explanation. Click any underlined name in the code to explain that symbol. Select a few lines and choose **Explain selection** to explain just that code. Explanations are cached per file version and included in exports.
 
 ### History: when was this created or changed?
 
 The app keeps a bounded git history (`HISTORY_DEPTH`, 1000 commits by default) and can answer history questions for any file, function, class, variable or selection:
 
-- **Files** show "Created 2023-12-21 by … · last changed … · N commits" in the header. The explanation panel has a timeline (follows renames, with +/− counts and authors).
+- **Files** show when and by whom they were last changed in the header. The details panel's History tab has the creation date, commit count and a timeline (follows renames, with +/− counts and authors).
 - **Functions and classes** are tracked through their current line range with `git log -L`, so you see the commit that **introduced** them and every later change with a diff excerpt. **Variables** are found with git's pickaxe (`-S`), which gives the commit where the name first appeared. **Selections** use blame plus line history.
 - **Blame** puts a gutter next to the code (author initials and age, tinted by recency). Click it to open the commit.
 - **Commit viewer** shows the message, changed files and a colored diff, with **Explain this change**.
 - **The model uses history tools too:** `file_history`, `symbol_history`, `blame`, `commit_details` and `search_history`. It explains *why* something changed by reading the key commits. Ask "when was login added?" or "who changed the auth flow?"; offline, these are answered straight from git.
-- Onboarding gets a **Project history & hotspots** section (most-changed files, top contributors, recent changes), and component panels show recently changed files and hotspots.
+- Onboarding gets a **Project history & hotspots** section (most-changed files, top contributors, recent changes).
 
 If history is truncated (shallow clone), creation dates are shown as "on or before". Exports include file timelines; symbol history, blame and diffs need re-analysis after import, because `.git` isn't exported. The kept `.git` has its credentials and reflogs removed, and only read-only git commands are run on it.
 

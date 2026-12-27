@@ -7,10 +7,11 @@ import { useChat } from '../lib/chatStore';
 import { CATEGORY_META } from '../lib/format';
 import type { AskIntent } from '../lib/repoContext';
 import { useRepo } from '../lib/repoContext';
+import { CodeRefs } from './CodeRef';
 import { Markdown } from './Markdown';
 
 export function Chat({ intent, onIntentConsumed }: { intent: AskIntent | null; onIntentConsumed: () => void }) {
-  const { repo, openCode } = useRepo();
+  const { repo } = useRepo();
   // The conversation and any answer still streaming live in a store, so they survive tab switches.
   const [{ convId, msgs, input, category, focus, busy, convsVersion }, store] = useChat(repo.id);
   const [convs, setConvs] = useState<{ id: number; title: string }[]>([]);
@@ -110,11 +111,7 @@ export function Chat({ intent, onIntentConsumed }: { intent: AskIntent | null; o
                   {!m.streaming && (m.citations.length > 0 || (m.sources?.length ?? 0) > 0) && (
                     <div className="refs">
                       <span className="muted small">Sources:</span>
-                      {(m.citations.length ? m.citations : m.sources!).slice(0, 10).map((c, i) => (
-                        <button key={i} className="cite" onClick={() => openCode(c.path, c.startLine, c.endLine)}>
-                          {c.path}:{c.startLine}
-                        </button>
-                      ))}
+                      <CodeRefs refs={m.citations.length ? m.citations : m.sources!} max={10} />
                     </div>
                   )}
                 </div>

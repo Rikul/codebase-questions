@@ -3,6 +3,7 @@ import type { ReviewSeverity, StaticFinding, StaticFindingList, StaticRun } from
 import { REVIEW_SEVERITIES } from '@cq/shared';
 import { api } from '../lib/api';
 import { useRepo } from '../lib/repoContext';
+import { CodeRef } from './CodeRef';
 import { SevDot } from './ReviewView';
 
 type Finding = StaticFinding & { id: number };
@@ -252,9 +253,7 @@ export function StaticAnalysisView({ path, onPath }: { path: string | null; onPa
                     <div className="small" style={{ overflowWrap: 'anywhere' }}>
                       {f.startLine ? (
                         indexed(f.path) ? (
-                          <button className="cite" onClick={() => openCode(f.path, f.startLine ?? undefined, f.endLine ?? undefined)}>
-                            {loc(f).slice(1)}
-                          </button>
+                          <CodeRef path={f.path} startLine={f.startLine} endLine={f.endLine} exact inFile />
                         ) : (
                           <span className="mono muted">{loc(f).slice(1)}</span>
                         )

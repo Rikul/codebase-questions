@@ -3,7 +3,9 @@ import type { AgentStep, Explanation, ExplainEvent, ExplainFacts, ExplainRequest
 import { api, streamPost } from '../lib/api';
 import { timeAgo } from '../lib/format';
 import { useRepo } from '../lib/repoContext';
+import { DETAILS, type DetailId } from '../lib/repoUrl';
 import { AgentTrace, upsertStep } from './AgentTrace';
+import type { FileTarget } from './FilesView';
 import { Markdown } from './Markdown';
 
 export interface ExplainSubject {
@@ -17,18 +19,14 @@ const QUESTIONS = [
   { key: 'howItFits', title: 'How does it fit in?' },
 ] as const;
 
-function Section({ title, count, children, defaultOpen = true }: { title: string; count?: number; children: React.ReactNode; defaultOpen?: boolean }) {
-  const [open, setOpen] = useState(defaultOpen);
-  return (
-    <section className="x-section">
-      <button className="x-head" onClick={() => setOpen((o) => !o)}>
-        <span className="muted">{open ? '▾' : '▸'}</span>
-        <h4>{title}</h4>
-        {count !== undefined && <span className="chip">{count}</span>}
-      </button>
-      {open && <div className="x-body">{children}</div>}
-    </section>
-  );
+/** A line the static analysis tools or the built-in patterns flagged. */
+export interface CodeFlag {
+  label: string;
+  /** The built-in pattern's kind, if it was one. */
+  kind?: string;
+  line?: number;
+  endLine?: number;
+  detail?: string;
 }
 
 interface HistCommit {
@@ -187,21 +185,32 @@ function mergeContains(facts: Explanation['contains'] | undefined, model: Explan
   return [...merged, ...model.filter((m) => !used.has(m.name) && !facts.some((c) => c.name === m.name))];
 }
 
+const TAB_COLUMNS = 4; // as in .detail-tabs
+const baseName = (p: string) => p.split('/').pop() ?? p;
+const isTestPath = (p: string) => /(^|\/)(tests?|__tests__|spec)\/|[._-](test|spec)\.\w+$/.test(p);
 const isPkg = (p: string) => !p.includes('/') && !/\.\w{1,5}$/.test(p);
 
 export function ExplainPanel({
   subject,
-  onSubject,
+  flags,
+  tab,
+  onTab,
+  onOpen,
+  onStatic,
   onClose,
-  title,
 }: {
   subject: ExplainSubject;
-  /** Navigate the panel to another file/symbol (outline click, caller click). */
-  onSubject: (s: ExplainSubject) => void;
-  onClose?: () => void;
-  title?: string;
+  /** Flagged lines of the subject's file. */
+  flags: CodeFlag[];
+  tab: DetailId;
+  onTab: (t: DetailId) => void;
+  /** Open a file, symbol or line; the panel then explains it. */
+  onOpen: (t: FileTarget) => void;
+  /** Open the file's static analysis findings. */
+  onStatic: () => void;
+  onClose: () => void;
 }) {
-  const { repo, openCode, askAbout, openCommit } = useRepo();
+  const { repo, askAbout, openCommit } = useRepo();
   const [history, setHistory] = useState<HistoryData | null>(null);
   const [target, setTarget] = useState<ExplainTarget | null>(null);
   const [facts, setFacts] = useState<ExplainFacts | null>(null);
@@ -277,54 +286,37 @@ export function ExplainPanel({
   const callers = x?.callers ?? facts?.callers;
   const callees = x?.callees ?? facts?.callees;
   const signature = x?.signature ?? facts?.signature;
+  const path = target?.path ?? subject.path;
   const heading =
-    title ??
-    (target?.kind === 'symbol'
-      ? target.name
-      : target?.kind === 'snippet'
-        ? `Selection · lines ${target.line}-${target.endLine}`
-        : subject.path.split('/').pop());
-  const kicker = target?.kind === 'symbol' ? `${target.symbolKind ?? 'symbol'} · ${target.path}` : target?.kind === 'snippet' ? target.path : 'file';
+    target?.kind === 'symbol' ? target.name : target?.kind === 'snippet' ? `Lines ${target.line}-${target.endLine}` : (subject.symbol?.name ?? baseName(path));
   const focus = { path: subject.path, symbol: subject.symbol, snippet: subject.snippet, label: heading ?? subject.path };
 
-  return (
-    <aside className="panel explain">
-      <div className="panel-head">
-        <div className="grow" style={{ minWidth: 0 }}>
-          <div className="small kicker">{kicker}</div>
-          <h3 className="x-title" title={heading}>
-            {heading}
-          </h3>
-        </div>
-        {result && (
-          <button className="btn sm ghost" onClick={() => run(true)} disabled={running} title="Re-investigate with the model">
-            ↻
-          </button>
-        )}
-        {onClose && (
-          <button className="btn sm ghost" onClick={onClose} aria-label="Close explanation">
-            ✕
-          </button>
-        )}
+  // The file's flags, or those inside the symbol or selection.
+  const inTarget = (f: CodeFlag) =>
+    path === subject.path && (target?.kind === 'file' || Boolean(target?.line && f.line && f.line >= target.line && f.line <= (target.endLine ?? target.line)));
+  const ownFlags = target ? flags.filter(inTarget) : [];
+  // The offline explanation repeats the flagged patterns as text.
+  const gotchas = (x?.gotchas ?? []).filter((g) => !ownFlags.some((f) => f.kind && g.startsWith(`Security-relevant pattern (${f.kind}) at line ${f.line};`)));
+
+  const counts: Partial<Record<DetailId, number>> = {
+    contains: facts || x ? contains.length : undefined,
+    callers: callers?.length,
+    callees: callees?.length,
+    flow: facts?.paths.length,
+    gotchas: x || ownFlags.length ? gotchas.length + ownFlags.length : undefined,
+    examples: x ? (x.examples?.length ?? 0) : undefined,
+    history: history ? (history.available ? (history.commitCount ?? history.commits.length) : 0) : undefined,
+  };
+
+  const waiting = (what: string) =>
+    running ? (
+      <div className="muted small">
+        <span className="spinner" /> {what}
       </div>
-      <div className="panel-body">
-        {target?.kind !== 'file' && (
-          <button className="link-row" onClick={() => onSubject({ path: target?.path ?? subject.path })}>
-            <span className="arrow">↑</span>
-            <span className="grow small">
-              Explain the whole file <code>{target?.path ?? subject.path}</code>
-            </span>
-          </button>
-        )}
-        <AgentTrace steps={steps} running={running} notes={notes} />
-        {running && narration && <div className="muted small narration">{narration}</div>}
-        {error && <div className="error-box">{error}</div>}
-        {result && (
-          <div className="muted small row">
-            {result.cached ? <span className="chip">cached</span> : <span className="chip">fresh</span>}
-            <span>generated {timeAgo(result.createdAt)}</span>
-          </div>
-        )}
+    ) : null;
+  const sections: Record<DetailId, () => React.ReactNode> = {
+    overview: () => (
+      <>
         {signature && (
           <pre className="sig">
             <code>{signature}</code>
@@ -332,163 +324,294 @@ export function ExplainPanel({
         )}
         {x
           ? QUESTIONS.map((q) => (
-              <Section key={q.key} title={q.title}>
+              <section key={q.key}>
+                <h4>{q.title}</h4>
                 <Markdown>{x[q.key]}</Markdown>
-              </Section>
+              </section>
             ))
           : facts?.summary && (
-              <Section title="What is it?">
+              <section>
+                <h4>What is it?</h4>
                 <div>{facts.summary}</div>
                 {running && <div className="muted small">Summary from analysis; the full explanation is still being written.</div>}
-              </Section>
+              </section>
             )}
-        {(x || history?.available) && (
-          <Section title="When was it created & how has it changed?" count={history?.available ? (history.commitCount ?? history.commits.length) : undefined}>
-            <HistorySection data={history} narrative={x?.history} onCommit={(sha, p) => openCommit(sha, p ?? target?.path)} />
-          </Section>
+        <AgentTrace steps={steps} running={running} notes={notes} />
+        {running && narration && <div className="muted small narration">{narration}</div>}
+        {result && (
+          <div className="muted small">
+            {result.cached ? 'Saved explanation, generated' : 'Generated'} {timeAgo(result.createdAt)}. Click an underlined name in the code, or select some
+            code, to explain it.
+          </div>
         )}
-        {(facts || x) && (
-          <>
-            <Section title="What does it contain?" count={contains.length}>
-              {contains.length ? (
-                <div className="link-list">
-                  {contains.map((c, i) => (
-                    <button
-                      key={i}
-                      className="link-row"
-                      onClick={() => onSubject({ path: target?.path ?? subject.path, symbol: { name: c.name, line: c.line } })}
-                      title="Explain this"
-                    >
-                      <span className="chip kind">{c.kind}</span>
-                      <span className="grow">
-                        <code className="plain">{c.name}</code>
-                        {c.description && <div className="muted small clamp">{c.description}</div>}
-                      </span>
-                      {c.line && <span className="muted small">:{c.line}</span>}
-                    </button>
-                  ))}
-                </div>
-              ) : (
-                <div className="muted small">{x ? 'Nothing notable.' : 'No definitions inside it.'}</div>
-              )}
-            </Section>
-            <Section title="Who calls it?" count={callers?.length ?? 0}>
-              <LinkList
-                items={callers ?? []}
-                empty="No callers found. It may be an entry point, used dynamically, or unused."
-                onOpen={openCode}
-                onExplain={(p, line) => onSubject({ path: p, symbol: line ? { line } : undefined })}
-              />
-            </Section>
-            <Section title="What does it call?" count={callees?.length ?? 0}>
-              <LinkList
-                items={callees ?? []}
-                empty="It doesn't call anything notable."
-                onOpen={openCode}
-                onExplain={(p, line) => onSubject({ path: p, symbol: line ? { line } : undefined })}
-              />
-            </Section>
-            {facts && (facts.paths.length > 0 || facts.pathsNote) && (
-              <Section title="How is it reached?" count={facts.paths.length || undefined} defaultOpen={false}>
-                {facts.paths.length > 0 && (
-                  <ul className="call-paths">
-                    {facts.paths.map((p, i) => (
-                      <li key={i} className="mono small">
-                        {p}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-                {facts.pathsNote && <div className="muted small">{facts.pathsNote}</div>}
-              </Section>
-            )}
-          </>
+      </>
+    ),
+    contains: () =>
+      facts || x ? (
+        contains.length ? (
+          <div className="detail-rows">
+            {contains.map((c, i) => (
+              <button key={i} className="detail-row" onClick={() => onOpen({ path, symbol: { name: c.name, line: c.line }, at: c.line })}>
+                <span className="detail-main">
+                  <b>{c.name}</b>
+                  <span>
+                    {c.kind}
+                    {c.line ? ` · line ${c.line}` : ''}
+                  </span>
+                </span>
+                {c.description && <span className="muted small clamp">{c.description}</span>}
+              </button>
+            ))}
+          </div>
+        ) : (
+          <div className="muted">No definitions inside it.</div>
+        )
+      ) : (
+        waiting('Reading the code…')
+      ),
+    callers: () => {
+      if (!callers) return waiting('Finding callers…');
+      if (!callers.length) return <div className="muted">No callers found. It may be an entry point, used dynamically, or unused.</div>;
+      const tests = callers.filter((c) => isTestPath(c.path));
+      // The calling line is highlighted, and the panel moves on to the function it is in.
+      const open = (c: CodeLink) =>
+        onOpen({ path: c.path, symbol: c.symbol ? { name: c.symbol, line: c.line } : undefined, startLine: c.line, endLine: c.line });
+      return (
+        <>
+          <LinkList items={callers.filter((c) => !tests.includes(c))} onOpen={open} />
+          {tests.length > 0 && (
+            <section>
+              <h4>In tests</h4>
+              <LinkList items={tests} onOpen={open} />
+            </section>
+          )}
+        </>
+      );
+    },
+    callees: () => {
+      if (!callees) return waiting('Finding calls…');
+      if (!callees.length) return <div className="muted">It doesn't call anything notable.</div>;
+      return (
+        <LinkList
+          items={callees}
+          onOpen={(c) => onOpen({ path: c.path, symbol: c.symbol || c.line ? { name: c.symbol, line: c.line } : undefined, at: c.line })}
+        />
+      );
+    },
+    flow: () =>
+      facts ? (
+        <>
+          {facts.pathsNote && <div className="muted small">{facts.pathsNote}</div>}
+          {facts.paths.map((p, i) => (
+            <CallPath key={p} path={p} defaultOpen={i === 0 || facts.paths.length <= 3} onOpen={onOpen} />
+          ))}
+          {!facts.paths.length && !facts.pathsNote && <div className="muted">No path from a route or entry point was found.</div>}
+        </>
+      ) : (
+        waiting('Tracing call paths…')
+      ),
+    gotchas: () => (
+      <>
+        {gotchas.length > 0 && (
+          <ul>
+            {gotchas.map((g, i) => (
+              <li key={i}>
+                <Markdown>{g}</Markdown>
+              </li>
+            ))}
+          </ul>
         )}
-        {x && (
-          <>
-            {!!x.examples?.length && (
-              <Section title="Usage examples" count={x.examples.length} defaultOpen={false}>
-                <LinkList items={x.examples.map((e) => ({ ...e, why: e.note }))} empty="" onOpen={openCode} />
-              </Section>
-            )}
-            {!!x.gotchas?.length && (
-              <Section title="Gotchas" count={x.gotchas.length}>
-                <ul>
-                  {x.gotchas.map((g, i) => (
-                    <li key={i}>
-                      <Markdown>{g}</Markdown>
-                    </li>
-                  ))}
-                </ul>
-              </Section>
-            )}
-            <div className="suggest">
-              <button onClick={() => askAbout({ focus, question: `Show me an example of how to use ${heading}.`, autoSend: true, category: 'api' })}>
-                Show an example usage
-              </button>
-              <button
-                onClick={() =>
-                  askAbout({
-                    focus,
-                    question: `What could go wrong with ${heading}? Any edge cases or security concerns?`,
-                    autoSend: true,
-                    category: 'security',
-                  })
-                }
-              >
-                What could go wrong?
-              </button>
-              <button onClick={() => askAbout({ focus })}>Ask a follow-up…</button>
+        {ownFlags.length > 0 && (
+          <section>
+            <h4>Flagged by static analysis</h4>
+            <div className="detail-rows">
+              {ownFlags.map((f, i) => (
+                <button
+                  key={i}
+                  className="detail-row"
+                  onClick={() => (f.line ? onOpen({ path, startLine: f.line, endLine: f.endLine ?? f.line }) : onStatic())}
+                >
+                  <span className="detail-main">
+                    <span className="grow detail-text">{f.label}</span>
+                    {f.line && <span>line {f.line}</span>}
+                  </span>
+                  {f.detail && <span className="detail-code">{f.detail}</span>}
+                </button>
+              ))}
             </div>
-          </>
+            <button className="plain-btn link small" onClick={onStatic}>
+              Static analysis →
+            </button>
+          </section>
         )}
+        {waiting('The explanation is still being written; it may add more.')}
+        {x && !gotchas.length && !ownFlags.length && <div className="muted">Nothing to watch out for was found.</div>}
+      </>
+    ),
+    examples: () =>
+      x?.examples?.length ? (
+        <LinkList items={x.examples.map((e) => ({ ...e, why: e.note }))} onOpen={(e) => onOpen({ path: e.path, startLine: e.line, endLine: e.line })} />
+      ) : (
+        (waiting('The explanation is still being written.') ?? <div className="muted">No usage examples.</div>)
+      ),
+    history: () => <HistorySection data={history} narrative={x?.history} onCommit={(sha, p) => openCommit(sha, p ?? path)} />,
+  };
+
+  const onTabKey = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const step = { ArrowRight: 1, ArrowLeft: -1, ArrowDown: TAB_COLUMNS, ArrowUp: -TAB_COLUMNS }[e.key];
+    if (!step) return;
+    e.preventDefault();
+    const next = (DETAILS.findIndex((d) => d.id === tab) + step + DETAILS.length) % DETAILS.length;
+    onTab(DETAILS[next].id);
+    (e.currentTarget.children[next] as HTMLElement).focus();
+  };
+
+  return (
+    <aside className="panel explain" aria-label="Details">
+      <div className="explain-head">
+        <div className="grow">
+          <h3 className="x-title">{heading}</h3>
+          <div className="small muted">
+            {target?.kind === 'symbol' || target?.kind === 'snippet' ? (
+              <>
+                {target.kind === 'snippet' ? 'selection' : (target.symbolKind ?? 'symbol')} in{' '}
+                <button className="plain-btn link" onClick={() => onOpen({ path })} title="Explain the whole file">
+                  {baseName(path)}
+                </button>
+              </>
+            ) : (
+              'file'
+            )}
+          </div>
+        </div>
+        {running && <span className="spinner" role="status" aria-label="Explaining" />}
+        {(result || error) && (
+          <button className="btn sm ghost" onClick={() => run(true)} disabled={running} aria-label="Explain again" title="Explain again">
+            ↻
+          </button>
+        )}
+        <button className="btn sm ghost" onClick={onClose} aria-label="Hide details">
+          ✕
+        </button>
+      </div>
+      <div className="detail-tabs" role="tablist" aria-label="Details" onKeyDown={onTabKey}>
+        {DETAILS.map((d) => (
+          <button
+            key={d.id}
+            role="tab"
+            id={`detail-${d.id}`}
+            aria-selected={tab === d.id}
+            aria-controls="detail-panel"
+            tabIndex={tab === d.id ? 0 : -1}
+            className={counts[d.id] === 0 ? 'zero' : d.id === 'gotchas' && counts.gotchas ? 'alert' : undefined}
+            onClick={() => onTab(d.id)}
+          >
+            {d.label}
+            {counts[d.id] !== undefined && <span className="n">{counts[d.id]}</span>}
+          </button>
+        ))}
+      </div>
+      <div className="panel-body" role="tabpanel" id="detail-panel" aria-labelledby={`detail-${tab}`} key={tab}>
+        {error && <div className="error-box">{error}</div>}
+        {sections[tab]()}
+      </div>
+      <div className="explain-foot">
+        <button className="btn sm" onClick={() => askAbout({ focus })}>
+          Ask a question
+        </button>
+        <button
+          className="btn sm ghost"
+          onClick={() => askAbout({ focus, question: `Show me an example of how to use ${heading}.`, autoSend: true, category: 'api' })}
+        >
+          Example usage
+        </button>
+        <button
+          className="btn sm ghost"
+          onClick={() =>
+            askAbout({ focus, question: `What could go wrong with ${heading}? Any edge cases or security concerns?`, autoSend: true, category: 'security' })
+          }
+        >
+          What could go wrong?
+        </button>
       </div>
     </aside>
   );
 }
 
-function LinkList({
-  items,
-  empty,
-  onOpen,
-  onExplain,
-}: {
-  items: { path: string; line?: number; symbol?: string; why: string }[];
-  empty: string;
-  onOpen: (p: string, s?: number, e?: number) => void;
-  onExplain?: (p: string, line?: number) => void;
-}) {
-  if (!items.length) return <div className="muted small">{empty}</div>;
+type CodeLink = { path: string; line?: number; symbol?: string; why: string };
+
+/** One call chain, written by the server (`CallGraph.paths`) as `name [path:start-end] --(call site)--> name [path:start-end]`. */
+function CallPath({ path, defaultOpen, onOpen }: { path: string; defaultOpen: boolean; onOpen: (t: FileTarget) => void }) {
+  // Top-level code has no line: it is the file itself.
+  const steps = path.split(/ --\(.*?\)--> /).map((step) => {
+    const m = /^(.*) \[(.+?)(?::(\d+)(?:-\d+)?)?\]$/.exec(step);
+    return m ? { name: m[3] ? m[1] : baseName(m[2]), file: m[2], line: m[3] ? Number(m[3]) : undefined } : { name: step };
+  });
   return (
-    <div className="link-list">
-      {items.map((c, i) =>
-        isPkg(c.path) || c.path.startsWith('@') ? (
-          <div key={i} className="link-row static">
-            <span className="chip">pkg</span>
-            <span className="grow">
-              <code className="plain">{c.path}</code>
-              {c.symbol ? <span className="muted"> · {c.symbol}</span> : null}
-              <div className="muted small">{c.why}</div>
-            </span>
-          </div>
-        ) : (
-          <div key={i} className="link-row">
-            <button className="grow plain-btn" onClick={() => onOpen(c.path, c.line, c.line)} title="Open code">
-              <span className="mono small">
-                {c.path}
-                {c.line ? `:${c.line}` : ''}
-              </span>
-              {c.symbol && <span className="muted small"> · in {c.symbol}</span>}
-              <div className="small">{c.why}</div>
-            </button>
-            {onExplain && (
-              <button className="btn sm ghost" title="Explain this" onClick={() => onExplain(c.path, c.line)}>
-                ?
+    <details className="call-path" open={defaultOpen}>
+      <summary>
+        <b>{steps[0].name}</b>
+        {steps.length > 1 && <span className="muted small"> → {steps[steps.length - 1].name}</span>}
+        <span className="muted small">
+          {' '}
+          · {steps.length} step{steps.length === 1 ? '' : 's'}
+        </span>
+      </summary>
+      <ol>
+        {steps.map(({ name, file, line }, i) => (
+          <li key={i}>
+            {file ? (
+              <button className="detail-row" onClick={() => onOpen({ path: file, symbol: line ? { name, line } : undefined, at: line })}>
+                <b>{name}</b>
+                <span className="detail-path">
+                  {file}
+                  {line ? `:${line}` : ''}
+                </span>
               </button>
+            ) : (
+              name
             )}
-          </div>
-        ),
-      )}
+          </li>
+        ))}
+      </ol>
+    </details>
+  );
+}
+
+function LinkList({ items, onOpen }: { items: CodeLink[]; onOpen: (c: CodeLink) => void }) {
+  return (
+    <div className="detail-rows">
+      {items.map((c, i) => {
+        if (isPkg(c.path) || c.path.startsWith('@'))
+          return (
+            <div key={i} className="detail-row static">
+              <span className="detail-main">
+                <b>{c.symbol ?? c.path}</b>
+                <span>package</span>
+              </span>
+              {c.symbol && <span className="detail-path">{c.path}</span>}
+              <span className="muted small">{c.why}</span>
+            </div>
+          );
+        // "calls it (2 sites): `code` (matched by name only)": the code, plus what is worth saying about it.
+        const m = /^(.*?): `(.*)`( \(matched by name only\))?$/s.exec(c.why);
+        const note = m ? [/\(\d+ sites\)/.exec(m[1])?.[0].slice(1, -1), m[3] && 'matched by name only'].filter(Boolean).join(' · ') : c.why;
+        return (
+          <button key={i} className="detail-row" onClick={() => onOpen(c)}>
+            <b>{c.symbol ?? baseName(c.path)}</b>
+            <span className="detail-path">
+              {c.path}
+              {c.line ? `:${c.line}` : ''}
+            </span>
+            {m && (
+              <span className="detail-code" title={m[2]}>
+                {m[2]}
+              </span>
+            )}
+            {note && <span className="muted small">{note}</span>}
+          </button>
+        );
+      })}
     </div>
   );
 }

@@ -451,7 +451,10 @@ function CommitExplorer({ stats }: { stats: NonNullable<RepoStats['history']> })
               </span>
             </span>
             <span className="muted small commit-meta">
-              {c.author} · {c.date.slice(0, 10)} · <code>{c.sha.slice(0, 7)}</code>
+              <span className="commit-author">{c.author}</span>
+              <span className="commit-when">
+                · {c.date.slice(0, 10)} · <code>{c.sha.slice(0, 7)}</code>
+              </span>
             </span>
           </button>
         ))}

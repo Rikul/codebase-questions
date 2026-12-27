@@ -1,0 +1,140 @@
+import { useCallback, useMemo } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import type { FileTarget } from '../components/FilesView';
+import { CATEGORY_META } from './format';
+
+// There is no Architecture tab: the diagram was not reliable enough to show. Onboarding is the first tab.
+export const TABS = [
+  { id: 'onboarding', label: `${CATEGORY_META.onboarding.icon} Onboarding` },
+  { id: 'security', label: `${CATEGORY_META.security.icon} Security` },
+  { id: 'api', label: `${CATEGORY_META.api.icon} API & Libraries` },
+  { id: 'repository', label: `${CATEGORY_META.repository.icon} Repository` },
+  { id: 'ask', label: '✦ Ask' },
+  { id: 'review', label: '✓ Review' },
+  { id: 'static', label: '⚑ Static Analysis' },
+  { id: 'refactor', label: '♻ Refactoring' },
+  { id: 'files', label: '▤ Files' },
+] as const;
+export type TabId = (typeof TABS)[number]['id'];
+
+/** Sections of the Files tab's details panel. */
+export const DETAILS = [
+  { id: 'overview', label: 'Overview' },
+  { id: 'contains', label: 'Contains' },
+  { id: 'callers', label: 'Called by' },
+  { id: 'callees', label: 'Calls' },
+  { id: 'flow', label: 'Flow' },
+  { id: 'gotchas', label: 'Gotchas' },
+  { id: 'examples', label: 'Examples' },
+  { id: 'history', label: 'History' },
+] as const;
+export type DetailId = (typeof DETAILS)[number]['id'];
+
+const FILE_KEYS = ['path', 'lines', 'sym', 'symLine', 'at'] as const;
+
+/** Go to a tab, optionally narrowed to a path kept under `key`. */
+function focusTab(p: URLSearchParams, tab: TabId, key: string, path?: string | null) {
+  p.set('tab', tab);
+  if (path) p.set(key, path);
+  else p.delete(key);
+  return p;
+}
+
+/**
+ * Tabs and the open file live in the URL, and each change adds a history entry,
+ * so the browser's Back button steps back through them.
+ */
+export function useRepoUrl() {
+  const [params, setParams] = useSearchParams();
+  // Unknown tabs (including 'architecture', from old links) open Onboarding.
+  const tab: TabId = TABS.find((t) => t.id === params.get('tab'))?.id ?? 'onboarding';
+
+  const setTab = useCallback(
+    (t: TabId) =>
+      setParams((p) => {
+        p.set('tab', t);
+        return p;
+      }),
+    [setParams],
+  );
+  const showFile = useCallback(
+    (t: FileTarget, opts?: { replace?: boolean }) =>
+      setParams((p) => {
+        // A link to lines of the open file (a citation) keeps the symbol being explained.
+        const keepSymbol = !t.symbol && t.startLine && p.get('tab') === 'files' && p.get('path') === t.path;
+        p.set('tab', 'files');
+        p.set('path', t.path);
+        const put = (k: string, v: string | undefined) => (v ? p.set(k, v) : p.delete(k));
+        put('lines', t.startLine ? (t.endLine && t.endLine !== t.startLine ? `${t.startLine}-${t.endLine}` : String(t.startLine)) : undefined);
+        if (!keepSymbol) {
+          put('sym', t.symbol?.name);
+          put('symLine', t.symbol?.line ? String(t.symbol.line) : undefined);
+        }
+        put('at', t.at ? String(t.at) : undefined);
+        return p;
+      }, opts),
+    [setParams],
+  );
+  const openReview = useCallback((path?: string) => setParams((p) => focusTab(p, 'review', 'rpath', path)), [setParams]);
+  const openStatic = useCallback((path?: string | null) => setParams((p) => focusTab(p, 'static', 'spath', path)), [setParams]);
+  // Replaces the current history entry (no new one): the next navigation pushes, and Back returns here.
+  const markFilePosition = useCallback(
+    (line: number) =>
+      setParams(
+        (p) => {
+          p.set('at', String(line));
+          return p;
+        },
+        { replace: true },
+      ),
+    [setParams],
+  );
+
+  // Also replaces the current entry, so Back returns to the section that was open there.
+  const setDetail = useCallback(
+    (d: DetailId) =>
+      setParams(
+        (p) => {
+          p.set('info', d);
+          return p;
+        },
+        { replace: true },
+      ),
+    [setParams],
+  );
+  const fileHref = useCallback(
+    (path: string) => {
+      const p = new URLSearchParams(params);
+      FILE_KEYS.forEach((k) => p.delete(k));
+      p.set('tab', 'files');
+      if (path) p.set('path', path);
+      return `?${p}`;
+    },
+    [params],
+  );
+
+  const [fPath, fLines, fSym, fSymLine, fAt] = FILE_KEYS.map((k) => params.get(k));
+  const fileTarget = useMemo<FileTarget | null>(() => {
+    if (!fPath) return null;
+    const [start, end] = (fLines ?? '').split('-').map(Number);
+    const symbol = fSym || fSymLine ? { name: fSym ?? undefined, line: fSymLine ? Number(fSymLine) : undefined } : undefined;
+    return { path: fPath, symbol, startLine: start || undefined, endLine: end || start || undefined, at: Number(fAt) || undefined };
+  }, [fPath, fLines, fSym, fSymLine, fAt]);
+
+  return {
+    tab,
+    reviewPath: params.get('rpath'),
+    staticPath: params.get('spath'),
+    fileTarget,
+    detail: DETAILS.find((d) => d.id === params.get('info'))?.id ?? 'overview',
+    setDetail,
+    fileHref,
+    setTab,
+    showFile,
+    openReview,
+    openStatic,
+    markFilePosition,
+  };
+}
+
+export type RepoUrl = ReturnType<typeof useRepoUrl>;

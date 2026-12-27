@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { Architecture } from '@cq/shared';
-import { ancestry, defaultExpanded, defaultView, findConnection, focusFor, focusView, viewArchitecture } from '@cq/shared';
+import { ancestry, defaultExpanded, defaultView, findConnection, focusView, viewArchitecture } from '@cq/shared';
 import { openDb } from '../src/db/index.js';
 import { exportProject, importProject } from '../src/export/export.js';
 import { buildHierarchy, flatten, MAX_CHILDREN } from '../src/ingest/hierarchy.js';
@@ -315,9 +315,6 @@ describe('architecture views', () => {
 
   it('finds the focus that shows a set of components', () => {
     expect(ancestry(arch, 'a1')).toEqual(['pkg', 'a', 'a1']);
-    expect(focusFor(arch, ['a1', 'b'])).toEqual(['pkg']);
-    expect(focusFor(arch, ['a1', 'a2'])).toEqual(['pkg', 'a']);
-    expect(focusFor(arch, ['a1', 'c'])).toEqual([]);
   });
 });
 

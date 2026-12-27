@@ -48,17 +48,9 @@ No Git URL? On the home page, **Upload ZIP** takes a `.zip` (a GitHub *Download 
 - **Commit explorer.** Filter commits by type (feat, fix, refactor, chore, docs, test, other), by size (XS–XL buckets or a min/max of lines changed), by author or by text, and open any commit's diff. Types come from conventional-commit prefixes and keyword rules; with a model configured, commits the rules can't place are classified in cheap batches during analysis.
 - **Ask about the repository.** A *Repository* category in Ask answers history questions with a `list_commits` tool plus the file and commit history tools.
 
-### Architecture diagram from the code
-
-- **Built by static analysis.** The diagram is deterministic: no LLM invents or merges components. With a model configured, each box also gets a short readable label and summary (the static name, e.g. `github.com/acme/app/v2`, stays underneath). Packages (from `package.json`, `go.mod`, `pyproject.toml`, `Cargo.toml` and similar manifests) become containers, with their modules and subdirectories inside.
-- **Expand in place.** Click ⊕ (or double-click) to open a component and see what is inside; ⊖ collapses it again. A component with nothing inside opens its file-level import graph.
-- **Real connections.** Arrows are imports between components (thicker for more imports), HTTP calls matched from client code (`fetch('/api/users')`) to the server routes that handle them, and use of databases, queues and other services. Each arrow links to the lines of code behind it.
-- **Less clutter.** Imports into modules used by most of the code (helpers, shared types) and edges already implied by a longer path are hidden by default; toolbar toggles bring them back.
-- **Ask the diagram.** Ask "what happens on login?" and the matching path through the diagram is highlighted. **Walk me through it** then plays a step-by-step tour that pans to each component and connection with a caption and a code link.
-
 ### The model investigates instead of guessing
 
-The explainer, diagram answers and the **Ask** tab all run as a tool-use agent. Its tools are read-only and confined to the repository:
+The explainer and the **Ask** tab both run as a tool-use agent. Its tools are read-only and confined to the repository:
 - `read_file`, `list_dir`, `search_code`, `grep`
 - `file_info`, `list_symbols`, `find_definition`
 - `find_references`, `go_to_definition`, `importer_chain`
@@ -147,7 +139,7 @@ clone, or fetch into the existing checkout on re-analysis (https only, bounded h
 - `server/` contains the Express 5 API, the ingestion pipeline (`src/ingest`), the analysis steps (`src/analyze`), retrieval and answering (`src/qa`), auth, and export/import. It uses SQLite via better-sqlite3 in a single file under `DATA_DIR`.
 - `server/src/agent/` holds the inspection tools (`tools.ts`), the file/symbol explainer (`explain.ts`), code review (`review.ts`) and "ask the diagram" (`diagram.ts`). `server/src/ingest/code/` parses code (TypeScript compiler API, tree-sitter), `server/src/ingest/refs.ts` resolves every use to its definition (call sites, enclosing symbol, resolved target, confidence), and `server/src/agent/callgraph.ts` answers call graph, path and flow queries over it.
 - `server/src/llm/` holds the provider interface plus Anthropic (structured output via forced tool use), OpenAI (JSON-schema output) and an offline mock. Each provider also has a `runAgent` tool-use loop (`server/src/llm/agent.ts` handles budgets and submission validation). Every LLM step has a static-analysis fallback, so one failed call never fails the whole analysis.
-- `web/` is a React + Vite app: React Flow and ELK for the diagram, Shiki for code highlighting, and react-markdown for insights and answers.
+- `web/` is a React + Vite app: Shiki for code highlighting, and react-markdown for insights and answers.
 - `shared/` holds the types and zod schemas used by both sides, including the export format.
 
 ### Safety

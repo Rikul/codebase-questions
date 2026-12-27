@@ -171,16 +171,6 @@ export function cleanRefs<T extends { path: string; startLine?: number; endLine?
   return out;
 }
 
-export function slug(s: string): string {
-  return (
-    s
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-|-$/g, '')
-      .slice(0, 48) || 'x'
-  );
-}
-
 /** First prose paragraphs of a README, without badges, headings, HTML or link definitions. */
 export function readmeIntro(md: string, max = 600): string {
   const cleaned = md

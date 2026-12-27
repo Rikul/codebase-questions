@@ -203,16 +203,6 @@ export function focusView(arch: Architecture, focusId: string | null | undefined
   return { overview: arch.overview, components, connections, visibleOf };
 }
 
-/** The focus stack (top level first) that shows all of `ids`: their deepest common ancestor above them. */
-export function focusFor(arch: Architecture, ids: string[]): string[] {
-  const chains = ids.map((id) => ancestry(arch, id)).filter((c) => c.length);
-  if (!chains.length) return [];
-  // Each id must be a child of the focus or deeper, so the focus is above every id.
-  const common: string[] = [];
-  for (let i = 0; chains.every((c) => i < c.length - 1 && c[i] === chains[0][i]); i++) common.push(chains[0][i]);
-  return common;
-}
-
 /** Mark import edges into widely used modules (hub) and edges implied by longer paths (redundant). */
 function flagClutter(components: ViewComponent[], connections: ViewConnection[]) {
   const calls = connections.filter((e) => e.kind === 'calls');

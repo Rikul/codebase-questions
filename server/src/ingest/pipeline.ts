@@ -11,6 +11,7 @@ import { clearAnalysis } from '../db/index.js';
 import type { EmbeddingProvider, LLMProvider } from '../llm/index.js';
 import { startReview, waitForReview } from '../agent/review.js';
 import { staticArchitecture } from '../analyze/architecture.js';
+import { invalidateVectors } from '../qa/retrieve.js';
 import { annotateComponents } from '../analyze/labels.js';
 import type { ComponentLabel } from '../analyze/labels.js';
 import type { RepoContext } from '../analyze/context.js';
@@ -339,7 +340,8 @@ function scanStage(dir: string, progress: Progress): ScannedFile[] {
  * - 'partial': few files changed: the index, static analysis and summaries are rebuilt (unchanged
  *   summaries and embeddings are reused as always), the diagram labels, insights and review are kept;
  * - 'unchanged': same commit and same files: nothing to redo.
- * A previous analysis is usable when it got as far as saving the diagram and insights.
+ * A previous analysis is usable when it got as far as saving the diagram and insights, and its index
+ * was built here: an imported repo has the stored hashes but not the parse results (`files.meta`).
  */
 export type AnalysisPlan = 'full' | 'partial' | 'unchanged';
 
@@ -352,6 +354,7 @@ function planAnalysis(
   if (opts.mode === 'full') return { plan: 'full', changed: [] };
   const count = (table: string) => (db.prepare(`SELECT count(*) n FROM ${table} WHERE repo_id=?`).get(repoId) as { n: number }).n;
   if (!count('components') || !count('insights')) return { plan: 'full', changed: [] };
+  if (db.prepare('SELECT 1 FROM files WHERE repo_id=? AND meta IS NULL LIMIT 1').get(repoId)) return { plan: 'full', changed: [] };
   const before = new Map(
     (db.prepare('SELECT path, hash FROM files WHERE repo_id=?').all(repoId) as { path: string; hash: string | null }[]).map((r) => [r.path, r.hash]),
   );
@@ -787,6 +790,9 @@ export async function analyzeDirectory(
   const { staticResult, refactor } = await runStaticStage(dir, ctx, progress, warn);
 
   const previous = await indexStage(db, repoId, dir, { parsed, ctx, staticResult, refactor, embeddings, history }, progress, warn);
+  // The chunks and their ids were replaced. An Ask during the job may have cached the old ones, so this is
+  // the point to drop the cache: not when re-analysis is requested.
+  invalidateVectors(repoId);
 
   ctx.history = repoHistorySummary(db, repoId);
   await summarizeStage(db, repoId, ctx, previous, progress, warn);

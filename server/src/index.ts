@@ -16,12 +16,17 @@ export function createApp(db: DB, llm: LLMProvider, embeddings: EmbeddingProvide
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', process.env.TRUST_PROXY === 'true');
-  app.use(express.json({ limit: '200mb' }));
+  // Bodies are parsed before the login check, so the limit is small. A JSON import can be much larger:
+  // that route parses its own body, after the login check.
+  const json = express.json({ limit: '4mb' });
+  app.use((req, res, next) => (req.path === '/api/repos/import' ? next() : json(req, res, next)));
   app.use(cookieParser());
   app.use((_req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('X-Frame-Options', 'DENY');
     res.setHeader('Referrer-Policy', 'no-referrer');
+    // Model output is rendered as Markdown: a remote image could carry repository data out in its URL.
+    res.setHeader('Content-Security-Policy', "img-src 'self' data:");
     next();
   });
   app.use('/api', apiRouter(db, llm, embeddings, auth));

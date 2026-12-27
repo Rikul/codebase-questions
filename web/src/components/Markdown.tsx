@@ -36,6 +36,10 @@ export function Markdown({ children }: { children: string }) {
               </a>
             );
           },
+          // Never load images: this is model output, and a remote image's URL could carry repository data out.
+          img({ alt }) {
+            return <span className="muted">[image{alt ? `: ${alt}` : ''}]</span>;
+          },
           code({ className, children: kids }) {
             const text = String(kids ?? '');
             if (!className && !text.includes('\n')) {

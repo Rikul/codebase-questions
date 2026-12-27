@@ -126,7 +126,7 @@ export function apiRouter(db: DB, llm: LLMProvider, embeddings: EmbeddingProvide
     }
   });
 
-  r.post('/repos/import', upload.single('file'), (req, res) => {
+  r.post('/repos/import', express.json({ limit: '200mb' }), upload.single('file'), (req, res) => {
     try {
       const raw = req.file ? req.file.buffer.toString('utf8') : JSON.stringify(req.body);
       const repoId = importProject(db, JSON.parse(raw));
@@ -216,7 +216,12 @@ export function apiRouter(db: DB, llm: LLMProvider, embeddings: EmbeddingProvide
   });
 
   r.delete('/repos/:id', (req, res) => {
-    if (!getRepo(req, res)) return;
+    const row = getRepo(req, res);
+    if (!row) return;
+    // A running job would go on writing the checkout (a failed fetch even clones it again), and nothing
+    // would remove it once the repo row is gone. A queued job finds the row gone and does nothing.
+    if (row.status === 'running' || row.status === 'enriching')
+      return void res.status(409).json({ error: 'Analysis is in progress; delete this repository when it finishes.' });
     deleteRepo(db, req.params.id);
     invalidateVectors(req.params.id);
     res.json({ ok: true });
@@ -242,7 +247,6 @@ export function apiRouter(db: DB, llm: LLMProvider, embeddings: EmbeddingProvide
     if (refreshing.has(row.id)) return void res.status(409).json({ error: 'The refactoring scores are being re-run; try again in a moment.' });
     // 'update' (the default, Pull latest) redoes only what changed files need; 'full' redoes everything.
     const mode = req.body?.mode === 'full' ? 'full' : 'update';
-    invalidateVectors(row.id);
     res.json({ jobId: enqueue(db, row.id, mode) });
   });
 

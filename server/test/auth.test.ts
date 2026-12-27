@@ -13,6 +13,35 @@ function setup() {
   return { db, app };
 }
 
+describe('request bodies and headers', () => {
+  const big = `{"pad":"${'x'.repeat(5 * 1024 * 1024)}"}`;
+  const post = (app: ReturnType<typeof setup>['app'], url: string) => request(app).post(url).set('Content-Type', 'application/json');
+
+  it('limits what is parsed before the login check', async () => {
+    const { app } = setup();
+    await post(app, '/api/repos').send(big).expect(413);
+    await post(app, '/api/repos').send('{}').expect(401);
+  });
+
+  it('takes a large JSON import only after the login check', async () => {
+    const { db, app } = setup();
+    // Malformed: a 401 means it was not parsed.
+    await post(app, '/api/repos/import').send(`{${big}`).expect(401);
+    const ok = await request(app)
+      .post('/api/auth/redeem')
+      .send({ code: mintCode(db) })
+      .expect(200);
+    const res = await post(app, '/api/repos/import').set('Cookie', ok.headers['set-cookie'][0]).send(big).expect(400);
+    expect(res.body.error).toMatch(/Invalid export file/);
+  });
+
+  it('does not let pages load remote images', async () => {
+    const { app } = setup();
+    const res = await request(app).get('/api/health').expect(200);
+    expect(res.headers['content-security-policy']).toBe("img-src 'self' data:");
+  });
+});
+
 describe('one-time access code', () => {
   it('generates 16-character codes from an unambiguous alphabet', () => {
     for (let i = 0; i < 50; i++) {

@@ -34,6 +34,7 @@ export function useJobProgress(jobId: string | null, onDone?: () => void) {
 
 function RepoRow({ repo, onChange }: { repo: RepoSummary; onChange: () => void }) {
   const active = repo.status === 'running' || repo.status === 'queued' || repo.status === 'enriching';
+  const analyzing = repo.status === 'running' || repo.status === 'enriching';
   const ev = useJobProgress(active ? repo.currentJobId : null, onChange);
   return (
     <div className="card repo-item">
@@ -68,9 +69,11 @@ function RepoRow({ repo, onChange }: { repo: RepoSummary; onChange: () => void }
       </Link>
       <button
         className="btn sm ghost danger"
+        disabled={analyzing}
+        title={analyzing ? 'Available once the current analysis finishes' : undefined}
         onClick={async () => {
           if (!confirm(`Delete ${repo.name} and its knowledge base?`)) return;
-          await api(`/repos/${repo.id}`, { method: 'DELETE' });
+          await api(`/repos/${repo.id}`, { method: 'DELETE' }).catch((e) => alert((e as Error).message));
           onChange();
         }}
       >

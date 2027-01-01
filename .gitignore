@@ -6,3 +6,4 @@ data/
 coverage/
 test-results/
 .repowise
+.claude

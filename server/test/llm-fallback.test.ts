@@ -1,7 +1,25 @@
 import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
-import { jsonWithFallback } from '../src/llm/index.js';
+import { jsonWithFallback, modelErrorMessage } from '../src/llm/index.js';
 import { MockProvider } from '../src/llm/mock.js';
+
+describe('model error messages', () => {
+  it('read the same for the same problem, whatever the request', () => {
+    const anthropic = (id: string) =>
+      new Error(`401 {"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"},"request_id":"${id}"}`);
+    expect(modelErrorMessage(anthropic('req_011A'))).toBe('401 invalid x-api-key');
+    expect(modelErrorMessage(anthropic('req_022B'))).toBe('401 invalid x-api-key');
+    expect(modelErrorMessage(new Error('{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}'))).toBe('Overloaded');
+    expect(modelErrorMessage(new Error('500 Server error, include the request ID req_abc123 in your message.'))).toBe(
+      '500 Server error, include the request ID req_… in your message.',
+    );
+  });
+
+  it('are left alone when they are not an API error body', () => {
+    for (const m of ['401 Incorrect API key provided', '{not json}', '400 {"detail":"x"}', 'Connection error.'])
+      expect(modelErrorMessage(new Error(m))).toBe(m);
+  });
+});
 
 describe('structured response fallback warnings', () => {
   it('reports the rejected field on one line and keeps the static fallback', async () => {

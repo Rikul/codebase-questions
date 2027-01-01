@@ -82,6 +82,30 @@ function Table<Row>({
   if (!rows.length) return <div className="card insight small">Nothing to show.</div>;
   return (
     <>
+      {/* Narrow screens show each row as a card, without the headers to sort by. */}
+      <div className="rf-sort narrow-only">
+        <select
+          className="input"
+          value={label}
+          aria-label="Sort by"
+          onChange={(e) => onSort(e.target.value, columns.find((c) => c.label === e.target.value)?.num ? -1 : 1)}
+        >
+          {columns
+            .filter((c) => c.by)
+            .map((c) => (
+              <option key={c.label} value={c.label}>
+                Sort by: {c.title ?? c.label}
+              </option>
+            ))}
+        </select>
+        <button
+          className="btn"
+          onClick={() => onSort(label, -dir as 1 | -1)}
+          aria-label={dir < 0 ? 'Descending; switch to ascending' : 'Ascending; switch to descending'}
+        >
+          {dir < 0 ? '▼' : '▲'}
+        </button>
+      </div>
       <div className="rf-scroll">
         <table className="rf-table">
           <thead>
@@ -110,7 +134,7 @@ function Table<Row>({
             {sorted.slice(0, limit).map((r) => (
               <tr key={rowKey(r)}>
                 {columns.map((c) => (
-                  <td key={c.label} className={[c.num ? 'num' : '', c.className ?? ''].join(' ').trim() || undefined}>
+                  <td key={c.label} data-label={c.label || undefined} className={[c.num ? 'num' : '', c.className ?? ''].join(' ').trim() || undefined}>
                     {c.render(r)}
                   </td>
                 ))}
@@ -398,7 +422,7 @@ export function RefactorView() {
               </div>
               <div className="row" style={{ flexWrap: 'wrap', gap: 8 }}>
                 <input
-                  className="grow"
+                  className="input grow"
                   style={{ minWidth: 160 }}
                   placeholder={tab === 'classes' ? 'Filter by path or class' : 'Filter by path or function'}
                   value={text}

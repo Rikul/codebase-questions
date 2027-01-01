@@ -5,6 +5,7 @@ import { api } from '../lib/api';
 import { useRepo } from '../lib/repoContext';
 import { CodeRef } from './CodeRef';
 import { SevDot } from './ReviewView';
+import { SidePanel } from './SidePanel';
 
 type Finding = StaticFinding & { id: number };
 
@@ -95,7 +96,7 @@ export function StaticAnalysisView({ path, onPath }: { path: string | null; onPa
 
   return (
     <div className="chat">
-      <nav className="chat-side">
+      <SidePanel className="chat-side" label="Tool" current={tool ? (TOOL_LABELS[tool] ?? tool) : 'All tools'}>
         <button className={!tool ? 'active' : ''} onClick={() => setTool(null)}>
           <b>All tools</b> <span className="muted small">{all.length}</span>
         </button>
@@ -122,7 +123,7 @@ export function StaticAnalysisView({ path, onPath }: { path: string | null; onPa
             Re-analyze the repository to run static analysis.
           </div>
         )}
-      </nav>
+      </SidePanel>
       <div className="insights-main">
         <div className="insights-inner">
           <div>
@@ -177,13 +178,13 @@ export function StaticAnalysisView({ path, onPath }: { path: string | null; onPa
             <div className="card insight">
               <div className="row" style={{ flexWrap: 'wrap', gap: 8 }}>
                 <input
-                  className="grow"
+                  className="input grow"
                   style={{ minWidth: 160 }}
                   placeholder="Filter by path, rule or message"
                   value={text}
                   onChange={(e) => setText(e.target.value)}
                 />
-                <select value={kind} onChange={(e) => setKind(e.target.value)} aria-label="Kind">
+                <select className="input" style={{ width: 'auto' }} value={kind} onChange={(e) => setKind(e.target.value)} aria-label="Kind">
                   <option value="">All kinds</option>
                   {kinds.map((k) => (
                     <option key={k} value={k}>

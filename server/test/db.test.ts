@@ -105,3 +105,26 @@ describe('deleting a repository', () => {
     db.close();
   });
 });
+
+describe('opening an older database', () => {
+  it('takes over the problems of finished analyses, once', () => {
+    const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'cq-db-')), 'codebase.db');
+    const old = openDb(file);
+    old.exec('ALTER TABLE repos DROP COLUMN warnings');
+    const ins = old.prepare(`INSERT INTO repos (id, name, url, status, error) VALUES (?, 'x', 'https://github.com/a/b', ?, ?)`);
+    ins.run('ready', 'ready', 'a problem');
+    ins.run('failed', 'failed', 'clone failed');
+    old.close();
+    const warnings = (db: ReturnType<typeof openDb>) => db.prepare('SELECT id, warnings FROM repos ORDER BY id').all();
+    const db = openDb(file);
+    expect(warnings(db)).toEqual([
+      { id: 'failed', warnings: null },
+      { id: 'ready', warnings: 'a problem' },
+    ]);
+    db.exec(`UPDATE repos SET warnings=NULL`);
+    db.close();
+    const again = openDb(file);
+    expect(warnings(again).every((r: any) => r.warnings === null)).toBe(true);
+    again.close();
+  });
+});

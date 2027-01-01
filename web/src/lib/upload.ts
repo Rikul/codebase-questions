@@ -37,7 +37,7 @@ export function uploadSource(fd: FormData, onProgress: (fraction: number) => voi
     xhr.open('POST', '/api/repos/upload');
     xhr.withCredentials = true;
     xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total);
-    xhr.onerror = () => reject(new Error('Upload failed (network error).'));
+    xhr.onerror = () => reject(new Error('Upload failed. Check the connection; if the files changed since you chose them, choose them again.'));
     xhr.onload = () => {
       if (xhr.status === 401) authEvents.dispatchEvent(new Event('unauthorized'));
       let body: any = null;

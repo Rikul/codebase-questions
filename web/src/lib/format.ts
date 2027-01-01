@@ -18,6 +18,16 @@ export function timeAgo(iso: string): string {
   return `${Math.floor(s / 86400)}d ago`;
 }
 
+/** How long something took: "<1s", "42s", "3m 05s". */
+export function duration(ms: number): string {
+  const s = Math.floor(ms / 1000);
+  if (s < 1) return '<1s';
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m}m ${String(s % 60).padStart(2, '0')}s`;
+  return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`;
+}
+
 /** Human-readable source of a repository: its URL, or "Uploaded <name>" for ZIP/folder uploads. */
 export const sourceLabel = (url: string) => (isUploadUrl(url) ? `Uploaded ${url.slice(UPLOAD_URL_PREFIX.length)}` : url);
 

@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { post } from '../lib/api';
+import { usePopup } from '../lib/usePopup';
 
 // Theme cycles system -> dark -> light; 'system' follows the OS setting.
 const NEXT = { system: 'dark', dark: 'light', light: 'system' } as const;
@@ -36,6 +37,10 @@ export type AppMenuItem = {
   onClick?: () => void | Promise<void>;
   disabled?: boolean;
   title?: string;
+  /** Opens in a new tab. */
+  external?: boolean;
+  /** Only on narrow screens, where the page has no room for it outside the menu. */
+  narrowOnly?: boolean;
 };
 
 function SignOutIcon() {
@@ -58,6 +63,27 @@ function SignOutIcon() {
   );
 }
 
+export function SyncIcon() {
+  return (
+    <svg
+      width="13"
+      height="13"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M21 12a9 9 0 0 1-15.5 6.2L3 16" />
+      <path d="M3 21v-5h5" />
+      <path d="M3 12a9 9 0 0 1 15.5-6.2L21 8" />
+      <path d="M21 3v5h-5" />
+    </svg>
+  );
+}
+
 /**
  * App-level controls: an icon-only theme toggle, an icon-only sign-out, and an overflow
  * menu holding the page's own actions (`items`, e.g. Export and Re-analyze on a repo page)
@@ -66,27 +92,8 @@ function SignOutIcon() {
  */
 export function AppControls({ onLogout, authDisabled, items = [] }: { onLogout: () => void; authDisabled: boolean; items?: AppMenuItem[] }) {
   const [theme, cycle] = useTheme();
-  const [open, setOpen] = useState(false);
+  const { open, setOpen, ref } = usePopup<HTMLDivElement>();
   const [code, setCode] = useState<string | null>(null);
-  const ref = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    const close = (e: Event) => {
-      if (e instanceof KeyboardEvent) {
-        if (e.key === 'Escape') setOpen(false);
-      } else if (!ref.current?.contains(e.target as Node)) {
-        setOpen(false);
-      }
-    };
-    document.addEventListener('mousedown', close);
-    document.addEventListener('keydown', close);
-    return () => {
-      document.removeEventListener('mousedown', close);
-      document.removeEventListener('keydown', close);
-    };
-  }, [open]);
-
   const addDevice = async () => {
     setOpen(false);
     setCode((await post<{ code: string }>('/auth/rotate')).code);
@@ -129,8 +136,10 @@ export function AppControls({ onLogout, authDisabled, items = [] }: { onLogout: 
                 item.href ? (
                   <a
                     key={item.label}
-                    className="link-row"
+                    className={`link-row ${item.narrowOnly ? 'narrow-only' : ''}`}
                     role="menuitem"
+                    target={item.external ? '_blank' : undefined}
+                    rel={item.external ? 'noreferrer' : undefined}
                     href={item.disabled ? undefined : item.href}
                     title={item.title}
                     aria-disabled={item.disabled}

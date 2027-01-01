@@ -305,6 +305,13 @@ function migrate(db: DB) {
     const cols = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
     if (!cols.some((c) => c.name === col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${decl}`);
   };
+  // Problems of the analysis whose results are stored. `error` is what is shown, and is cleared or replaced by every run.
+  if (!(db.prepare('PRAGMA table_info(repos)').all() as { name: string }[]).some((c) => c.name === 'warnings')) {
+    add('repos', 'warnings', 'TEXT');
+    db.exec(`UPDATE repos SET warnings=error WHERE status='ready'`);
+  }
+  add('jobs', 'mode', "TEXT NOT NULL DEFAULT 'full'");
+  add('jobs', 'steps', "TEXT NOT NULL DEFAULT '[]'");
   add('repos', 'history_depth', 'INTEGER');
   add('repos', 'history_shallow', 'INTEGER');
   add('repos', 'history_root', 'TEXT');

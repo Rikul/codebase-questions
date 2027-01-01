@@ -251,6 +251,9 @@ export type SuggestedQuestion = z.infer<typeof SuggestedQuestionSchema>;
 
 export type RepoStatus = 'queued' | 'running' | 'enriching' | 'ready' | 'failed' | 'imported';
 
+/** Longest display name a repository can be renamed to. */
+export const MAX_REPO_NAME = 100;
+
 export interface RepoSummary {
   id: string;
   name: string;
@@ -265,11 +268,26 @@ export interface RepoSummary {
   currentJobId: string | null;
 }
 
+/** How long one analysis step took, or has taken so far. Steps that did not run are not listed. */
+export interface JobStep {
+  id: string;
+  ms: number;
+  running: boolean;
+  /** Cut off by a server restart; how long it ran is not known (`ms` is 0). */
+  interrupted?: boolean;
+  /** What it found or did, in plain words ("Found 11 files to analyze"). */
+  found?: string;
+}
+
 export interface JobEvent {
   jobId: string;
+  /** 'update' is Pull latest; 'full' is a first analysis or a full re-analysis. */
+  mode: 'full' | 'update';
   stage: string;
   message: string;
   progress: number; // 0..1
+  /** The steps started so far, in order. */
+  steps: JobStep[];
   done?: boolean;
   error?: string;
 }
@@ -792,20 +810,26 @@ export type ProjectExport = z.infer<typeof ExportSchema>;
 
 /** Ordered analysis stages shared by job reporting and the progress UI. */
 export const ANALYSIS_STEPS = [
-  { id: 'clone', label: 'Clone or update repository' },
-  { id: 'scan', label: 'Scan files' },
-  { id: 'parse', label: 'Parse imports, routes and signals' },
-  { id: 'static', label: 'Run static analysis tools' },
-  { id: 'index', label: 'Build search index' },
-  { id: 'history', label: 'Index git history' },
-  { id: 'summarize', label: 'Summarize key files with the LLM' },
-  { id: 'insights', label: 'Write architecture, onboarding, security and API insights' },
-  { id: 'store', label: 'Save insights and architecture diagram' },
-  { id: 'review', label: 'Review the codebase in background' },
+  { id: 'clone', label: 'Get the code' },
+  { id: 'scan', label: 'Find source files' },
+  { id: 'parse', label: 'Map functions, imports and routes' },
+  { id: 'static', label: 'Check for security and quality issues' },
+  { id: 'index', label: 'Build the search index' },
+  { id: 'history', label: 'Read the git history' },
+  { id: 'summarize', label: 'Summarize key files' },
+  { id: 'insights', label: 'Write insights' },
+  { id: 'store', label: 'Save the results' },
+  { id: 'review', label: 'Review the code' },
 ] as const;
+
+/** The step a job stage belongs to (embedding is part of indexing); null for queued, done and failed. */
+export function analysisStep(stage: string): string | null {
+  const id = stage === 'embed' ? 'index' : stage;
+  return ANALYSIS_STEPS.some((step) => step.id === id) ? id : null;
+}
 
 export function analysisProgress(stage: string, fraction = 0): number {
   if (stage === 'done') return 1;
-  const index = ANALYSIS_STEPS.findIndex((step) => step.id === (stage === 'embed' ? 'index' : stage));
+  const index = ANALYSIS_STEPS.findIndex((step) => step.id === analysisStep(stage));
   return index < 0 ? 0 : (index + Math.max(0, Math.min(1, fraction))) / ANALYSIS_STEPS.length;
 }

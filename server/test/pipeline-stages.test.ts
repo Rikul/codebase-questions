@@ -141,8 +141,8 @@ describe('analyzeDirectory embeddings', () => {
     const emb = fakeEmbeddings();
     const r = await run({ embeddings: emb });
     expect(r.stages).toContain('index');
-    expect(r.messages.some((m) => /^embed: Embedding \d+ new or changed chunks$/.test(m))).toBe(true);
-    expect(r.messages.some((m) => /^embed: Embedded (\d+)\/\1 chunks$/.test(m))).toBe(true);
+    expect(r.messages.some((m) => /^embed: Preparing search by meaning: 0 of \d+ passages$/.test(m))).toBe(true);
+    expect(r.messages.some((m) => /^embed: Preparing search by meaning: (\d+) of \1 passages$/.test(m))).toBe(true);
     const row = r.db.prepare(`SELECT count(*) n, count(embedding) e, min(embedding_model) m FROM chunks WHERE repo_id='r' AND searchable=1`).get() as any;
     expect(row.e).toBeGreaterThan(0);
     expect(row.m).toBe('fake:fake-1');
@@ -178,7 +178,7 @@ describe('analyzeDirectory history', () => {
 
   it('turns a history failure into a warning and carries on', async () => {
     const r = await run({ dir: copy, history: { shallow: false, rootSha: null, boundaries: [], depth: 0 } });
-    expect(r.messages).toContain('history: Indexing git history');
+    expect(r.messages).toContain('history: Reading commits');
     expect(r.warnings.some((w) => w.startsWith('History indexing failed:'))).toBe(true);
     expect(r.stages).toContain('insights');
     expect(r.events).toEqual(['results', 'review-started', 'returned']);

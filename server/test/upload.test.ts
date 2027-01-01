@@ -7,6 +7,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import request from 'supertest';
 import { describe, expect, it, vi } from 'vitest';
+import { MAX_REPO_NAME } from '@cq/shared';
 
 // Config is read when the app modules load, so set it before importing them.
 process.env.DATA_DIR = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'cq-upload-')), 'data');
@@ -217,6 +218,36 @@ describe('upload route', () => {
     expect(res.status, JSON.stringify(res.body)).toBe(201);
     expect(db.prepare('SELECT name, url FROM repos WHERE id=?').get(res.body.repoId)).toEqual({ name: 'tool', url: 'upload:tool/' });
     expect(list(repoDir(res.body.repoId))).toEqual(['lib/util.py', 'main.py']);
+  });
+
+  it('uses the optional name as typed, keeping the source and a plain id', async () => {
+    const { db, app } = setup();
+    const row = (id: string) => db.prepare('SELECT name, url FROM repos WHERE id=?').get(id);
+    const archive = zip([{ name: 'a.py', data: 'x = 1\n' }]);
+    const zipped = await request(app).post('/api/repos/upload').field('name', ' Café (billing) ').attach('file', archive, '0999328.zip').expect(201);
+    expect(row(zipped.body.repoId)).toEqual({ name: 'Café (billing)', url: 'upload:0999328.zip' });
+    expect(zipped.body.repoId).toMatch(/^0999328-[0-9a-f]{6}$/);
+    const folder = await request(app)
+      .post('/api/repos/upload')
+      .field('name', 'My tool')
+      .field('paths', '["tool/a.py"]')
+      .attach('files', Buffer.from('x = 1\n'), 'a.py')
+      .expect(201);
+    expect(row(folder.body.repoId)).toEqual({ name: 'My tool', url: 'upload:tool/' });
+    const git = await request(app).post('/api/repos').send({ url: 'owner/repo', name: 'My repo' }).expect(201);
+    expect(row(git.body.repoId)).toEqual({ name: 'My repo', url: 'https://github.com/owner/repo' });
+  });
+
+  it('falls back to the source for a blank name, and refuses one that is too long', async () => {
+    const { db, app } = setup();
+    const archive = zip([{ name: 'a.py', data: 'x = 1\n' }]);
+    const long = 'x'.repeat(MAX_REPO_NAME + 1);
+    await request(app).post('/api/repos/upload').field('name', long).attach('file', archive, 'shop.zip').expect(400);
+    await request(app).post('/api/repos').send({ url: 'owner/repo', name: long }).expect(400);
+    expect((db.prepare('SELECT count(*) AS n FROM repos').get() as any).n).toBe(0);
+    await request(app).post('/api/repos/upload').field('name', '  ').attach('file', archive, 'shop.zip').expect(201);
+    await request(app).post('/api/repos').send({ url: 'owner/repo', name: '' }).expect(201);
+    expect((db.prepare('SELECT name FROM repos ORDER BY name').all() as any[]).map((r) => r.name)).toEqual(['owner/repo', 'shop']);
   });
 
   it('rejects bad uploads without creating a repository', async () => {

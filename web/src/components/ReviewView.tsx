@@ -6,6 +6,7 @@ import { useRepo } from '../lib/repoContext';
 import { AgentTrace, upsertStep } from './AgentTrace';
 import { CodeRef } from './CodeRef';
 import { Markdown } from './Markdown';
+import { SidePanel } from './SidePanel';
 
 type Result = { review: Review; createdAt: string; cached: boolean };
 
@@ -152,7 +153,7 @@ export function ReviewView({ path }: { path: string | null }) {
 
   return (
     <div className="chat">
-      <nav className="chat-side">
+      <SidePanel className="chat-side" label="Review" current={path ? baseName(path) : 'Full Codebase Review'}>
         <button className={!path ? 'active' : ''} onClick={() => openReview()} title="Review of the whole codebase">
           <SevDot sev={full ? full.worst : undefined} /> <b>Full Codebase Review</b>
           {(liveFull || (background && !full)) && <span className="spinner" style={{ marginLeft: 6 }} />}
@@ -181,7 +182,7 @@ export function ReviewView({ path }: { path: string | null }) {
             Click <b>Review</b> on a file in the Files tab to review it here.
           </div>
         )}
-      </nav>
+      </SidePanel>
       <div className="insights-main">
         <div className="insights-inner">
           <div className="row" style={{ alignItems: 'flex-end' }}>
@@ -224,7 +225,7 @@ export function ReviewView({ path }: { path: string | null }) {
           {error && <div className="error-box">{error}</div>}
           {statics && statics.total > 0 && (
             <div className="card insight small row" style={{ flexWrap: 'wrap' }}>
-              <span className="grow">
+              <span style={{ flex: '1 1 260px' }}>
                 ⚑ Static analysis{staticTools.length ? ` (${staticTools.join(', ')})` : ''} found <b>{statics.total}</b> item
                 {statics.total === 1 ? '' : 's'}
                 {path ? ' in this file' : ''}. They are not part of the review

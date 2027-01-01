@@ -1,11 +1,11 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import type { Category, RepoSummary } from '@cq/shared';
 import { post } from '../lib/api';
 import { useRepoPaths, useRepoStatus } from '../lib/repoData';
 import type { AskIntent, RepoCtx } from '../lib/repoContext';
 import { RepoContext } from '../lib/repoContext';
-import { TABS, useRepoUrl } from '../lib/repoUrl';
+import { useRepoUrl } from '../lib/repoUrl';
 import { AnalysisProgress } from '../components/AnalysisProgress';
 import { Chat } from '../components/Chat';
 import { CommitModal } from '../components/CommitModal';
@@ -15,6 +15,7 @@ import { RefactorView } from '../components/RefactorView';
 import { RepoHeader } from '../components/RepoHeader';
 import { RepositoryView } from '../components/RepositoryView';
 import { ReviewView } from '../components/ReviewView';
+import { SectionTabs } from '../components/SectionTabs';
 import { StaticAnalysisView } from '../components/StaticAnalysisView';
 
 const INSIGHT_TABS: readonly string[] = ['onboarding', 'security', 'api'] satisfies Category[];
@@ -32,13 +33,6 @@ function StatusNotice({ repo }: { repo: RepoSummary }) {
       <div className="error-box" style={{ margin: 12 }}>
         Analysis failed: {repo.error}
       </div>
-    );
-  if (repo.status === 'ready' && repo.error)
-    return (
-      <details className="small muted" style={{ padding: '6px 16px', background: 'var(--surface-2)' }}>
-        <summary>⚠ Analysis completed with warnings — show details</summary>
-        <div style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', marginTop: 8 }}>{repo.error}</div>
-      </details>
     );
   if (repo.status === 'imported' && !repo.hasSource)
     return (
@@ -59,6 +53,14 @@ export function Repo() {
   const [actionError, setActionError] = useState<string | null>(null);
   const [intent, setIntent] = useState<AskIntent | null>(null);
   const [commit, setCommit] = useState<{ sha: string; path?: string } | null>(null);
+
+  // Once an analysis has been on screen it stays there when it finishes, until Continue is pressed (Pull latest needs no press).
+  const busy = repo?.status === 'running' || repo?.status === 'queued';
+  const [watching, setWatching] = useState<string | null>(null);
+  useEffect(() => {
+    if (busy) setWatching(id);
+  }, [busy, id]);
+  const stopWatching = useCallback(() => setWatching(null), []);
 
   const ctx = useMemo<RepoCtx | null>(
     () =>
@@ -94,7 +96,6 @@ export function Repo() {
       </div>
     );
 
-  const busy = repo.status === 'running' || repo.status === 'queued';
   const reanalyze = async (mode: 'update' | 'full') => {
     setActionError(null);
     await post(`/repos/${repo.id}/reanalyze`, { mode }).catch((e) => setActionError((e as Error).message));
@@ -103,7 +104,7 @@ export function Repo() {
   return (
     <RepoContext.Provider value={ctx}>
       <div className="repo-shell">
-        <RepoHeader repo={repo} busy={busy} onReanalyze={reanalyze} />
+        <RepoHeader repo={repo} busy={busy} onReanalyze={reanalyze} onRenamed={load} />
         {actionError && (
           <div className="error-box row" role="alert" style={{ margin: 12 }}>
             <span className="grow">{actionError}</span>
@@ -112,18 +113,12 @@ export function Repo() {
             </button>
           </div>
         )}
-        {busy ? (
-          <AnalysisProgress repo={repo} onDone={load} />
+        {busy || watching === repo.id ? (
+          <AnalysisProgress repo={repo} busy={busy} onDone={load} onContinue={stopWatching} />
         ) : (
           <>
             <StatusNotice repo={repo} />
-            <nav className="tabs">
-              {TABS.map((t) => (
-                <button key={t.id} className={`tab ${tab === t.id ? 'active' : ''}`} onClick={() => setTab(t.id)}>
-                  {t.label}
-                </button>
-              ))}
-            </nav>
+            <SectionTabs tab={tab} onTab={setTab} />
             <div className="repo-body">
               {INSIGHT_TABS.includes(tab) && (
                 <div className="insights-layout">

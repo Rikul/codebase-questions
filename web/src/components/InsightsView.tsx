@@ -5,6 +5,7 @@ import { CATEGORY_META } from '../lib/format';
 import { useRepo } from '../lib/repoContext';
 import { CodeRefs } from './CodeRef';
 import { Markdown } from './Markdown';
+import { SidePanel } from './SidePanel';
 
 const SEV_ORDER = ['critical', 'high', 'medium', 'low', 'info'];
 
@@ -46,7 +47,10 @@ export function InsightsView({ category }: { category: Category }) {
               <h2 style={{ fontSize: 22, letterSpacing: '-0.01em' }}>{meta.label}</h2>
             </div>
             <button className="btn primary" onClick={() => askAbout({ category })}>
-              Ask a {meta.short.toLowerCase()} question
+              Ask
+              <span className="wide-only">
+                {/^[aeiou]/i.test(meta.short) ? 'an' : 'a'} {category === 'api' ? 'API' : meta.short.toLowerCase()} question
+              </span>
             </button>
           </div>
           {category === 'security' && findings.length > 0 && (
@@ -90,7 +94,7 @@ export function SuggestedQuestions({ category, questions }: { category: Category
   const { askAbout } = useRepo();
   if (!questions.length) return null;
   return (
-    <aside className="suggest-side" aria-label="Suggested questions">
+    <SidePanel className="suggest-side" label={`Suggested questions (${questions.length})`}>
       <h4>Suggested questions</h4>
       <div className="suggest-list">
         {questions.map((q, i) => (
@@ -99,7 +103,7 @@ export function SuggestedQuestions({ category, questions }: { category: Category
           </button>
         ))}
       </div>
-    </aside>
+    </SidePanel>
   );
 }
 

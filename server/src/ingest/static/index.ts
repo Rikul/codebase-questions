@@ -37,6 +37,20 @@ export function patternFindings(files: { path: string }[], facts: Map<string, Fi
   return out;
 }
 
+/** What each tool looks for, in words for the progress display. */
+const LOOKS_FOR: Record<ExternalTool['name'], string> = {
+  opengrep: 'risky code',
+  semgrep: 'risky code',
+  gitleaks: 'leaked secrets',
+  'osv-scanner': 'vulnerable dependencies',
+};
+
+/** What the tools still running are looking for. */
+function checkingFor(tools: Iterable<ExternalTool>): string {
+  const topics = [...new Set([...tools].map((t) => LOOKS_FOR[t.name]))];
+  return topics.length ? `Checking for ${new Intl.ListFormat('en').format(topics)}` : 'Collecting the results';
+}
+
 /** Which external tools to try, and whether each was asked for by name. */
 export function selectTools(setting: string): { tool: ExternalTool; requested: boolean }[] {
   const s = setting.trim().toLowerCase();
@@ -79,14 +93,15 @@ export async function runStaticAnalysis(
     return true;
   });
   // The tools run at the same time, so a slow one does not add to the others' time in the job queue.
-  if (selected.length) progress(`Running ${selected.map((t) => t.tool.name).join(', ')}`, 0);
-  let done = 0;
+  const pending = new Set(selected.map((t) => t.tool));
+  if (pending.size) progress(checkingFor(pending), 0);
   const outcomes = await Promise.all(
     selected.map(async ({ tool, requested }) => {
       const started = Date.now();
       // A missing or failing tool is a warning: nothing it throws may fail the analysis.
       const r = await runExternalTool(tool, dir, cfg, { requested }).catch((): ToolOutcome => ({ status: 'failed', findings: [], note: 'could not run' }));
-      progress(`${tool.name} finished`, ++done / selected.length);
+      pending.delete(tool);
+      progress(checkingFor(pending), 1 - pending.size / selected.length);
       return { tool, requested, r, ms: Date.now() - started };
     }),
   );

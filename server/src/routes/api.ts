@@ -3,7 +3,17 @@ import express from 'express';
 import type { Request, Response } from 'express';
 import multer from 'multer';
 import type { AskEvent, AskRequest, Category, CommitType, JobEvent, ReviewSeverity, SizeBucket } from '@cq/shared';
-import { CategorySchema, MAX_CITED, MAX_CITED_PATHS, REVIEW_SEVERITIES, defaultExpanded, descendants, findConnection, focusView } from '@cq/shared';
+import {
+  CategorySchema,
+  MAX_CITED,
+  MAX_CITED_PATHS,
+  MAX_REPO_NAME,
+  REVIEW_SEVERITIES,
+  defaultExpanded,
+  descendants,
+  findConnection,
+  focusView,
+} from '@cq/shared';
 import { z } from 'zod';
 import type { Auth } from '../auth.js';
 import { COOKIE_NAME, mintCode } from '../auth.js';
@@ -12,7 +22,7 @@ import type { DB } from '../db/index.js';
 import { compactDb, json } from '../db/index.js';
 import { errorDetails, log } from '../logging/index.js';
 import { exportProject, importProject } from '../export/export.js';
-import { createRepo, createUploadRepo, deleteRepo, enqueue, jobEvents, rowToRepo } from '../ingest/pipeline.js';
+import { createRepo, createUploadRepo, deleteRepo, enqueue, jobEvents, jobState, rowToRepo } from '../ingest/pipeline.js';
 import { refreshRefactorReport } from '../ingest/refactor.js';
 import { extractZip, writeEntries } from '../ingest/upload.js';
 import { repoDir } from '../paths.js';
@@ -61,6 +71,20 @@ const CitedSchema = z.object({
     )
     .max(MAX_CITED),
 });
+/** A display name: any text, on one line (it is also used in prompts). */
+const DisplayNameSchema = z
+  .string()
+  .transform((s) => s.replace(/[\s\p{Cc}]+/gu, ' ').trim())
+  .pipe(z.string().min(1).max(MAX_REPO_NAME));
+const BAD_NAME = `Enter a name of 1 to ${MAX_REPO_NAME} characters.`;
+
+/** The optional name of a new project; blank means none was given. */
+function optionalName(raw: unknown): string | undefined {
+  if (raw == null || (typeof raw === 'string' && !raw.trim())) return undefined;
+  const parsed = DisplayNameSchema.safeParse(raw);
+  if (!parsed.success) throw new Error(BAD_NAME);
+  return parsed.data;
+}
 const ReviewRequestSchema = z.object({ path: z.string().min(1).max(1000).optional(), refresh: z.boolean().optional() });
 const QuestionSchema = z.object({ question: z.string().min(1).max(1000), refresh: z.boolean().optional() });
 
@@ -131,7 +155,7 @@ export function apiRouter(db: DB, llm: LLMProvider, embeddings: EmbeddingProvide
 
   r.post('/repos', (req, res) => {
     try {
-      const { repoId, jobId } = createRepo(db, String(req.body?.url ?? ''));
+      const { repoId, jobId } = createRepo(db, String(req.body?.url ?? ''), optionalName(req.body?.name));
       res.status(201).json({ repoId, jobId });
     } catch (err) {
       res.status(400).json({ error: (err as Error).message });
@@ -181,16 +205,14 @@ export function apiRouter(db: DB, llm: LLMProvider, embeddings: EmbeddingProvide
         maxHistoryBytes: config.ingest.historyDepth < 0 ? 0 : config.ingest.maxHistoryMb * 1024 * 1024,
       };
       const parts = (req.files ?? {}) as Record<string, Express.Multer.File[] | undefined>;
-      const named = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
       try {
+        const named = optionalName(req.body?.name);
         const zip = parts.file?.[0];
         const folder = parts.files ?? [];
         let created;
         if (zip) {
           if (!/\.zip$/i.test(zip.originalname) && (zip.buffer.length < 4 || zip.buffer.readUInt32LE(0) !== 0x04034b50)) throw new Error('Upload a .zip file.');
-          created = await createUploadRepo(db, named || zip.originalname.replace(/\.zip$/i, ''), zip.originalname, (dir) =>
-            extractZip(zip.buffer, dir, limits),
-          );
+          created = await createUploadRepo(db, zip.originalname.replace(/\.zip$/i, ''), zip.originalname, (dir) => extractZip(zip.buffer, dir, limits), named);
         } else if (folder.length) {
           let paths: unknown;
           try {
@@ -202,7 +224,7 @@ export function apiRouter(db: DB, llm: LLMProvider, embeddings: EmbeddingProvide
             throw new Error('Each uploaded file needs its relative path (send `paths` as a JSON array).');
           const top = String(paths[0]).replace(/\\/g, '/').split('/').filter(Boolean)[0] ?? 'upload';
           const entries = folder.map((f, i) => ({ path: paths[i] as string, size: f.size, read: async () => f.buffer }));
-          created = await createUploadRepo(db, named || top, `${top}/`, (dir) => writeEntries(entries, dir, limits));
+          created = await createUploadRepo(db, top, `${top}/`, (dir) => writeEntries(entries, dir, limits), named);
         } else {
           throw new Error('Choose a .zip file or a folder to upload.');
         }
@@ -225,6 +247,17 @@ export function apiRouter(db: DB, llm: LLMProvider, embeddings: EmbeddingProvide
   r.get('/repos/:id', (req, res) => {
     const row = getRepo(req, res);
     if (row) res.json(rowToRepo(row));
+  });
+
+  // Only the display name changes: the id (links, checkout folder) and url (where it came from) stay,
+  // and re-analysis never writes the name, so this is safe in any status.
+  r.patch('/repos/:id', (req, res) => {
+    const row = getRepo(req, res);
+    if (!row) return;
+    const parsed = DisplayNameSchema.safeParse(req.body?.name);
+    if (!parsed.success) return void res.status(400).json({ error: BAD_NAME });
+    db.prepare('UPDATE repos SET name=? WHERE id=?').run(parsed.data, row.id);
+    res.json(rowToRepo({ ...row, name: parsed.data }));
   });
 
   r.delete('/repos/:id', (req, res) => {
@@ -263,18 +296,11 @@ export function apiRouter(db: DB, llm: LLMProvider, embeddings: EmbeddingProvide
   });
 
   r.get('/jobs/:id/events', (req, res) => {
-    const job = db.prepare('SELECT * FROM jobs WHERE id=?').get(req.params.id) as any;
+    const job = jobState(db, req.params.id);
     if (!job) return void res.status(404).json({ error: 'Job not found' });
     const send = sse(res);
-    send({
-      jobId: job.id,
-      stage: job.stage,
-      message: job.message,
-      progress: job.progress,
-      done: job.status === 'done' || job.status === 'failed',
-      error: job.error ?? undefined,
-    } satisfies JobEvent);
-    if (job.status === 'done' || job.status === 'failed') return void res.end();
+    send(job);
+    if (job.done) return void res.end();
     const on = (ev: JobEvent) => {
       send(ev);
       if (ev.done) cleanup();
@@ -282,10 +308,10 @@ export function apiRouter(db: DB, llm: LLMProvider, embeddings: EmbeddingProvide
     const ping = setInterval(() => res.write(': ping\n\n'), 15_000);
     const cleanup = () => {
       clearInterval(ping);
-      jobEvents.off(job.id, on);
+      jobEvents.off(job.jobId, on);
       res.end();
     };
-    jobEvents.on(job.id, on);
+    jobEvents.on(job.jobId, on);
     req.on('close', cleanup);
   });
 

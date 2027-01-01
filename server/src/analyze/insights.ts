@@ -580,7 +580,8 @@ export async function analyzeInsights(
               },
               ctx.warn,
             );
-      ctx.progress(`Wrote ${CATEGORY_LABELS[cat]} insights`, ++completed / cats.length);
+      completed++;
+      ctx.progress(`${completed} of ${cats.length} sections written`, completed / cats.length);
       return {
         insights: res.insights.map((i) => ({ ...i, category: cat, refs: cleanRefs(ctx, i.refs) })),
         questions: res.questions.slice(0, 8).map((question) => ({ category: cat, question })),

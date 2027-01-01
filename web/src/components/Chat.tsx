@@ -9,6 +9,7 @@ import type { AskIntent } from '../lib/repoContext';
 import { useRepo } from '../lib/repoContext';
 import { CodeRefs } from './CodeRef';
 import { Markdown } from './Markdown';
+import { SidePanel } from './SidePanel';
 
 export function Chat({ intent, onIntentConsumed }: { intent: AskIntent | null; onIntentConsumed: () => void }) {
   const { repo } = useRepo();
@@ -63,7 +64,7 @@ export function Chat({ intent, onIntentConsumed }: { intent: AskIntent | null; o
 
   return (
     <div className="chat">
-      <nav className="chat-side">
+      <SidePanel className="chat-side" label="Conversations" current={convs.find((c) => c.id === convId)?.title ?? 'New chat'}>
         <button className="btn sm" style={{ marginBottom: 8, textAlign: 'center' }} onClick={newChat}>
           + New chat
         </button>
@@ -77,7 +78,7 @@ export function Chat({ intent, onIntentConsumed }: { intent: AskIntent | null; o
             No conversations yet.
           </div>
         )}
-      </nav>
+      </SidePanel>
       <div className="chat-main">
         <div className="messages">
           <div className="messages-inner">
@@ -138,7 +139,20 @@ export function Chat({ intent, onIntentConsumed }: { intent: AskIntent | null; o
                 </button>
               </div>
             )}
-            <div className="cat-pills">
+            <select
+              className="input narrow-only cat-select"
+              aria-label="Topic"
+              value={category ?? ''}
+              onChange={(e) => setCategory((e.target.value || null) as Category | null)}
+            >
+              <option value="">Topic: auto-detect</option>
+              {CATEGORIES.map((c) => (
+                <option key={c} value={c}>
+                  Topic: {CATEGORY_META[c].short}
+                </option>
+              ))}
+            </select>
+            <div className="cat-pills wide-only">
               <button type="button" className={!category ? 'active' : ''} onClick={() => setCategory(null)}>
                 Auto-detect
               </button>

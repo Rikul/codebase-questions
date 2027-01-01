@@ -131,7 +131,7 @@ export async function summarizeFiles(
           if (!failed) fromModel.add(s.path);
         }
         done += batch.length;
-        ctx.progress(`Summarized ${done}/${todo.length} key files`, done / todo.length);
+        ctx.progress(`${done} of ${todo.length} files summarized`, done / todo.length);
       }),
     ),
   );

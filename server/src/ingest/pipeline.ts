@@ -3,8 +3,8 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { EventEmitter } from 'node:events';
-import type { Architecture, JobEvent, RepoSummary } from '@cq/shared';
-import { analysisProgress, defaultView, isUploadUrl, UPLOAD_URL_PREFIX } from '@cq/shared';
+import type { Architecture, JobEvent, JobStep, RepoSummary } from '@cq/shared';
+import { analysisProgress, analysisStep, defaultView, isUploadUrl, UPLOAD_URL_PREFIX } from '@cq/shared';
 import { config } from '../config.js';
 import type { DB } from '../db/index.js';
 import { clearAnalysis } from '../db/index.js';
@@ -64,24 +64,26 @@ export function rowToRepo(r: any): RepoSummary {
 
 const newRepoId = (name: string) => `${name.replace(/[^\w.-]+/g, '-').toLowerCase()}-${crypto.randomBytes(3).toString('hex')}`;
 
-export function createRepo(db: DB, input: string): { repoId: string; jobId: string } {
+/** `displayName` is what the user chose to call it; without one it is named after the repository. */
+export function createRepo(db: DB, input: string, displayName?: string): { repoId: string; jobId: string } {
   const parsed = parseRepoUrl(input);
   const repoId = newRepoId(parsed.name);
   const displayUrl = parsed.branch ? `${parsed.url}#${parsed.branch}` : parsed.url;
-  db.prepare('INSERT INTO repos (id, name, url, status) VALUES (?, ?, ?, ?)').run(repoId, parsed.name, displayUrl, 'queued');
-  const jobId = enqueue(db, repoId);
+  db.prepare('INSERT INTO repos (id, name, url, status) VALUES (?, ?, ?, ?)').run(repoId, displayName ?? parsed.name, displayUrl, 'queued');
+  const jobId = enqueue(db, repoId, 'full');
   return { repoId, jobId };
 }
 
 /**
  * Create a repository from an uploaded ZIP or folder: `fill` writes the source tree into the new
- * checkout directory, then analysis is queued. Uploads have no remote; they have history if they included `.git`.
+ * checkout directory, then analysis is queued. It is called `displayName` if given, else a cleaned-up `name`. Uploads have no remote; they have history if they included `.git`.
  */
 export async function createUploadRepo(
   db: DB,
   name: string,
   source: string,
   fill: (dir: string) => Promise<UploadResult>,
+  displayName?: string,
 ): Promise<{ repoId: string; jobId: string; files: number; warnings: string[] }> {
   const clean =
     name
@@ -97,9 +99,14 @@ export async function createUploadRepo(
     fs.rmSync(dir, { recursive: true, force: true });
     throw err;
   }
-  db.prepare('INSERT INTO repos (id, name, url, status) VALUES (?, ?, ?, ?)').run(repoId, clean, `${UPLOAD_URL_PREFIX}${source.slice(0, 200)}`, 'queued');
+  db.prepare('INSERT INTO repos (id, name, url, status) VALUES (?, ?, ?, ?)').run(
+    repoId,
+    displayName ?? clean,
+    `${UPLOAD_URL_PREFIX}${source.slice(0, 200)}`,
+    'queued',
+  );
   log('info', 'upload.extracted', { repoId, files: result.files, mb: Math.round(result.bytes / 1024 / 1024), warningCount: result.warnings.length });
-  return { repoId, jobId: enqueue(db, repoId), files: result.files, warnings: result.warnings };
+  return { repoId, jobId: enqueue(db, repoId, 'full'), files: result.files, warnings: result.warnings };
 }
 
 // ---------- simple sequential job queue ----------
@@ -119,13 +126,14 @@ export function initJobs(db: DB, llm: LLMProvider, embeddings: EmbeddingProvider
   deps = { db, llm, embeddings };
   // Jobs interrupted by a restart are marked failed.
   db.prepare(`UPDATE jobs SET status='failed', error='Interrupted by server restart' WHERE status IN ('queued','running')`).run();
-  db.prepare(`UPDATE repos SET status='ready', error='Background code review interrupted by server restart' WHERE status='enriching'`).run();
+  const interrupted = `coalesce(warnings || char(10), '') || 'Background code review interrupted by server restart'`;
+  db.prepare(`UPDATE repos SET status='ready', error=${interrupted}, warnings=${interrupted} WHERE status='enriching'`).run();
   db.prepare(`UPDATE repos SET status='failed', error='Interrupted by server restart' WHERE status IN ('queued','running')`).run();
 }
 
 export function enqueue(db: DB, repoId: string, mode: AnalysisMode = 'update'): string {
   const jobId = crypto.randomUUID();
-  db.prepare('INSERT INTO jobs (id, repo_id, stage, status) VALUES (?, ?, ?, ?)').run(jobId, repoId, 'queued', 'queued');
+  db.prepare('INSERT INTO jobs (id, repo_id, mode, stage, status) VALUES (?, ?, ?, ?, ?)').run(jobId, repoId, mode, 'queued', 'queued');
   db.prepare(`UPDATE repos SET status='queued', error=NULL, current_job_id=?, updated_at=datetime('now') WHERE id=?`).run(jobId, repoId);
   queue.push({ jobId, repoId, mode });
   void drain();
@@ -145,13 +153,48 @@ async function drain() {
   }
 }
 
-function emitter(db: DB, jobId: string) {
+/** When a job's step started, how long it took once it ended, and what it found (stored in `jobs.steps`). */
+interface StepTime {
+  id: string;
+  startedAt: number;
+  ms: number | null;
+  found?: string;
+}
+
+/** Elapsed times rather than timestamps, so the browser's clock does not matter. */
+const toJobSteps = (steps: StepTime[]): JobStep[] =>
+  steps.map((s) => ({ id: s.id, ms: s.ms ?? Math.max(0, Date.now() - s.startedAt), running: s.ms === null, found: s.found }));
+
+/** The last event of each running job: the row is written less often, so its message can be behind. */
+const latest = new Map<string, JobEvent>();
+
+/** A job's current state, for a client that connects part-way through. */
+export function jobState(db: DB, jobId: string): JobEvent | null {
+  const job = db.prepare('SELECT * FROM jobs WHERE id=?').get(jobId) as any;
+  if (!job) return null;
+  const done = job.status === 'done' || job.status === 'failed';
+  // A step still open on a finished job was cut off by a restart: how long it ran is not known.
+  const steps = toJobSteps(JSON.parse(job.steps)).map((s) => (done && s.running ? { ...s, ms: 0, running: false, interrupted: true } : s));
+  const { stage, message, progress } = latest.get(jobId) ?? (job as JobEvent);
+  return { jobId, mode: job.mode, stage, message, progress, steps, done, error: job.error ?? undefined };
+}
+
+function emitter(db: DB, jobId: string, mode: AnalysisMode) {
+  const steps: StepTime[] = [];
   let last = 0;
   let lastStage = '';
   let stageStarted = Date.now();
-  return (stage: string, message: string, progress: number, extra: Partial<JobEvent> = {}) => {
-    const ev: JobEvent = { jobId, stage, message, progress: Math.max(0, Math.min(1, progress)), ...extra };
+  return (stage: string, message: string, progress: number, extra: Partial<JobEvent> & { found?: string } = {}) => {
+    const { found, ...fields } = extra;
     const now = Date.now();
+    const step = analysisStep(stage);
+    const open = steps.at(-1);
+    if (open?.id !== step) {
+      if (open && open.ms === null) open.ms = now - open.startedAt;
+      if (step) steps.push({ id: step, startedAt: now, ms: null });
+    }
+    if (found && step) steps.at(-1)!.found = found;
+    const ev: JobEvent = { jobId, mode, stage, message, progress: Math.max(0, Math.min(1, progress)), steps: toJobSteps(steps), ...fields };
     if (stage !== lastStage) {
       // A stage only ends in failure when the next event is the job's 'failed' event, so the outcome of
       // `lastStage` is decided by the incoming `stage`.
@@ -160,11 +203,19 @@ function emitter(db: DB, jobId: string) {
       log('info', 'analysis.stage.started', { stage, progress: ev.progress });
       stageStarted = now;
     }
-    if (stage !== lastStage || now - last > 250 || extra.done || extra.error) {
+    if (stage !== lastStage || now - last > 250 || found || extra.done || extra.error) {
       lastStage = stage;
       last = now;
-      db.prepare(`UPDATE jobs SET stage=?, message=?, progress=?, updated_at=datetime('now') WHERE id=?`).run(stage, message, ev.progress, jobId);
+      db.prepare(`UPDATE jobs SET stage=?, message=?, progress=?, steps=?, updated_at=datetime('now') WHERE id=?`).run(
+        stage,
+        message,
+        ev.progress,
+        JSON.stringify(steps),
+        jobId,
+      );
     }
+    if (ev.done) latest.delete(jobId);
+    else latest.set(jobId, ev);
     jobEvents.emit(jobId, ev);
   };
 }
@@ -217,16 +268,44 @@ function logWarning(w: string) {
 }
 
 /** The results can be used; the code review carries on in the background. */
-function markEnriching(db: DB, repoId: string, emit: Emit) {
-  db.prepare("UPDATE repos SET status='enriching', updated_at=datetime('now') WHERE id=?").run(repoId);
+function markEnriching(db: DB, repoId: string, warnings: string[], emit: Emit) {
+  // The warnings so far are stored now, in case a restart interrupts the review.
+  db.prepare("UPDATE repos SET status='enriching', warnings=?, updated_at=datetime('now') WHERE id=?").run(warningNote(warnings), repoId);
   emit('review', 'Results available; reviewing the code in the background', analysisProgress('review'));
 }
 
-function finishJob(db: DB, jobId: string, repoId: string, warnings: string[], started: number, emit: Emit, readyMessage = 'Ready') {
-  db.prepare(`UPDATE repos SET status='ready', error=?, updated_at=datetime('now') WHERE id=?`).run(
-    warnings.length ? warnings.slice(0, 5).join('\n') : null,
-    repoId,
-  );
+const MAX_NOTED_WARNINGS = 50;
+
+/** The warnings as stored in `repos.error` and listed in the UI: one per line, repeats counted ("… (×3)"). */
+export function warningNote(warnings: string[]): string | null {
+  const counts = new Map<string, number>();
+  for (const w of warnings) {
+    const line = w.replace(/\s+/g, ' ').trim();
+    if (line) counts.set(line, (counts.get(line) ?? 0) + 1);
+  }
+  const lines = [...counts].map(([line, n]) => (n > 1 ? `${line} (×${n})` : line));
+  const more = lines.length - MAX_NOTED_WARNINGS;
+  if (more > 0) lines.splice(MAX_NOTED_WARNINGS, more, `${more} more not listed`);
+  return lines.join('\n') || null;
+}
+
+/** Warnings about results a partial update keeps: the insights and the code review. The rest is redone. */
+const ABOUT_KEPT_RESULTS = /^(insights_\w+:|Code review|Background code review)/;
+/** About fetching the code that one time, so never carried over. */
+const ABOUT_THE_FETCH = /^Could not update the existing checkout/;
+
+/** The previous analysis's warnings that still hold, because the results they are about were kept. */
+function keptWarnings(previous: string | null, plan: AnalysisPlan, current: string[]): string[] {
+  if (plan === 'full' || !previous) return [];
+  const now = new Set((warningNote(current) ?? '').split('\n'));
+  return previous.split('\n').filter((w) => !now.has(w) && !ABOUT_THE_FETCH.test(w) && (plan === 'unchanged' || ABOUT_KEPT_RESULTS.test(w)));
+}
+
+function finishJob(db: DB, jobId: string, repoId: string, warnings: string[], plan: AnalysisPlan, started: number, emit: Emit) {
+  const readyMessage = plan === 'unchanged' ? 'Already up to date' : 'Ready';
+  const previous = db.prepare('SELECT warnings FROM repos WHERE id=?').get(repoId) as { warnings: string | null } | undefined;
+  const note = warningNote([...keptWarnings(previous?.warnings ?? null, plan, warnings), ...warnings]);
+  db.prepare(`UPDATE repos SET status='ready', error=?, warnings=?, updated_at=datetime('now') WHERE id=?`).run(note, note, repoId);
   db.prepare(`UPDATE jobs SET status='done', progress=1 WHERE id=?`).run(jobId);
   log('info', 'analysis.job.completed', { durationMs: Date.now() - started, warningCount: warnings.length });
   emit('done', warnings.length ? `${readyMessage} (with ${warnings.length} warning(s))` : readyMessage, 1, { done: true });
@@ -252,10 +331,18 @@ function failJob(db: DB, jobId: string, repoId: string, err: unknown, started: n
   emit('failed', msg, 1, { done: true, error: msg });
 }
 
+function sourceFound(url: string, before: string | null, commit: string | null): string {
+  if (isUploadUrl(url)) return `Using the uploaded files (${url.slice(UPLOAD_URL_PREFIX.length)})`;
+  if (!commit) return 'Downloaded the code';
+  const short = commit.slice(0, 8);
+  if (before === commit) return `Already at the latest commit (${short})`;
+  return before ? `Updated from commit ${before.slice(0, 8)} to ${short}` : `Downloaded commit ${short}`;
+}
+
 async function executeJob(db: DB, llm: LLMProvider, embeddings: EmbeddingProvider | null, jobId: string, repoId: string, mode: AnalysisMode) {
   const started = Date.now();
   log('info', 'analysis.job.started', { provider: llm.name, model: llm.model, mode });
-  const emit = emitter(db, jobId);
+  const emit = emitter(db, jobId, mode);
   const repo = db.prepare('SELECT * FROM repos WHERE id=?').get(repoId) as any;
   if (!repo) return;
   db.prepare(`UPDATE jobs SET status='running' WHERE id=?`).run(jobId);
@@ -266,25 +353,27 @@ async function executeJob(db: DB, llm: LLMProvider, embeddings: EmbeddingProvide
     const previousCommit: string | null = repo.commit_sha ?? null;
     const { dir, commit, history } = await fetchSource(repo, repoId, emit, warnings);
     db.prepare('UPDATE repos SET commit_sha=?, has_source=1 WHERE id=?').run(commit, repoId);
+    const got = sourceFound(repo.url, previousCommit, commit);
+    emit('clone', got, analysisProgress('clone', 1), { found: got });
     const result = await analyzeDirectory(
       db,
       llm,
       embeddings,
       repoId,
       dir,
-      (stage, msg, p) => emit(stage, msg, p),
+      (stage, msg, p, found) => emit(stage, msg, p, { found }),
       (w) => {
         warnings.push(w);
         logWarning(w);
       },
       history,
-      () => markEnriching(db, repoId, emit),
+      () => markEnriching(db, repoId, warnings, emit),
       (r) => {
         review = r;
       },
       { mode, sameCommit: commit === previousCommit },
     );
-    const finish = () => finishJob(db, jobId, repoId, warnings, started, emit, result.plan === 'unchanged' ? 'Already up to date' : 'Ready');
+    const finish = () => finishJob(db, jobId, repoId, warnings, result.plan, started, emit);
     // The background review runs outside the job queue, so other repositories are not held up.
     // The repo stays 'enriching' (re-analysis is refused) until it finishes.
     const pending = review as Promise<void> | null; // assigned by the callback above
@@ -314,7 +403,14 @@ export async function settleAfterReview(review: Promise<void>, finish: () => voi
 
 const SKIP_LABEL: Record<SkipReason, string> = { snapshot: 'test snapshots', translation: 'translations', generated: 'generated', data: 'data files' };
 
-type Progress = (stage: string, message: string, fraction?: number) => void;
+/** `found`: what the step found or did, shown under it once it is done. */
+type Progress = (stage: string, message: string, fraction?: number, found?: string) => void;
+
+/** Report what a step found; it is also the step's last message. */
+const reportFound = (progress: Progress, stage: string, found: string, fraction = 1) => progress(stage, found, fraction, found);
+
+/** "1 file", "1,204 files" */
+const plural = (n: number, noun: string) => `${n.toLocaleString('en')} ${noun}${n === 1 ? '' : 's'}`;
 type Warn = (message: string) => void;
 
 /** Everything read from the checkout before anything is stored. */
@@ -389,6 +485,12 @@ async function parseRepo(files: ScannedFile[], progress: Progress, warn: Warn): 
     if (/failed/.test(n)) warn(n);
   }
   log('info', 'analysis.refs', { refs: refs.length, parsed: code.facts.size, byConfidence: countBy(refs.map((r) => r.confidence)) });
+  const all = [...facts.values()];
+  const routes = all.reduce((n, f) => n + f.routes.length, 0);
+  // Inline route handlers are stored as symbols too; they are counted as routes.
+  const definitions = all.reduce((n, f) => n + f.symbols.filter((s) => s.kind !== 'route').length, 0);
+  const links = graph.edges.length;
+  reportFound(progress, 'parse', `Found ${plural(definitions, 'definition')}, ${plural(links, 'import')} between files and ${plural(routes, 'route')}`);
   return { files, facts, deps, graph, refs };
 }
 
@@ -419,21 +521,21 @@ function buildRepoContext(repoName: string, parsed: ParsedRepo, llm: LLMProvider
 
 /** Built-in patterns plus any configured external tools (semgrep, gitleaks, ...), and the refactoring scores. */
 async function runStaticStage(dir: string, ctx: RepoContext, progress: Progress, warn: Warn) {
-  progress('static', 'Running static analysis', 0);
+  progress('static', 'Checking for risky code', 0);
+  let scoring = true;
   const [staticResult, refactor] = await Promise.all([
-    runStaticAnalysis(dir, ctx.files, ctx.facts, config.staticAnalysis, warn, (m, f) => progress('static', m, f)),
-    runRefactorAnalysis(dir, config.staticAnalysis, (p) => Boolean(ctx.facts.get(p)?.isTest)),
+    runStaticAnalysis(dir, ctx.files, ctx.facts, config.staticAnalysis, warn, (m, f) => progress('static', m, f)).then((r) => {
+      if (scoring) progress('static', 'Scoring code health', 1);
+      return r;
+    }),
+    runRefactorAnalysis(dir, config.staticAnalysis, (p) => Boolean(ctx.facts.get(p)?.isTest)).finally(() => (scoring = false)),
   ]);
   const refactorProblem = refactorWarning(refactor, config.staticAnalysis.tools);
   if (refactorProblem) warn(refactorProblem);
   ctx.staticFindings = staticResult.findings;
-  const ranTools = staticResult.runs.filter((r) => r.status === 'ran' && r.tool !== 'patterns').map((r) => r.tool);
   log('info', 'analysis.static', { findings: staticResult.findings.length, runs: staticResult.runs.map((r) => `${r.tool}:${r.status}`) });
-  progress(
-    'static',
-    `${staticResult.findings.length} static finding(s)${ranTools.length ? ` from patterns, ${ranTools.join(', ')}` : ' from built-in patterns'}`,
-    1,
-  );
+  const ran = staticResult.runs.filter((r) => r.status === 'ran').map((r) => (r.tool === 'patterns' ? 'built-in patterns' : r.tool));
+  reportFound(progress, 'static', `Found ${plural(staticResult.findings.length, 'issue')} (${ran.join(', ')})`);
   return { staticResult, refactor };
 }
 
@@ -590,27 +692,29 @@ function storeIndex(db: DB, repoId: string, parsed: ParsedRepo, fileToModule: Ma
   return stats;
 }
 
+/** `meaning`: the files can be searched by meaning (embeddings) as well as by keyword. */
+function indexedText(stats: IndexStats, fileCount: number, meaning: boolean): string {
+  const left = [...stats.skipped.values()].reduce((a, b) => a + b, 0);
+  const why = [...stats.skipped].map(([r, n]) => `${n} ${SKIP_LABEL[r]}`).join(', ');
+  return `Indexed ${plural(fileCount - left, 'file')} for search${meaning ? ' by keyword and meaning' : ''}${left ? `; left out ${left} (${why})` : ''}`;
+}
+
 function reportIndexed(stats: IndexStats, fileCount: number, willEmbed: boolean, progress: Progress) {
-  const { skipped } = stats;
-  const skippedTotal = [...skipped.values()].reduce((a, b) => a + b, 0);
   log('info', 'analysis.index', {
     files: fileCount,
     keywordOnly: stats.keywordOnly,
-    skipped: Object.fromEntries(skipped),
+    skipped: Object.fromEntries(stats.skipped),
     reusedVectors: stats.reusedVectors,
     toEmbed: willEmbed ? stats.toEmbed.length : 0,
   });
-  progress(
-    'index',
-    `Indexed ${fileCount - skippedTotal} files${skippedTotal ? `; left out ${skippedTotal} (${[...skipped].map(([r, n]) => `${n} ${SKIP_LABEL[r]}`).join(', ')})` : ''}`,
-    0.5,
-  );
+  // Everything may be embedded already, from the previous analysis.
+  reportFound(progress, 'index', indexedText(stats, fileCount, !stats.toEmbed.length && stats.reusedVectors > 0), 0.5);
 }
 
 /** Embed the new or changed chunks in batches. A failure leaves keyword search only. */
-async function embedChunks(db: DB, embeddings: EmbeddingProvider, model: string | null, stats: IndexStats, progress: Progress, warn: Warn) {
+async function embedChunks(db: DB, embeddings: EmbeddingProvider, model: string | null, stats: IndexStats, fileCount: number, progress: Progress, warn: Warn) {
   const { toEmbed, reusedVectors } = stats;
-  progress('embed', `Embedding ${toEmbed.length} new or changed chunks${reusedVectors ? ` (${reusedVectors} reused)` : ''}`, 0.5);
+  progress('embed', `Preparing search by meaning: 0 of ${toEmbed.length} passages${reusedVectors ? ` (${reusedVectors} reused)` : ''}`, 0.5);
   try {
     const upd = db.prepare('UPDATE chunks SET embedding=?, embedding_model=? WHERE id=?');
     for (let i = 0; i < toEmbed.length; i += 256) {
@@ -619,10 +723,11 @@ async function embedChunks(db: DB, embeddings: EmbeddingProvider, model: string 
       db.transaction(() => slice.forEach((c, j) => upd.run(Buffer.from(vecs[j].buffer), model, c.id)))();
       progress(
         'embed',
-        `Embedded ${Math.min(i + 256, toEmbed.length)}/${toEmbed.length} chunks`,
+        `Preparing search by meaning: ${Math.min(i + 256, toEmbed.length)} of ${toEmbed.length} passages`,
         0.5 + 0.5 * (Math.min(i + 256, toEmbed.length) / toEmbed.length),
       );
     }
+    reportFound(progress, 'embed', indexedText(stats, fileCount, true));
   } catch (err) {
     log('warn', 'analysis.embeddings.failed', errorDetails(err));
     warn(`Embeddings failed (${(err as Error).message}); keyword search only`);
@@ -630,14 +735,15 @@ async function embedChunks(db: DB, embeddings: EmbeddingProvider, model: string 
 }
 
 async function indexHistoryStage(db: DB, repoId: string, dir: string, history: HistoryInfo, commitTypes: Map<string, string>, progress: Progress, warn: Warn) {
-  progress('history', 'Indexing git history', 0);
+  progress('history', 'Reading commits', 0);
   try {
     const { commits } = await indexHistory(db, repoId, dir, history, config.ingest.historyIndexCommits, commitTypes);
     storeFileHistorySummaries(db, repoId);
-    progress('history', `Indexed ${commits} commits`, 1);
+    reportFound(progress, 'history', `Read ${plural(commits, 'commit')}`);
   } catch (err) {
     log('warn', 'analysis.history.failed', errorDetails(err));
     warn(`History indexing failed: ${(err as Error).message}`);
+    reportFound(progress, 'history', 'The git history could not be read');
   }
 }
 
@@ -659,6 +765,14 @@ async function summarizeStage(db: DB, repoId: string, ctx: RepoContext, previous
       updSummary.run(s, fromModel.has(f.path) ? f.hash : null, repoId, f.path);
     }
   })();
+  const reused = ctx.files.filter((f) => fromModel.has(f.path) && previous.summaries.get(f.path)?.hash === f.hash).length;
+  reportFound(
+    progress,
+    'summarize',
+    fromModel.size
+      ? `Summarized ${plural(fromModel.size, 'key file')} with the AI model${reused ? ` (${reused.toLocaleString('en')} unchanged, reused)` : ''}`
+      : `Summarized ${plural(ctx.files.length, 'file')} from the code structure, without an AI model`,
+  );
 }
 
 /** The static diagram with readable labels, then the insights and suggested questions; saves all of it. */
@@ -675,7 +789,7 @@ async function architectureStage(
   // The diagram itself is static and always rebuilt; a partial update keeps the labels it already has.
   const { architecture: staticArch, owner: fileComp } = staticArchitecture(ctx);
   // Readable labels for the static components (names and structure stay as found in the code).
-  progress('insights', 'Naming diagram components', 0);
+  progress('insights', 'Naming the main parts of the code', 0);
   ctx.progress = (m) => progress('insights', m, 0);
   const arch = await annotateComponents(ctx, staticArch, config.llm.concurrency, partial ? previous.labels : undefined);
 
@@ -686,19 +800,21 @@ async function architectureStage(
     const present = new Set(ctx.files.map((f) => f.path));
     insights = previous.insights.map((i) => ({ ...i, refs: (i.refs as { path?: string }[]).filter((r) => r.path && present.has(r.path)) }));
     questions = previous.questions;
-    progress('insights', `Kept the previous insights (${plan.changed.length} file(s) changed)`, 1);
+    reportFound(progress, 'insights', `Kept the previous ${plural(insights.length, 'insight')} and ${plural(questions.length, 'suggested question')}`);
   } else {
-    progress('insights', 'Writing architecture, onboarding, security and API insights', 0);
+    progress('insights', 'Writing onboarding, security, API and other insights', 0);
     ctx.progress = (m, p) => progress('insights', m, p);
     ({ insights, questions } = await analyzeInsights(ctx, defaultView(arch)));
+    reportFound(progress, 'insights', `Wrote ${plural(insights.length, 'insight')} and ${plural(questions.length, 'suggested question')}`);
   }
 
-  progress('store', 'Saving insights and architecture diagram', 0);
+  progress('store', 'Saving', 0);
   saveAnalysis(db, repoId, arch, insights, questions);
   const updMeta = db.prepare(`UPDATE files SET meta=json_set(coalesce(meta,'{}'), '$.component', ?) WHERE repo_id=? AND path=?`);
   db.transaction(() => {
     for (const [p, c] of fileComp) updMeta.run(c, repoId, p);
   })();
+  reportFound(progress, 'store', `Saved, with a map of ${plural(arch.components.length, 'component')} and ${plural(arch.connections.length, 'connection')}`);
   return arch;
 }
 
@@ -741,7 +857,7 @@ async function indexStage(db: DB, repoId: string, dir: string, inputs: IndexInpu
   saveStaticFindings(db, repoId, staticResult.findings, staticResult.runs);
   saveRefactorReport(db, repoId, refactor);
   reportIndexed(stats, parsed.files.length, Boolean(embeddings), progress);
-  if (embeddings && stats.toEmbed.length) await embedChunks(db, embeddings, previous.embeddingModel, stats, progress, warn);
+  if (embeddings && stats.toEmbed.length) await embedChunks(db, embeddings, previous.embeddingModel, stats, parsed.files.length, progress, warn);
   if (history) await indexHistoryStage(db, repoId, dir, history, previous.commitTypes, progress, warn);
   return previous;
 }
@@ -753,7 +869,7 @@ export async function analyzeDirectory(
   embeddings: EmbeddingProvider | null,
   repoId: string,
   dir: string,
-  reportProgress: (stage: string, message: string, fraction: number) => void,
+  reportProgress: (stage: string, message: string, fraction: number, found?: string) => void,
   warn: Warn = () => undefined,
   history: HistoryInfo | null = null,
   onResultsReady: () => void = () => undefined,
@@ -768,15 +884,20 @@ export async function analyzeDirectory(
    */
   opts: { mode?: AnalysisMode; sameCommit?: boolean } = {},
 ): Promise<{ architecture: Architecture | null; plan: AnalysisPlan; changed: string[] }> {
-  const progress: Progress = (stage, message, fraction = 0) => reportProgress(stage, message, analysisProgress(stage, fraction));
+  const progress: Progress = (stage, message, fraction = 0, found) => reportProgress(stage, message, analysisProgress(stage, fraction), found);
   const repo = db.prepare('SELECT name FROM repos WHERE id=?').get(repoId) as { name: string };
   const files = scanStage(dir, progress);
   const plan = planAnalysis(db, repoId, files, { mode: opts.mode ?? 'full', sameCommit: opts.sameCommit ?? false });
   log('info', 'analysis.plan', { plan: plan.plan, changed: plan.changed.length });
   if (plan.plan === 'unchanged') {
-    progress('scan', 'No files changed since the last analysis; nothing to redo', 1);
+    reportFound(progress, 'scan', 'No files changed since the last analysis; nothing to redo');
     return { architecture: null, ...plan };
   }
+  reportFound(
+    progress,
+    'scan',
+    `Found ${plural(files.length, 'file')} to analyze${plan.changed.length ? ` (${plan.changed.length.toLocaleString('en')} changed)` : ''}`,
+  );
   if (opts.mode === 'update')
     progress(
       'scan',

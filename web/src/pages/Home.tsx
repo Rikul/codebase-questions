@@ -1,35 +1,76 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import type { RepoSummary } from '@cq/shared';
+import { AddProject } from '../components/AddProject';
+import { SyncIcon } from '../components/AppControls';
+import { RenameForm } from '../components/RenameForm';
+import { RepoStatus } from '../components/RepoStatus';
 import { api, post } from '../lib/api';
 import { sourceLabel, timeAgo } from '../lib/format';
-import { folderFiles, uploadSource } from '../lib/upload';
 import { useJobProgress } from '../lib/useJobProgress';
 
-function RepoRow({ repo, onChange }: { repo: RepoSummary; onChange: () => void }) {
+function RepoRow({ repo, onChange }: { repo: RepoSummary; onChange: () => Promise<void> }) {
   const active = repo.status === 'running' || repo.status === 'queued' || repo.status === 'enriching';
   const analyzing = repo.status === 'running' || repo.status === 'enriching';
-  const ev = useJobProgress(active ? repo.currentJobId : null, onChange);
+  const [renaming, setRenaming] = useState(false);
+  // The Pull latest started from this row: followed to its end, so the row can say how it went.
+  const [pull, setPull] = useState<{ jobId?: string; error?: string } | null>(null);
+  const pulledHere = Boolean(pull?.jobId) && pull?.jobId === repo.currentJobId;
+  // The pull's own job is followed from the start: the list may not show it yet, or fail to refresh.
+  const ev = useJobProgress(active ? repo.currentJobId : (pull?.jobId ?? null), onChange);
+  const pullDone = Boolean(pull?.jobId) && ev?.jobId === pull?.jobId && Boolean(ev?.done);
+  const pulling = pull !== null && !pull.error && !pullDone;
+  const working = active || pulling;
+  const pullLatest = async () => {
+    setPull({});
+    try {
+      setPull(await post<{ jobId: string }>(`/repos/${repo.id}/reanalyze`, { mode: 'update' }));
+    } catch (e) {
+      setPull({ error: (e as Error).message });
+    }
+    await onChange();
+  };
   return (
     <div className="card repo-item">
       <div className="grow">
-        <div className="row">
-          <Link to={`/repo/${repo.id}`} className="name">
-            {repo.name}
-          </Link>
-          <span className={`status ${repo.status}`}>{repo.status}</span>
-        </div>
+        {renaming ? (
+          <RenameForm
+            repo={repo}
+            onDone={async (renamed) => {
+              // Refresh first, so the old name does not flash back.
+              if (renamed) await onChange();
+              setRenaming(false);
+            }}
+          />
+        ) : (
+          <div className="row">
+            <Link to={`/repo/${repo.id}`} className="name">
+              {repo.name}
+            </Link>
+            <RepoStatus repo={repo} />
+          </div>
+        )}
         <div className="muted small" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
           {sourceLabel(repo.url)} · {repo.fileCount} files{repo.commit ? ` · ${repo.commit.slice(0, 8)}` : ''} · {timeAgo(repo.updatedAt)}
         </div>
-        {active && (
+        {working && (
           <div style={{ marginTop: 8 }}>
             <div className="progress">
               <div style={{ width: `${Math.round((ev?.progress ?? 0) * 100)}%` }} />
             </div>
             <div className="muted small" style={{ marginTop: 4 }}>
-              {ev?.message ?? 'Queued'}
+              {ev?.message || 'Queued'}
             </div>
+          </div>
+        )}
+        {pulledHere && pullDone && !active && ev && !ev.error && (
+          <div className="small" role="status" style={{ color: 'var(--ok)', marginTop: 4 }}>
+            {ev.message.startsWith('Already up to date') ? 'Already up to date' : 'Updated to the latest code'}
+          </div>
+        )}
+        {pull?.error && (
+          <div className="small" role="alert" style={{ color: 'var(--danger)', marginTop: 4 }}>
+            {pull.error}
           </div>
         )}
         {repo.status === 'failed' && repo.error && (
@@ -38,58 +79,46 @@ function RepoRow({ repo, onChange }: { repo: RepoSummary; onChange: () => void }
           </div>
         )}
       </div>
-      <Link className="btn sm" to={`/repo/${repo.id}`}>
-        Open
-      </Link>
-      <button
-        className="btn sm ghost danger"
-        disabled={analyzing}
-        title={analyzing ? 'Available once the current analysis finishes' : undefined}
-        onClick={async () => {
-          if (!confirm(`Delete ${repo.name} and its knowledge base?`)) return;
-          await api(`/repos/${repo.id}`, { method: 'DELETE' }).catch((e) => alert((e as Error).message));
-          onChange();
-        }}
-      >
-        Delete
-      </button>
+      {!renaming && (
+        <div className="row">
+          <Link className="btn sm" to={`/repo/${repo.id}`}>
+            Open
+          </Link>
+          {repo.url.startsWith('https://') && (
+            <button
+              className="btn sm ghost"
+              disabled={working}
+              title={working ? 'Available once the current analysis finishes' : 'Fetch the latest commits and redo only what changed'}
+              onClick={pullLatest}
+            >
+              <SyncIcon /> Pull latest
+            </button>
+          )}
+          <button className="btn sm ghost" onClick={() => setRenaming(true)}>
+            Rename
+          </button>
+          <button
+            className="btn sm ghost danger"
+            disabled={analyzing}
+            title={analyzing ? 'Available once the current analysis finishes' : undefined}
+            onClick={async () => {
+              if (!confirm(`Delete ${repo.name} and its knowledge base?`)) return;
+              await api(`/repos/${repo.id}`, { method: 'DELETE' }).catch((e) => alert((e as Error).message));
+              onChange();
+            }}
+          >
+            Delete
+          </button>
+        </div>
+      )}
     </div>
   );
 }
 
 export function Home() {
-  const nav = useNavigate();
   const [repos, setRepos] = useState<RepoSummary[] | null>(null);
-  const [url, setUrl] = useState('');
   const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
   const [cfg, setCfg] = useState<{ provider: string; model: string; embeddings: string | null; maxUploadMb: number } | null>(null);
-  const fileRef = useRef<HTMLInputElement>(null);
-  const zipRef = useRef<HTMLInputElement>(null);
-  const dirRef = useRef<HTMLInputElement>(null);
-  const [uploading, setUploading] = useState<number | null>(null);
-  // React has no typed prop for folder pickers.
-  useEffect(() => {
-    dirRef.current?.setAttribute('webkitdirectory', '');
-  }, []);
-
-  const startUpload = async (fd: FormData, bytes: number) => {
-    setError(null);
-    if (cfg && bytes > cfg.maxUploadMb * 1024 * 1024) {
-      setError(`That is ${(bytes / 1024 / 1024).toFixed(0)} MB, over the upload limit of ${cfg.maxUploadMb} MB (MAX_UPLOAD_MB).`);
-      return;
-    }
-    setUploading(0);
-    try {
-      const r = await uploadSource(fd, setUploading);
-      nav(`/repo/${r.repoId}`);
-    } catch (err) {
-      setError((err as Error).message);
-    } finally {
-      setUploading(null);
-    }
-  };
-
   const listed = useRef(false);
   const load = () =>
     api<RepoSummary[]>('/repos')
@@ -117,126 +146,7 @@ export function Home() {
           explore and ask questions about.
         </p>
       </section>
-      <div className="card add-card">
-        <form
-          className="add-form"
-          onSubmit={async (e) => {
-            e.preventDefault();
-            setBusy(true);
-            setError(null);
-            try {
-              const r = await post<{ repoId: string }>('/repos', { url });
-              setUrl('');
-              nav(`/repo/${r.repoId}`);
-            } catch (err) {
-              setError((err as Error).message);
-            } finally {
-              setBusy(false);
-            }
-          }}
-        >
-          <input
-            className="input grow"
-            placeholder="https://github.com/owner/repo  (or owner/repo, optional #branch)"
-            value={url}
-            onChange={(e) => setUrl(e.target.value)}
-            aria-label="Repository URL"
-          />
-          <button className="btn primary" disabled={!url.trim() || busy || uploading !== null} style={{ height: 38 }}>
-            {busy ? <span className="spinner" /> : 'Analyze'}
-          </button>
-        </form>
-        <div className="add-alt small">
-          {uploading !== null ? (
-            <>
-              <span className="spinner" />
-              <span className="muted">{uploading < 1 ? `Uploading ${Math.round(uploading * 100)}%` : 'Extracting files…'}</span>
-              <div className="progress grow">
-                <div style={{ width: `${Math.round(uploading * 100)}%` }} />
-              </div>
-            </>
-          ) : (
-            <>
-              <span className="muted">No Git URL?</span>
-              <button
-                type="button"
-                className="btn sm"
-                onClick={() => zipRef.current?.click()}
-                title="Upload the project as a .zip archive (a GitHub 'Download ZIP' works)"
-              >
-                Upload ZIP
-              </button>
-              <button
-                type="button"
-                className="btn sm"
-                onClick={() => dirRef.current?.click()}
-                title="Upload a project folder from your computer; node_modules, build output and .gitignored files are left out"
-              >
-                Upload folder
-              </button>
-              <span className="muted">
-                · include the <code>.git</code> folder for history{cfg ? `; up to ${cfg.maxUploadMb} MB` : ''}
-              </span>
-              <span className="grow" />
-              <button type="button" className="btn sm ghost" onClick={() => fileRef.current?.click()} title="Import a project exported as JSON">
-                Import JSON
-              </button>
-            </>
-          )}
-        </div>
-        <input
-          ref={zipRef}
-          type="file"
-          accept=".zip,application/zip,application/x-zip-compressed"
-          hidden
-          onChange={(e) => {
-            const f = e.target.files?.[0];
-            e.target.value = '';
-            if (!f) return;
-            const fd = new FormData();
-            fd.append('file', f);
-            void startUpload(fd, f.size);
-          }}
-        />
-        <input
-          ref={dirRef}
-          type="file"
-          multiple
-          hidden
-          onChange={async (e) => {
-            const list = e.target.files;
-            if (!list?.length) return;
-            const { files, paths } = await folderFiles(list);
-            e.target.value = '';
-            if (!files.length) return setError('That folder has no source files to analyze.');
-            const fd = new FormData();
-            fd.append('paths', JSON.stringify(paths));
-            for (const f of files) fd.append('files', f, f.name);
-            void startUpload(
-              fd,
-              files.reduce((n, f) => n + f.size, 0),
-            );
-          }}
-        />
-        <input
-          ref={fileRef}
-          type="file"
-          accept=".json,application/json"
-          hidden
-          onChange={async (e) => {
-            const f = e.target.files?.[0];
-            e.target.value = '';
-            if (!f) return;
-            const fd = new FormData();
-            fd.append('file', f);
-            setError(null);
-            const res = await fetch('/api/repos/import', { method: 'POST', body: fd });
-            const body = await res.json();
-            if (!res.ok) setError(body.error ?? 'Import failed');
-            else nav(`/repo/${body.repoId}`);
-          }}
-        />
-      </div>
+      <AddProject maxUploadMb={cfg?.maxUploadMb ?? null} />
       {error && (
         <div className="error-box" style={{ marginTop: 10 }}>
           {error}

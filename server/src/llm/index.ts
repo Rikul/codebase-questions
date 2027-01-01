@@ -32,6 +32,24 @@ export function createEmbeddings(): EmbeddingProvider | null {
   return null;
 }
 
+/**
+ * An API error's own message. The Anthropic SDK puts the whole response body in `message`, with an id that
+ * is different for every request: without it, the same problem reads the same each time and can be counted.
+ */
+function apiErrorMessage(message: string): string {
+  const body = /^(\d{3} )?(\{.*\})$/s.exec(message.trim());
+  if (body) {
+    try {
+      const parsed = JSON.parse(body[2]);
+      const own = parsed?.error?.message ?? parsed?.message;
+      if (typeof own === 'string' && own) message = `${body[1] ?? ''}${own}`;
+    } catch {
+      /* not JSON after all */
+    }
+  }
+  return message.replace(/\breq_\w+/g, 'req_…');
+}
+
 /** Keep validation failures readable without including model response contents. */
 export function modelErrorMessage(err: unknown): string {
   if (err instanceof ZodError) {
@@ -42,7 +60,7 @@ export function modelErrorMessage(err: unknown): string {
     const more = err.issues.length > 3 ? `; +${err.issues.length - 3} more issue(s)` : '';
     return `response validation failed: ${issues.join('; ')}${more}`;
   }
-  return (err instanceof Error ? err.message : String(err)).replace(/\s+/g, ' ');
+  return apiErrorMessage(err instanceof Error ? err.message : String(err)).replace(/\s+/g, ' ');
 }
 
 /** Structured call that falls back to the heuristic if the model call fails or returns invalid data. */

@@ -60,7 +60,7 @@ export function RepositoryView() {
               <h2 style={{ fontSize: 22, letterSpacing: '-0.01em' }}>{repo.name}</h2>
             </div>
             <button className="btn primary" onClick={() => askAbout({ category: 'repository' })}>
-              Ask a repository question
+              Ask<span className="wide-only">a repository question</span>
             </button>
           </div>
 

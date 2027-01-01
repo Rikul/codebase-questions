@@ -8,7 +8,7 @@ import tseslint from 'typescript-eslint';
 
 export default tseslint.config(
   {
-    ignores: ['**/dist/', '**/node_modules/', 'data/', 'server/test/fixtures/', 'coverage/', '.claude/', '.repowise/'],
+    ignores: ['**/dist/', '**/node_modules/', 'data/', 'server/data/', 'server/test/fixtures/', 'coverage/', '.claude/', '.repowise/'],
   },
   js.configs.recommended,
   ...tseslint.configs.recommended,

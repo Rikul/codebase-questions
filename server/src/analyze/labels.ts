@@ -84,7 +84,7 @@ export async function annotateComponents(
           if (byId.has(r.id) && label) found.set(r.id, { label, summary: r.summary.replace(/\s+/g, ' ').trim().slice(0, 300) });
         }
         done += ids.length;
-        ctx.progress(`Named ${done}/${targets.length} components`, done / targets.length);
+        ctx.progress(`Naming the main parts of the code: ${done} of ${targets.length}`, done / targets.length);
       }),
     ),
   );

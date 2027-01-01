@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, useSyncExternalStore } from 'react';
 import type { RefactorFile } from '@cq/shared';
 
 export const GRADE_COLORS: Record<string, string> = {
@@ -9,8 +9,14 @@ export const GRADE_COLORS: Record<string, string> = {
   F: 'var(--sev-critical)',
 };
 
-const W = 1100;
-const H = 700;
+/** The drawing's size; phones get a smaller one, so it fits without shrinking its text and dots. */
+const WIDE = { W: 1100, H: 700 };
+const NARROW = { W: 360, H: 440 };
+const phone = window.matchMedia('(max-width: 640px)');
+const onPhoneChange = (changed: () => void) => {
+  phone.addEventListener('change', changed);
+  return () => phone.removeEventListener('change', changed);
+};
 const L = 52;
 const R = 16;
 const T = 16;
@@ -20,7 +26,7 @@ const RMAX = 10;
 /** How far a dot may be moved sideways to get out from under another. */
 const NUDGE = 45;
 /** Where each file's dot goes. */
-function layout(files: RefactorFile[]) {
+function layout(files: RefactorFile[], { W, H }: typeof WIDE) {
   const maxChurn = Math.max(1, ...files.map((f) => f.churn ?? 0));
   const maxSloc = Math.max(1, ...files.map((f) => f.sloc));
   const x = (churn: number) => L + RMAX + (W - L - R - 2 * RMAX) * Math.sqrt(churn / maxChurn);
@@ -65,7 +71,9 @@ function tipPosition(px: number, py: number) {
 export function HotspotChart({ files, onPick }: { files: RefactorFile[]; onPick: (f: RefactorFile) => void }) {
   const [hover, setHover] = useState<{ file: RefactorFile; x: number; y: number } | null>(null);
   // Hovering must not lay the dots out again.
-  const { points, x, y, ticks } = useMemo(() => layout(files), [files]);
+  const size = useSyncExternalStore(onPhoneChange, () => phone.matches) ? NARROW : WIDE;
+  const { W, H } = size;
+  const { points, x, y, ticks } = useMemo(() => layout(files, size), [files, size]);
   const hovered = points.find((p) => p.f === hover?.file);
   // The dot under the pointer, then any it still touches: a crowded spot lists them all.
   const here = hovered

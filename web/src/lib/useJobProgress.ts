@@ -3,8 +3,11 @@ import type { JobEvent } from '@cq/shared';
 
 const RECONNECT_MS = 3000;
 
+/** `receivedAt` lets a running step's time keep counting between events. */
+export type LiveJobEvent = JobEvent & { receivedAt: number };
+
 export function useJobProgress(jobId: string | null, onDone?: () => void) {
-  const [ev, setEv] = useState<JobEvent | null>(null);
+  const [ev, setEv] = useState<LiveJobEvent | null>(null);
   const done = useRef(onDone);
   done.current = onDone;
   useEffect(() => {
@@ -17,7 +20,7 @@ export function useJobProgress(jobId: string | null, onDone?: () => void) {
       es = new EventSource(`/api/jobs/${jobId}/events`);
       es.onmessage = (m) => {
         const e = JSON.parse(m.data) as JobEvent;
-        setEv(e);
+        setEv({ ...e, receivedAt: Date.now() });
         // Results become readable when the job enters the background code-review stage; refresh once.
         const entered = e.stage !== stage;
         stage = e.stage;

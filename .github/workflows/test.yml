@@ -31,6 +31,4 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      # Snapshots expect UTC dates as git 2.45+ prints them, so show the version in the log.
-      - run: git --version
       - run: npm test

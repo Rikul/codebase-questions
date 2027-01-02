@@ -135,7 +135,7 @@ npm run format     # Prettier; npm run format:check verifies
 npm run build && npm start
 ```
 
-Only Docker Compose reads `.env`. To use it here, export it first:
+Only Docker Compose reads `.env`. To use it here, load it into your shell first (quote any value that has spaces or characters such as `&` or `$`):
 
 ```bash
 set -a; . ./.env; set +a

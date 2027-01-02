@@ -179,7 +179,7 @@ export function ReviewView({ path }: { path: string | null }) {
         ))}
         {!files.length && !path && (
           <div className="muted small" style={{ padding: 8 }}>
-            Click <b>Review</b> on a file in the Files tab to review it here.
+            Click <b>Review</b> on a file in the Code tab to review it here.
           </div>
         )}
       </SidePanel>

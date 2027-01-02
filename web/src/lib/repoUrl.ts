@@ -13,7 +13,8 @@ export const TABS = [
   { id: 'review', label: '✓ Review' },
   { id: 'static', label: '⚑ Static Analysis' },
   { id: 'refactor', label: '♻ Refactoring' },
-  { id: 'files', label: '▤ Files' },
+  // 'files' keeps old links working; the tab holds the file explorer, symbols and search.
+  { id: 'files', label: '▤ Code' },
 ] as const;
 export type TabId = (typeof TABS)[number]['id'];
 
@@ -31,6 +32,35 @@ export const DETAILS = [
 export type DetailId = (typeof DETAILS)[number]['id'];
 
 const FILE_KEYS = ['path', 'lines', 'sym', 'symLine', 'at'] as const;
+
+/** Pages of the Code tab. */
+export const CODE_VIEWS = [
+  { id: 'files', label: 'Files' },
+  { id: 'symbols', label: 'Symbols' },
+  { id: 'search', label: 'Search' },
+] as const;
+export type CodeViewId = (typeof CODE_VIEWS)[number]['id'];
+
+/** URL keys of the Symbols and Search pages (their filters), so Back returns to the same list. */
+export type BrowseKey =
+  | 'sg'
+  | 'sdir'
+  | 'sq'
+  | 'ssort'
+  | 'sexp'
+  | 'stests'
+  | 'sunused'
+  | 'ssel'
+  | 'sname'
+  | 'q'
+  | 'mode'
+  | 'case'
+  | 'word'
+  | 'regex'
+  | 'qdir'
+  | 'qtests'
+  | 'qgen'
+  | 'show';
 
 /** Go to a tab, optionally narrowed to a path kept under `key`. */
 function focusTab(p: URLSearchParams, tab: TabId, key: string, path?: string | null) {
@@ -63,6 +93,7 @@ export function useRepoUrl() {
         // A link to lines of the open file (a citation) keeps the symbol being explained.
         const keepSymbol = !t.symbol && t.startLine && p.get('tab') === 'files' && p.get('path') === t.path;
         p.set('tab', 'files');
+        p.delete('view');
         p.set('path', t.path);
         const put = (k: string, v: string | undefined) => (v ? p.set(k, v) : p.delete(k));
         put('lines', t.startLine ? (t.endLine && t.endLine !== t.startLine ? `${t.startLine}-${t.endLine}` : String(t.startLine)) : undefined);
@@ -106,12 +137,34 @@ export function useRepoUrl() {
     (path: string) => {
       const p = new URLSearchParams(params);
       FILE_KEYS.forEach((k) => p.delete(k));
+      p.delete('view');
       p.set('tab', 'files');
       if (path) p.set('path', path);
       return `?${p}`;
     },
     [params],
   );
+
+  const codeView: CodeViewId = CODE_VIEWS.find((v) => v.id === params.get('view'))?.id ?? 'files';
+  /**
+   * Open a page of the Code tab, changing some of its URL keys (null removes one). A new history
+   * entry, unless `replace` (typing in a filter should not add one per key).
+   */
+  const openCodeView = useCallback(
+    (view: CodeViewId, patch: Partial<Record<BrowseKey, string | null>> = {}, opts?: { replace?: boolean }) =>
+      setParams((p) => {
+        p.set('tab', 'files');
+        if (view === 'files') p.delete('view');
+        else p.set('view', view);
+        for (const [k, v] of Object.entries(patch)) {
+          if (v) p.set(k, v);
+          else p.delete(k);
+        }
+        return p;
+      }, opts),
+    [setParams],
+  );
+  const browse = useCallback((k: BrowseKey) => params.get(k) ?? '', [params]);
 
   const [fPath, fLines, fSym, fSymLine, fAt] = FILE_KEYS.map((k) => params.get(k));
   const fileTarget = useMemo<FileTarget | null>(() => {
@@ -126,6 +179,9 @@ export function useRepoUrl() {
     reviewPath: params.get('rpath'),
     staticPath: params.get('spath'),
     fileTarget,
+    codeView,
+    openCodeView,
+    browse,
     detail: DETAILS.find((d) => d.id === params.get('info'))?.id ?? 'overview',
     setDetail,
     fileHref,

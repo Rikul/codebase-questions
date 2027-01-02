@@ -18,7 +18,7 @@ export interface RepoCtx {
   repo: RepoSummary;
   /** Paths of the analyzed files, once loaded. */
   paths: Set<string> | null;
-  /** Open a file or folder in the Files tab. */
+  /** Open a file or folder in the Code tab. */
   openCode: (path: string) => void;
   askAbout: (intent: AskIntent) => void;
   /** Open the Files tab on a file, a definition or lines in it. Adds a history entry. Links to lines of code use <CodeRef>, which finds the definition. */
@@ -27,6 +27,8 @@ export interface RepoCtx {
   openReview: (path?: string) => void;
   /** Open the Static Analysis tab, optionally filtered to a file or folder. */
   openStatic: (path?: string) => void;
+  /** Open Code › Search with this text. */
+  openSearch: (q: string) => void;
   /** Open the commit viewer (optionally focused on one file's diff). */
   openCommit: (sha: string, path?: string) => void;
 }

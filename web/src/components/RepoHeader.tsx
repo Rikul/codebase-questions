@@ -5,6 +5,7 @@ import { isUploadUrl } from '@cq/shared';
 import { sourceLabel } from '../lib/format';
 import { useShell } from '../lib/shell';
 import { AppControls, type AppMenuItem } from './AppControls';
+import { QuickSearch } from './QuickSearch';
 import { RenameForm } from './RenameForm';
 import { RepoStatus } from './RepoStatus';
 
@@ -66,11 +67,14 @@ function repoMenu(repo: RepoSummary, busy: boolean, onReanalyze: (mode: 'update'
 export function RepoHeader({
   repo,
   busy,
+  searchable,
   onReanalyze,
   onRenamed,
 }: {
   repo: RepoSummary;
   busy: boolean;
+  /** Show the search box (not while an analysis is on screen: its results are not there yet). */
+  searchable: boolean;
   onReanalyze: (mode: 'update' | 'full') => void;
   onRenamed: () => Promise<void>;
 }) {
@@ -110,6 +114,7 @@ export function RepoHeader({
       <RepoStatus repo={repo} />
       {repo.commit && <code className="small wide-only">{repo.commit.slice(0, 8)}</code>}
       <span className="grow" />
+      {searchable && <QuickSearch />}
       {isUploadUrl(repo.url) ? (
         <span className="muted small wide-only" title="Uploaded as a ZIP or folder; there is no remote or git history">
           {sourceLabel(repo.url)}

@@ -9,7 +9,7 @@ import { useRepoUrl } from '../lib/repoUrl';
 import { AnalysisProgress } from '../components/AnalysisProgress';
 import { Chat } from '../components/Chat';
 import { CommitModal } from '../components/CommitModal';
-import { FilesView } from '../components/FilesView';
+import { CodeView } from '../components/CodeView';
 import { InsightsView } from '../components/InsightsView';
 import { RefactorView } from '../components/RefactorView';
 import { RepoHeader } from '../components/RepoHeader';
@@ -48,7 +48,7 @@ export function Repo() {
   const { repo, fatalError, load } = useRepoStatus(id);
   const paths = useRepoPaths(repo);
   const url = useRepoUrl();
-  const { tab, reviewPath, staticPath, setTab, showFile, openReview, openStatic } = url;
+  const { tab, reviewPath, staticPath, setTab, showFile, openReview, openStatic, openCodeView } = url;
   // A Pull latest or re-analysis the server refused (a review is running, say).
   const [actionError, setActionError] = useState<string | null>(null);
   const [intent, setIntent] = useState<AskIntent | null>(null);
@@ -76,8 +76,11 @@ export function Repo() {
         openTarget: showFile,
         openReview,
         openStatic: (p?: string) => openStatic(p),
+        // A new search: options left from an earlier one (regex, a folder, ...) would change what it finds.
+        openSearch: (q: string) =>
+          openCodeView('search', { q: q || null, show: null, mode: null, case: null, word: null, regex: null, qdir: null, qtests: null, qgen: null }),
       },
-    [repo, paths, setTab, showFile, openReview, openStatic],
+    [repo, paths, setTab, showFile, openReview, openStatic, openCodeView],
   );
 
   if (fatalError)
@@ -104,7 +107,7 @@ export function Repo() {
   return (
     <RepoContext.Provider value={ctx}>
       <div className="repo-shell">
-        <RepoHeader repo={repo} busy={busy} onReanalyze={reanalyze} onRenamed={load} />
+        <RepoHeader repo={repo} busy={busy} searchable={!busy && watching !== repo.id} onReanalyze={reanalyze} onRenamed={load} />
         {actionError && (
           <div className="error-box row" role="alert" style={{ margin: 12 }}>
             <span className="grow">{actionError}</span>
@@ -134,7 +137,7 @@ export function Repo() {
               {tab === 'review' && <ReviewView path={reviewPath} />}
               {tab === 'static' && <StaticAnalysisView path={staticPath} onPath={openStatic} />}
               {tab === 'refactor' && <RefactorView />}
-              {tab === 'files' && <FilesView url={url} />}
+              {tab === 'files' && <CodeView url={url} />}
             </div>
           </>
         )}

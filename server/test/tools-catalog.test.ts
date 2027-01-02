@@ -169,7 +169,11 @@ describe('repoTools catalog', async () => {
     JSON.parse(
       JSON.stringify(v ?? null)
         .split(sha3)
-        .join('SHA3'),
+        .join('SHA3')
+        // Git's output varies by version: UTC is `+00:00` before 2.45 and `Z` since, and recent
+        // versions name the enclosing function after the hunk range in `git log -L`.
+        .replace(/(T\d\d:\d\d:\d\d)\+00:00/g, '$1Z')
+        .replace(/(@@ -[\d,]+ \+[\d,]+ @@) .*?(?=\\n|")/g, '$1'),
     );
 
   async function runAll(tools: typeof plain, cases: [string, any][]) {

@@ -1407,7 +1407,7 @@ exports[`repoTools catalog > keeps the output of the history tools on a reposito
 index b526caa..eb231c1 100644
 --- a/src/util.js
 +++ b/src/util.js
-@@ -3,5 +3,6 @@ export function helper() {
+@@ -3,5 +3,6 @@
  }
  
  export function foo(a) {
@@ -1438,7 +1438,7 @@ index b526caa..eb231c1 100644
 index b526caa..eb231c1 100644
 --- a/src/util.js
 +++ b/src/util.js
-@@ -3,5 +3,6 @@ export function helper() {
+@@ -3,5 +3,6 @@
  }
  
  export function foo(a) {

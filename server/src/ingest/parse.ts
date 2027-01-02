@@ -173,7 +173,8 @@ const SYMBOL_PATTERNS: Record<string, { re: RegExp; kind: string }[]> = {
     { re: /^[ \t]*(export\s+)?(?:interface|type)\s+([A-Za-z_$][\w$]*)/m, kind: 'type' },
     { re: /^[ \t]*(export\s+)?(?:const|let)\s+([A-Za-z_$][\w$]*)\s*(?::[^=]+)?=\s*(?:async\s*)?(?:\([^)]*\)|[\w$]+)\s*=>/m, kind: 'function' },
     { re: /^[ \t]*(export\s+)?enum\s+([A-Za-z_$][\w$]*)/m, kind: 'enum' },
-    { re: /^(export\s+(?:default\s+)?)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::[^=\n]+)?=/m, kind: 'variable' },
+    { re: /^(export\s+(?:default\s+)?)?const\s+([A-Za-z_$][\w$]*)\s*(?::[^=\n]+)?=/m, kind: 'constant' },
+    { re: /^(export\s+(?:default\s+)?)?(?:let|var)\s+([A-Za-z_$][\w$]*)\s*(?::[^=\n]+)?=/m, kind: 'variable' },
     {
       re: /^[ \t]+()(?:(?:public|private|protected|static|async|override|readonly|get|set)\s+)*([A-Za-z_$][\w$]*)\s*(?:<[^>\n]*>)?\([^)\n]*\)\s*(?::\s*[^{\n]+)?\{\s*$/m,
       kind: 'method',

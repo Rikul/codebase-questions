@@ -148,9 +148,11 @@ class DefinitionCollector {
 
   private visitVariables(st: ts.VariableStatement, parent: string | null, exported: boolean) {
     const single = st.declarationList.declarations.length === 1;
+    // A `const` binding is a constant (as editors' outlines show it); `let` and `var` are variables.
+    const value = st.declarationList.flags & ts.NodeFlags.Const ? 'constant' : 'variable';
     for (const d of st.declarationList.declarations) {
       if (!ts.isIdentifier(d.name)) continue;
-      const kind = isFunctionInit(d.initializer) ? 'function' : isClassInit(d.initializer) ? 'class' : 'variable';
+      const kind = isFunctionInit(d.initializer) ? 'function' : isClassInit(d.initializer) ? 'class' : value;
       this.add(single ? st : d, d.name, kind, parent, exported);
       if (kind === 'class') this.classMembers(d.initializer as ts.ClassExpression, d.name.text);
     }

@@ -110,7 +110,7 @@ exports[`parseFile > keeps the facts for duplicate infra and env 1`] = `
     {
       "endLine": 1,
       "exported": false,
-      "kind": "variable",
+      "kind": "constant",
       "line": 1,
       "name": "a",
       "signature": "const a = process.env.TOKEN_ONE;",
@@ -118,7 +118,7 @@ exports[`parseFile > keeps the facts for duplicate infra and env 1`] = `
     {
       "endLine": 2,
       "exported": false,
-      "kind": "variable",
+      "kind": "constant",
       "line": 2,
       "name": "b",
       "signature": "const b = process.env.TOKEN_ONE;",
@@ -126,7 +126,7 @@ exports[`parseFile > keeps the facts for duplicate infra and env 1`] = `
     {
       "endLine": 4,
       "exported": false,
-      "kind": "variable",
+      "kind": "constant",
       "line": 4,
       "name": "x",
       "signature": "const x = from 'pg';",
@@ -134,7 +134,7 @@ exports[`parseFile > keeps the facts for duplicate infra and env 1`] = `
     {
       "endLine": 5,
       "exported": false,
-      "kind": "variable",
+      "kind": "constant",
       "line": 5,
       "name": "r",
       "signature": "const r = require('redis');",
@@ -451,7 +451,7 @@ exports[`parseFile > keeps the facts for js: imports, symbols, routes, env, http
     {
       "endLine": 3,
       "exported": false,
-      "kind": "variable",
+      "kind": "constant",
       "line": 3,
       "name": "fs",
       "signature": "const fs = require('fs');",
@@ -492,7 +492,7 @@ exports[`parseFile > keeps the facts for js: imports, symbols, routes, env, http
     {
       "endLine": 12,
       "exported": false,
-      "kind": "variable",
+      "kind": "constant",
       "line": 12,
       "name": "app",
       "signature": "const app = express();",
@@ -508,7 +508,7 @@ exports[`parseFile > keeps the facts for js: imports, symbols, routes, env, http
     {
       "endLine": 20,
       "exported": false,
-      "kind": "variable",
+      "kind": "constant",
       "line": 20,
       "name": "el",
       "signature": "const el = document.getElementById('/x');",
@@ -1020,7 +1020,7 @@ exports[`parseFile > keeps the facts for ts: security and infra signals 1`] = `
     {
       "endLine": 2,
       "exported": false,
-      "kind": "variable",
+      "kind": "constant",
       "line": 2,
       "name": "r",
       "signature": "const r = eval(input);",
@@ -1028,7 +1028,7 @@ exports[`parseFile > keeps the facts for ts: security and infra signals 1`] = `
     {
       "endLine": 5,
       "exported": false,
-      "kind": "variable",
+      "kind": "constant",
       "line": 5,
       "name": "q",
       "signature": "const q = 'SELECT * FROM users WHERE name=\\'' + name + '\\'' + x;",
@@ -1036,7 +1036,7 @@ exports[`parseFile > keeps the facts for ts: security and infra signals 1`] = `
     {
       "endLine": 7,
       "exported": false,
-      "kind": "variable",
+      "kind": "constant",
       "line": 7,
       "name": "h",
       "signature": "const h = createHash('md5');",
@@ -1044,7 +1044,7 @@ exports[`parseFile > keeps the facts for ts: security and infra signals 1`] = `
     {
       "endLine": 8,
       "exported": false,
-      "kind": "variable",
+      "kind": "constant",
       "line": 8,
       "name": "password",
       "signature": "const password = 'abcdefghijklmnop1234';",
@@ -1052,7 +1052,7 @@ exports[`parseFile > keeps the facts for ts: security and infra signals 1`] = `
     {
       "endLine": 9,
       "exported": false,
-      "kind": "variable",
+      "kind": "constant",
       "line": 9,
       "name": "k",
       "signature": "const k = AKIAABCDEFGHIJKLMNOP;",
@@ -1060,7 +1060,7 @@ exports[`parseFile > keeps the facts for ts: security and infra signals 1`] = `
     {
       "endLine": 10,
       "exported": false,
-      "kind": "variable",
+      "kind": "constant",
       "line": 10,
       "name": "agent",
       "signature": "const agent = { rejectUnauthorized: false };",
@@ -1068,7 +1068,7 @@ exports[`parseFile > keeps the facts for ts: security and infra signals 1`] = `
     {
       "endLine": 12,
       "exported": false,
-      "kind": "variable",
+      "kind": "constant",
       "line": 12,
       "name": "t",
       "signature": "const t = jwt.sign(p, s);",
@@ -1076,7 +1076,7 @@ exports[`parseFile > keeps the facts for ts: security and infra signals 1`] = `
     {
       "endLine": 17,
       "exported": false,
-      "kind": "variable",
+      "kind": "constant",
       "line": 17,
       "name": "redis",
       "signature": "const redis = require('ioredis');",
@@ -1084,7 +1084,7 @@ exports[`parseFile > keeps the facts for ts: security and infra signals 1`] = `
     {
       "endLine": 19,
       "exported": false,
-      "kind": "variable",
+      "kind": "constant",
       "line": 19,
       "name": "c",
       "signature": "const c = new OpenAI();",
@@ -1092,7 +1092,7 @@ exports[`parseFile > keeps the facts for ts: security and infra signals 1`] = `
     {
       "endLine": 20,
       "exported": false,
-      "kind": "variable",
+      "kind": "constant",
       "line": 20,
       "name": "long",
       "signature": "const long = 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
@@ -1132,7 +1132,7 @@ exports[`parseFile > keeps the facts for ts: tests are not scanned for http call
     {
       "endLine": 4,
       "exported": false,
-      "kind": "variable",
+      "kind": "constant",
       "line": 4,
       "name": "s",
       "signature": "const s = eval(code);",

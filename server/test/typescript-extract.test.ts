@@ -66,9 +66,9 @@ describe('TypeScript extract (pass 1)', () => {
 
   it('finds definitions with exact line ranges, parents and export flags', () => {
     expect(syms(f)).toEqual([
-      'r1:variable:8-8',
+      'r1:constant:8-8',
       'nested:function:10-13',
-      'notLit:variable:14-14',
+      'notLit:constant:14-14',
       'Foo:class:18-28*', // starts after the decorator on line 17
       'Foo.secret:method:19-19',
       'Foo.#hidden:method:20-20',

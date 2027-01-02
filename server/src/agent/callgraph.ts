@@ -500,7 +500,9 @@ export class CallGraph {
             .join('; ')}`,
         );
       // Module-level state it touches (a client, a pool, a cache): where it comes from matters for the flow.
-      for (const v of all.filter((c) => c.target?.kind === 'variable' && (c.target.path !== n.path || !n.topLevel)).slice(0, 6)) {
+      for (const v of all
+        .filter((c) => (c.target?.kind === 'variable' || c.target?.kind === 'constant') && (c.target.path !== n.path || !n.topLevel))
+        .slice(0, 6)) {
         const t = v.target!;
         const k = `state:${nodeKey(t)}`;
         if (seen.has(k)) continue;

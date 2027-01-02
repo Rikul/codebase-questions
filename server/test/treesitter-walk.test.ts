@@ -101,9 +101,9 @@ describe('tree-sitter walk: definitions', () => {
     expect(f.supers).toEqual({ A: ['Base'] });
   });
 
-  it('C: structs and functions; static ones are not exported', async () => {
+  it('C: structs, functions and file-level variables; static ones are not exported', async () => {
     const f = (await treeSitterExtract('c', C))!;
-    expect(syms(f)).toEqual(['point:type:3-3*', 'add:function:5-5*', 'helper:function:6-6']);
+    expect(syms(f)).toEqual(['point:type:3-3*', 'count:variable:4-4', 'add:function:5-5*', 'helper:function:6-6']);
   });
 });
 

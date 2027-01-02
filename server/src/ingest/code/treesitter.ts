@@ -70,6 +70,12 @@ const lastSegment = (s: string, sep: RegExp) => s.split(sep).filter(Boolean).pop
 const prefix = (n: SyntaxNode, nameNode: SyntaxNode) => n.text.slice(0, Math.max(0, nameNode.startIndex - n.startIndex));
 const stripQuotes = (s: string) => s.replace(/^[`'"<]|[`'">]$/g, '');
 const fnKind = (_n: SyntaxNode, c: Ctx) => (c.container ? 'method' : 'function');
+/** Direct children of these types (modifier keywords), as text. */
+const modifiers = (n: SyntaxNode, ...types: string[]) =>
+  n.namedChildren.filter((c): c is SyntaxNode => Boolean(c) && types.includes(c!.type)).flatMap((c) => c.text.split(/\s+/));
+/** PEP 8 names constants in UPPER_CASE; `typing.Final` marks one explicitly. */
+const pyConstant = (n: SyntaxNode) =>
+  /^[A-Z][A-Z0-9_]{2,}$/.test(n.childForFieldName('left')?.text ?? '') || /^(typing\.)?Final\b/.test(n.childForFieldName('type')?.text ?? '');
 /** Innermost simple name of a (possibly generic or qualified) type node. */
 function typeName(n: SyntaxNode | null): SyntaxNode | null {
   if (!n) return null;
@@ -90,10 +96,14 @@ const PY: LangSpec = {
   defs: {
     function_definition: { kind: fnKind, name: f('name'), fn: true },
     class_definition: { kind: 'class', name: f('name'), container: true },
+    // Module-level assignments, and constants in a class body (plain class attributes are left out).
     assignment: {
-      kind: (n) => (/^[A-Z][A-Z0-9_]{2,}$/.test(n.childForFieldName('left')?.text ?? '') ? 'constant' : 'variable'),
+      kind: (n) => (pyConstant(n) ? 'constant' : 'variable'),
       name: f('left'),
-      when: (n, c) => !c.container && !c.inFunction && n.parent?.parent?.type === 'module' && n.childForFieldName('left')?.type === 'identifier',
+      when: (n, c) =>
+        !c.inFunction &&
+        n.childForFieldName('left')?.type === 'identifier' &&
+        (c.container ? n.parent?.parent?.parent?.type === 'class_definition' && pyConstant(n) : n.parent?.parent?.type === 'module'),
     },
   },
   calls: {
@@ -150,6 +160,9 @@ const GO: LangSpec = {
       selfName: (n) => n.childForFieldName('receiver')?.descendantsOfType('parameter_declaration')[0]?.childForFieldName('name')?.text ?? null,
     },
     type_spec: { kind: 'type', name: f('name') },
+    // Package-level `const` and `var` (one symbol per spec, named by its first name).
+    const_spec: { kind: 'constant', name: f('name') },
+    var_spec: { kind: 'variable', name: f('name') },
   },
   calls: {
     call_expression: (n) => {
@@ -189,6 +202,16 @@ const JAVA: LangSpec = {
     ),
     method_declaration: { kind: 'method', name: f('name'), fn: true },
     constructor_declaration: { kind: 'method', name: () => null, fn: true },
+    // `static final` fields are constants (other fields are left out); interface fields always are.
+    field_declaration: {
+      kind: 'constant',
+      name: (n) => n.childForFieldName('declarator')?.childForFieldName('name') ?? null,
+      when: (n) => {
+        const mods = modifiers(n, 'modifiers');
+        return mods.includes('static') && mods.includes('final');
+      },
+    },
+    constant_declaration: { kind: 'constant', name: (n) => n.childForFieldName('declarator')?.childForFieldName('name') ?? null },
   },
   calls: {
     method_invocation: access('name', 'object'),
@@ -209,7 +232,7 @@ const JAVA: LangSpec = {
       return true;
     },
   },
-  exported: (_name, n, nameNode) => /\bpublic\b/.test(prefix(n, nameNode)),
+  exported: (_name, n, nameNode) => n.type === 'constant_declaration' || /\bpublic\b/.test(prefix(n, nameNode)),
 };
 
 const KOTLIN: LangSpec = {
@@ -218,6 +241,16 @@ const KOTLIN: LangSpec = {
     class_declaration: { kind: 'class', name: firstOfType('type_identifier'), container: true },
     object_declaration: { kind: 'class', name: firstOfType('type_identifier'), container: true },
     function_declaration: { kind: fnKind, name: firstOfType('simple_identifier'), fn: true },
+    // `const val` anywhere, and top-level properties: `val` is read-only (a constant), `var` a variable.
+    property_declaration: {
+      kind: (n) =>
+        modifiers(n.namedChildren.find((c) => c?.type === 'modifiers') ?? n, 'property_modifier').includes('const') ||
+        n.namedChildren.find((c) => c?.type === 'binding_pattern_kind')?.text === 'val'
+          ? 'constant'
+          : 'variable',
+      name: (n) => n.namedChildren.find((c) => c?.type === 'variable_declaration')?.namedChildren.find((c) => c?.type === 'simple_identifier') ?? null,
+      when: (n, c) => !c.container || modifiers(n.namedChildren.find((x) => x?.type === 'modifiers') ?? n, 'property_modifier').includes('const'),
+    },
   },
   calls: {
     call_expression: (n) => {
@@ -282,6 +315,8 @@ const RUST: LangSpec = {
     ...Object.fromEntries(['struct_item', 'enum_item', 'union_item', 'type_item'].map((t) => [t, { kind: 'type', name: f('name') }])),
     trait_item: { kind: 'type', name: f('name'), container: true },
     mod_item: { kind: 'module', name: f('name'), container: true, when: (n) => Boolean(n.childForFieldName('body')) },
+    const_item: { kind: 'constant', name: f('name') },
+    static_item: { kind: (n) => (n.namedChildren.some((c) => c?.type === 'mutable_specifier') ? 'variable' : 'constant'), name: f('name') },
   },
   scopes: { impl_item: (n) => typeName(n.childForFieldName('type'))?.text ?? null },
   calls: {
@@ -329,6 +364,8 @@ const RUBY: LangSpec = {
     module: { kind: 'module', name: (n) => typeName(n.childForFieldName('name')), container: true },
     method: { kind: 'method', name: f('name'), fn: true },
     singleton_method: { kind: 'method', name: f('name'), fn: true },
+    // `NAME = ...` assigns a constant (Ruby constants are capitalized).
+    assignment: { kind: 'constant', name: f('left'), when: (n) => n.childForFieldName('left')?.type === 'constant' },
   },
   calls: { call: access('method', 'receiver') },
   identifiers: new Set(['identifier', 'constant']),
@@ -355,6 +392,11 @@ const PHP: LangSpec = {
     ),
     method_declaration: { kind: 'method', name: f('name'), fn: true },
     function_definition: { kind: 'function', name: f('name'), fn: true },
+    // `const X = 1;` at the top level or in a class (one symbol per declaration, named by its first constant).
+    const_declaration: {
+      kind: 'constant',
+      name: (n) => n.namedChildren.find((c) => c?.type === 'const_element')?.namedChildren.find((c) => c?.type === 'name') ?? null,
+    },
   },
   calls: {
     function_call_expression: (n) => ({ name: typeName(n.childForFieldName('function')), receiver: null }),
@@ -408,6 +450,15 @@ const CSHARP: LangSpec = {
     ),
     method_declaration: { kind: 'method', name: f('name'), fn: true },
     constructor_declaration: { kind: 'method', name: () => null, fn: true },
+    // `const` and `static readonly` fields are constants; other fields are left out.
+    field_declaration: {
+      kind: 'constant',
+      name: (n) => n.descendantsOfType('variable_declarator')[0]?.namedChildren.find((c) => c?.type === 'identifier') ?? null,
+      when: (n) => {
+        const mods = modifiers(n, 'modifier');
+        return mods.includes('const') || (mods.includes('static') && mods.includes('readonly'));
+      },
+    },
   },
   calls: {
     invocation_expression: (n) => {
@@ -462,6 +513,14 @@ const C_LIKE = (grammar: string): LangSpec => ({
         { kind: t === 'class_specifier' ? 'class' : 'type', name: f('name'), container: true, when: (n: SyntaxNode) => Boolean(n.childForFieldName('body')) },
       ]),
     ),
+    // `#define NAME value` (not function-like macros).
+    preproc_def: { kind: 'constant', name: f('name') },
+    // File- or namespace-level variables: `const`/`constexpr` ones are constants. Prototypes and `extern` declarations are left out.
+    declaration: {
+      kind: (n) => (modifiers(n, 'type_qualifier').some((q) => q === 'const' || q === 'constexpr') ? 'constant' : 'variable'),
+      name: (n) => cDeclName(n).name,
+      when: (n, c) => !c.container && n.descendantsOfType('function_declarator').length === 0 && !modifiers(n, 'storage_class_specifier').includes('extern'),
+    },
   },
   calls: {
     call_expression: (n) => {
@@ -705,7 +764,8 @@ class TreeWalker {
   private enterDefinition(def: DefSpec, node: SyntaxNode, key: string) {
     const c = this.context();
     const nameNode = def.name(node);
-    if (c.inFunction || !nameNode || (def.when && !def.when(node, c))) {
+    // `_` (Go `var _ Iface = ...`, Rust `const _`) names nothing: as a symbol, every `_` in the repo would become a use of it.
+    if (c.inFunction || !nameNode || nameNode.text === '_' || (def.when && !def.when(node, c))) {
       this.frames.push({ key, fn: def.fn || c.inFunction });
       return;
     }

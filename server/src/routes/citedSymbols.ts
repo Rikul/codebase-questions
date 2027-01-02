@@ -62,7 +62,7 @@ function namedSymbol(ix: RepoIndex, symbolsOf: (path: string) => SymbolRow[], { 
     if (own.length) return found(own.find((s) => !s.parent) ?? own[0], false);
   }
   if (!parent && !CODE_NAME.test(name)) return null;
-  const all = ix.definitions(base).filter((s) => matches(s) && s.kind !== 'variable');
+  const all = ix.definitions(base).filter((s) => matches(s) && s.kind !== 'variable' && s.kind !== 'constant');
   return all.length === 1 ? found(all[0], false) : null;
 }
 

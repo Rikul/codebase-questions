@@ -715,7 +715,7 @@ exports[`repoTools catalog > keeps the output of each tool on the sample app 1`]
         },
       ],
       "securitySignals": [],
-      "summary": "typescript file (13 lines). Exports: usersRouter (variable). HTTP routes: GET /users/:id, GET /users. Uses express.",
+      "summary": "typescript file (13 lines). Exports: usersRouter (constant). HTTP routes: GET /users/:id, GET /users. Uses express.",
     },
   },
   "find_definition {"name":"getUser"}": {
@@ -1101,7 +1101,7 @@ package.json (7 lines) — json file (7 lines).",
 src/db/ (1 files)
 src/routes/ (1 files)
 src/services/ (1 files)
-src/index.ts (11 lines) — Entry point (11 lines). Defines: app (variable), GET /health (route). HTTP routes: GET /health, USE /api. Uses express.",
+src/index.ts (11 lines) — Entry point (11 lines). Defines: app (constant), GET /health (route). HTTP routes: GET /health, USE /api. Uses express.",
   },
   "list_dir {"path":"src/"}": {
     "label": "Listing src/",
@@ -1109,7 +1109,7 @@ src/index.ts (11 lines) — Entry point (11 lines). Defines: app (variable), GET
 src/db/ (1 files)
 src/routes/ (1 files)
 src/services/ (1 files)
-src/index.ts (11 lines) — Entry point (11 lines). Defines: app (variable), GET /health (route). HTTP routes: GET /health, USE /api. Uses express.",
+src/index.ts (11 lines) — Entry point (11 lines). Defines: app (constant), GET /health (route). HTTP routes: GET /health, USE /api. Uses express.",
   },
   "list_entry_points {}": {
     "label": "Listing entry points",

@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { Architecture } from '@cq/shared';
-import { ancestry, defaultExpanded, defaultView, findConnection, focusView, viewArchitecture } from '@cq/shared';
+import { defaultExpanded, defaultView, viewArchitecture } from '@cq/shared';
 import { openDb } from '../src/db/index.js';
 import { exportProject, importProject } from '../src/export/export.js';
 import { buildHierarchy, flatten, MAX_CHILDREN } from '../src/ingest/hierarchy.js';
@@ -271,51 +271,6 @@ describe('architecture views', () => {
     expect(v.connections.find((e) => e.from === 'c' && e.to === 'd')!.redundant).toBeFalsy();
     expect(defaultView(arch).connections.some((e) => e.to === 'util' || (e.from === 'c' && e.to === 'b'))).toBe(false);
   });
-
-  it('finds merged connections by view id', () => {
-    const e = findConnection(arch, 'a--b')!;
-    expect(e).toMatchObject({ from: 'a', to: 'b', weight: 5 });
-    expect(e.evidence.length).toBe(2);
-    expect(findConnection(arch, 'b--a')).toBeNull();
-  });
-
-  it('drills into a component, keeping connected outside components as context', () => {
-    const v = focusView(arch, 'a', new Set());
-    const shown = (id: string) => v.components.find((c) => c.id === id);
-    expect(shown('a1')).toMatchObject({ depth: 0 });
-    expect(shown('a1')!.context).toBeFalsy();
-    expect(shown('a1')!.parentId).toBeUndefined();
-    expect(shown('a2')).toBeTruthy();
-    // b is a sibling of the focus and util is outside its package; both are linked from inside.
-    expect(shown('b')).toMatchObject({ context: true });
-    expect(shown('util')).toMatchObject({ context: true });
-    // c and d only talk to b and util, not to anything inside a.
-    expect(shown('c')).toBeUndefined();
-    expect(shown('pkg')).toBeUndefined();
-    expect(v.connections.find((e) => e.from === 'a2' && e.to === 'b')!.weight).toBe(3);
-    expect(v.connections.some((e) => e.from === 'a1' && e.to === 'a2')).toBe(true);
-    expect(v.connections.some((e) => !['a1', 'a2'].includes(e.from) && !['a1', 'a2'].includes(e.to))).toBe(false);
-    // Every component an outside id maps to is drawn: unconnected context (c, d, the focus itself) maps to nothing.
-    const drawn = new Set(v.components.map((c) => c.id));
-    for (const shown of v.visibleOf.values()) expect(drawn.has(shown)).toBe(true);
-    expect(v.visibleOf.has('a')).toBe(false);
-    expect(v.visibleOf.has('c')).toBe(false);
-    // A leaf or unknown focus falls back to the normal view.
-    expect(focusView(arch, 'a1', new Set()).components.map((c) => c.id)).toEqual(viewArchitecture(arch, new Set()).components.map((c) => c.id));
-  });
-
-  it("keeps arrows from the opened component's own files to outside components", () => {
-    const withOwn: Architecture = { ...arch, connections: [...arch.connections, link('a', 'c'), link('a', 'a1')] };
-    const v = focusView(withOwn, 'a', new Set());
-    expect(v.connections.some((e) => e.from === 'a' && e.to === 'c')).toBe(true);
-    expect(v.components.find((c) => c.id === 'a')).toMatchObject({ context: true });
-    // Own files to its own children is still drawn too.
-    expect(v.connections.some((e) => e.from === 'a' && e.to === 'a1')).toBe(true);
-  });
-
-  it('finds the focus that shows a set of components', () => {
-    expect(ancestry(arch, 'a1')).toEqual(['pkg', 'a', 'a1']);
-  });
 });
 
 describe('static architecture from the sample app', () => {
@@ -351,39 +306,30 @@ describe('static architecture from the sample app', () => {
   });
 });
 
-describe('LLM component labels', () => {
-  it('adds labels and summaries next to the static names', async () => {
+describe('insights step', () => {
+  it('asks the model only for the shown categories, with at most 4 questions each, and no component labels', async () => {
     const db = openDb(':memory:');
     db.prepare(`INSERT INTO repos (id, name, url, status) VALUES ('l', 'acme/sample-app', 'https://github.com/acme/sample-app', 'running')`).run();
     const mock = new MockProvider();
     const llm = Object.create(mock) as import('../src/llm/provider.js').LLMProvider;
     Object.defineProperty(llm, 'name', { value: 'test' });
-    let asked: string[] = [];
+    const calls: string[] = [];
     llm.completeJSON = async <T>(opts: import('../src/llm/provider.js').JSONOptions<T>): Promise<T> => {
-      if (opts.name !== 'component_labels') return mock.completeJSON(opts);
-      const text = String(opts.messages[0].content);
-      asked = [...text.matchAll(/^- id: (\S+)/gm)].map((m) => m[1]);
-      const [first, second] = asked;
-      const staticName = text.match(new RegExp(`- id: ${second}\\n  static name: (.+)`))![1];
-      return opts.schema.parse({
-        components: [
-          { id: first, label: 'Request Handling', summary: 'Handles requests.' },
-          { id: second, label: staticName, summary: 'Same name.' },
-          { id: 'not-a-component', label: 'Ghost', summary: 'x' },
-        ],
-      });
+      calls.push(opts.name);
+      if (!opts.name.startsWith('insights_')) return mock.completeJSON(opts);
+      const questions = Array.from({ length: 8 }, (_, i) => `${opts.name} question ${i}`);
+      return opts.schema.parse({ insights: [{ kind: 'overview', title: opts.name, bodyMd: 'Text.' }], questions });
     };
     await analyzeDirectory(db, llm, null, 'l', FIXTURE, () => undefined);
-    const arch = getArchitecture(db, 'l');
-    const [first, second] = asked;
-    const a = arch.components.find((c) => c.id === first)!;
-    expect(a).toMatchObject({ label: 'Request Handling', summary: 'Handles requests.' });
-    expect(a.name).not.toBe('Request Handling');
-    // A label that only repeats the static name is dropped; the summary is kept.
-    expect(arch.components.find((c) => c.id === second)).toMatchObject({ summary: 'Same name.' });
-    expect(arch.components.find((c) => c.id === second)!.label).toBeUndefined();
-    // External systems are not sent for labelling.
-    expect(asked.every((id) => arch.components.find((c) => c.id === id)!.paths.length > 0 || arch.components.some((c) => c.parentId === id))).toBe(true);
+    expect(calls.filter((c) => c.startsWith('insights_')).sort()).toEqual(['insights_api', 'insights_onboarding', 'insights_repository', 'insights_security']);
+    expect(calls).not.toContain('component_labels');
+    // The architecture write-up is static, and still there for Ask.
+    const arch = db.prepare(`SELECT title FROM insights WHERE repo_id='l' AND category='architecture'`).all() as { title: string }[];
+    expect(arch.map((r) => r.title)).toContain('System overview');
+    const perCategory = db.prepare(`SELECT category, count(*) n FROM suggested_questions WHERE repo_id='l' GROUP BY category`).all() as { n: number }[];
+    expect(perCategory.length).toBe(5);
+    expect(perCategory.every((r) => r.n <= 4)).toBe(true);
+    expect(getArchitecture(db, 'l').components.every((c) => !c.label)).toBe(true);
     db.close();
   });
 });

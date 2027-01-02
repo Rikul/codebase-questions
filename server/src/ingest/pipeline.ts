@@ -13,8 +13,6 @@ import { startReview, waitForReview } from '../agent/review.js';
 import { staticArchitecture } from '../analyze/architecture.js';
 import { invalidateVectors } from '../qa/retrieve.js';
 import { invalidateSymbols } from '../search/symbols.js';
-import { annotateComponents } from '../analyze/labels.js';
-import type { ComponentLabel } from '../analyze/labels.js';
 import type { RepoContext } from '../analyze/context.js';
 import { analyzeInsights } from '../analyze/insights.js';
 import { summarizeFiles } from '../analyze/summarize.js';
@@ -114,7 +112,7 @@ export async function createUploadRepo(
 
 /**
  * 'update' (Pull latest) redoes only what the changed files need: nothing when no file changed, and
- * with few changes the diagram labels, insights and code review are kept (see planAnalysis).
+ * with few changes the insights and code review are kept (see planAnalysis).
  * 'full' redoes every step. Without a usable previous analysis, 'update' runs in full.
  */
 export type AnalysisMode = 'full' | 'update';
@@ -435,7 +433,7 @@ function scanStage(dir: string, progress: Progress): ScannedFile[] {
  * How much of the analysis to redo:
  * - 'full': every step (asked for, or no usable previous analysis, or many files changed);
  * - 'partial': few files changed: the index, static analysis and summaries are rebuilt (unchanged
- *   summaries and embeddings are reused as always), the diagram labels, insights and review are kept;
+ *   summaries and embeddings are reused as always), the insights and review are kept;
  * - 'unchanged': same commit and same files: nothing to redo.
  * A previous analysis is usable when it got as far as saving the diagram and insights, and its index
  * was built here: an imported repo has the stored hashes but not the parse results (`files.meta`).
@@ -551,8 +549,6 @@ interface PreviousAnalysis {
   /** Embeddings by chunk text, for the same embedding model only. */
   vectors: Map<string, Buffer>;
   embeddingModel: string | null;
-  /** Component labels by id, kept by a partial update. */
-  labels: Map<string, ComponentLabel>;
   /** Insights and suggested questions, kept by a partial update. */
   insights: Parameters<typeof saveAnalysis>[3];
   questions: Parameters<typeof saveAnalysis>[4];
@@ -579,12 +575,6 @@ function readPreviousAnalysis(db: DB, repoId: string, embeddings: EmbeddingProvi
       vectors.set(chunkKey(r.path, r.content), r.embedding);
     }
   }
-  const labels = new Map<string, ComponentLabel>();
-  for (const r of db
-    .prepare(`SELECT id, json_extract(extra, '$.label') AS label, json_extract(extra, '$.summary') AS summary FROM components WHERE repo_id=?`)
-    .all(repoId) as { id: string; label: string | null; summary: string | null }[]) {
-    if (r.summary) labels.set(r.id, { label: r.label ?? undefined, summary: r.summary });
-  }
   const insights = (
     db.prepare('SELECT category, kind, title, body_md, severity, refs FROM insights WHERE repo_id=? ORDER BY position').all(repoId) as any[]
   ).map((i) => ({
@@ -599,7 +589,7 @@ function readPreviousAnalysis(db: DB, repoId: string, embeddings: EmbeddingProvi
     category: string;
     question: string;
   }[];
-  return { summaries, commitTypes, vectors, embeddingModel, labels, insights, questions };
+  return { summaries, commitTypes, vectors, embeddingModel, insights, questions };
 }
 
 /** What storing the search index found out, for the log, the progress message and embedding. */
@@ -776,7 +766,7 @@ async function summarizeStage(db: DB, repoId: string, ctx: RepoContext, previous
   );
 }
 
-/** The static diagram with readable labels, then the insights and suggested questions; saves all of it. */
+/** The static diagram, then the insights and suggested questions; saves all of it. */
 async function architectureStage(
   db: DB,
   repoId: string,
@@ -786,13 +776,8 @@ async function architectureStage(
   plan: { plan: AnalysisPlan; changed: string[] },
 ): Promise<Architecture> {
   const partial = plan.plan === 'partial';
-  ctx.repo = { stats: repoStats(db, repoId), recent: listCommits(db, repoId, { limit: 40 }).commits };
-  // The diagram itself is static and always rebuilt; a partial update keeps the labels it already has.
-  const { architecture: staticArch, owner: fileComp } = staticArchitecture(ctx);
-  // Readable labels for the static components (names and structure stay as found in the code).
-  progress('insights', 'Naming the main parts of the code', 0);
-  ctx.progress = (m) => progress('insights', m, 0);
-  const arch = await annotateComponents(ctx, staticArch, config.llm.concurrency, partial ? previous.labels : undefined);
+  // The diagram is static and always rebuilt.
+  const { architecture: arch, owner: fileComp } = staticArchitecture(ctx);
 
   let insights: Parameters<typeof saveAnalysis>[3];
   let questions: Parameters<typeof saveAnalysis>[4];
@@ -911,7 +896,7 @@ export async function analyzeDirectory(
     progress(
       'scan',
       plan.plan === 'partial'
-        ? `${plan.changed.length} file(s) changed; keeping the diagram labels, insights and code review`
+        ? `${plan.changed.length} file(s) changed; keeping the insights and code review`
         : `${plan.changed.length ? `${plan.changed.length} files changed` : 'No usable previous analysis'}; analyzing everything`,
       1,
     );
@@ -967,9 +952,9 @@ export function deleteRepo(db: DB, repoId: string) {
   fs.rmSync(repoDir(repoId), { recursive: true, force: true });
 }
 
-/** Remove the diagram and everything cached against its component/connection ids. */
+/** Remove the diagram. */
 function clearArchitecture(db: DB, repoId: string) {
-  for (const table of ['connections', 'components', 'diagram_answers']) db.prepare(`DELETE FROM ${table} WHERE repo_id=?`).run(repoId);
+  for (const table of ['connections', 'components']) db.prepare(`DELETE FROM ${table} WHERE repo_id=?`).run(repoId);
 }
 
 /** Replace the diagram. */

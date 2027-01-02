@@ -76,15 +76,6 @@ export function fileContent(db: DB, repoId: string, rel: string): string | null 
   return Array.from(lines, (l) => l ?? '').join('\n');
 }
 
-export function snippet(db: DB, repoId: string, rel: string, start?: number, end?: number, pad = 3) {
-  const content = fileContent(db, repoId, rel);
-  if (content == null) return null;
-  const lines = content.split('\n');
-  const s = Math.max(1, (start ?? 1) - pad);
-  const e = Math.min(lines.length, (end ?? start ?? 1) + pad + (start ? 0 : 20));
-  return { path: rel, startLine: s, endLine: e, highlightStart: start ?? null, highlightEnd: end ?? start ?? null, code: lines.slice(s - 1, e).join('\n') };
-}
-
 // ---------- static analysis ----------
 
 const SEV_ORDER = `CASE severity WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 WHEN 'low' THEN 3 ELSE 4 END`;

@@ -13,7 +13,7 @@ import type { JSONOptions, LLMProvider } from '../src/llm/provider.js';
 
 const FIXTURE = path.join(import.meta.dirname, 'fixtures/sample-app');
 
-/** The mock, under another name so the labels and insights steps call it; records which steps ran. */
+/** The mock, under another name so the insights step calls it; records which steps ran. */
 function recordingLlm() {
   const mock = new MockProvider();
   const calls: string[] = [];
@@ -21,10 +21,6 @@ function recordingLlm() {
   Object.defineProperty(llm, 'name', { value: 'test' });
   llm.completeJSON = async <T>(opts: JSONOptions<T>): Promise<T> => {
     calls.push(opts.name);
-    if (opts.name === 'component_labels') {
-      const ids = [...String(opts.messages[0].content).matchAll(/- id: (\S+)/g)].map((m) => m[1]);
-      return opts.schema.parse({ components: ids.map((id) => ({ id, label: `Label ${id}`.slice(0, 40), summary: `Summary of ${id}` })) });
-    }
     return mock.completeJSON(opts);
   };
   return { llm, calls };
@@ -61,7 +57,6 @@ describe('Pull latest (incremental re-analysis)', () => {
       ...res,
       reviewed,
       insightCalls: calls.filter((c) => c.startsWith('insights_')).length,
-      labelCalls: calls.filter((c) => c === 'component_labels').length,
     };
   };
 
@@ -129,12 +124,12 @@ describe('Pull latest (incremental re-analysis)', () => {
   it('does nothing when the commit and the files are unchanged', async () => {
     const filesBefore = db.prepare('SELECT count(*) n FROM chunks WHERE repo_id=?').get(repoId);
     const res = await run('update', true);
-    expect(res).toMatchObject({ plan: 'unchanged', changed: [], reviewed: false, insightCalls: 0, labelCalls: 0 });
+    expect(res).toMatchObject({ plan: 'unchanged', changed: [], reviewed: false, insightCalls: 0 });
     expect(keptInsights()).toBe(true);
     expect(db.prepare('SELECT count(*) n FROM chunks WHERE repo_id=?').get(repoId)).toEqual(filesBefore);
   });
 
-  it('with a few changed files, rebuilds the index but keeps labels, insights and the review', async () => {
+  it('with a few changed files, rebuilds the index but keeps the insights and the review', async () => {
     fs.appendFileSync(path.join(dir, 'README.md'), '\nMore docs.\n');
     fs.writeFileSync(path.join(dir, 'src/added.js'), 'export function addedHelper() {\n  return 42;\n}\n');
     const res = await run('update', false);
@@ -142,12 +137,8 @@ describe('Pull latest (incremental re-analysis)', () => {
     expect(res.changed.sort()).toEqual(['README.md', 'src/added.js']);
     expect(res).toMatchObject({ reviewed: false, insightCalls: 0 });
     expect(keptInsights()).toBe(true);
-    // The new file is indexed, and existing components keep their labels.
+    // The new file is indexed.
     expect(db.prepare(`SELECT name FROM symbols WHERE repo_id=? AND path='src/added.js'`).all(repoId)).toEqual([{ name: 'addedHelper' }]);
-    const unlabeled = db
-      .prepare(`SELECT count(*) n FROM components WHERE repo_id=? AND json_extract(extra, '$.summary') IS NULL AND paths != '[]'`)
-      .get(repoId) as any;
-    expect(unlabeled.n).toBe(0);
   });
 
   it('drops references to deleted files from kept insights', async () => {

@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import request from 'supertest';
 import { describe, expect, it } from 'vitest';
-import type { Architecture, ReviewEvent } from '@cq/shared';
+import type { ReviewEvent } from '@cq/shared';
 import type { AgentOptions } from '../src/llm/agent.js';
 
 // Regression tests for the code review of 912277c..1f8fb3c (items 1-5; 5 is in upload.test.ts).
@@ -16,7 +16,7 @@ process.env.AUTH_DISABLED = 'true';
 const { Auth } = await import('../src/auth.js');
 const { openDb } = await import('../src/db/index.js');
 const { createApp } = await import('../src/index.js');
-const { analyzeDirectory, saveAnalysis } = await import('../src/ingest/pipeline.js');
+const { analyzeDirectory } = await import('../src/ingest/pipeline.js');
 const { prepareCheckout } = await import('../src/ingest/clone.js');
 const { getReview, listReviews, startReview, streamReview } = await import('../src/agent/review.js');
 const { MockProvider } = await import('../src/llm/mock.js');
@@ -99,41 +99,6 @@ describe('review fixes', () => {
     await streamReview(db, new MockProvider(), null, 'rev', {}, (e) => events.push(e));
     expect(events.find((e) => e.type === 'result')).toMatchObject({ cached: false });
     expect(getReview(db, 'rev', null)).toMatchObject({ stale: false });
-  });
-
-  it('3. resolves a diagram edge the way the viewer drew it (collapsed vs expanded)', async () => {
-    const db = openDb(':memory:');
-    db.prepare(`INSERT INTO repos (id, name, url, status) VALUES ('arch', 'acme/demo', 'https://github.com/acme/demo', 'ready')`).run();
-    const comp = (id: string, parentId?: string) => ({
-      id,
-      name: id,
-      type: 'service' as const,
-      description: id,
-      responsibilities: [],
-      paths: [],
-      ...(parentId ? { parentId } : {}),
-    });
-    const link = (from: string, to: string, weight: number) => ({
-      id: `${from}--${to}`,
-      from,
-      to,
-      kind: 'calls' as const,
-      label: `${weight} imports`,
-      description: `${from} uses ${to}`,
-      evidence: [],
-      weight,
-    });
-    const arch: Architecture = {
-      overview: '',
-      components: [comp('a'), comp('a-child', 'a'), comp('b')],
-      connections: [link('a', 'b', 2), link('a-child', 'b', 40)],
-    };
-    saveAnalysis(db, 'arch', arch, [], []);
-    const app = createApp(db, new MockProvider(), null, new Auth(db, crypto.randomBytes(32)));
-    const weight = async (q: string) => (await request(app).get(`/api/repos/arch/connections/a--b${q}`).expect(200)).body.connection.weight;
-    expect(await weight('')).toBe(42); // default view: `a` collapsed, its child's links merged in
-    expect(await weight('?expanded=')).toBe(42);
-    expect(await weight('?expanded=a')).toBe(2); // `a` expanded: the edge is a's own link
   });
 
   it('4a. refuses to start a review while the repository is being analyzed', async () => {

@@ -6,8 +6,6 @@ export interface AskIntent {
   question?: string;
   category?: Category;
   focus?: {
-    componentId?: string;
-    connectionId?: string;
     path?: string;
     symbol?: { name?: string; line?: number };
     snippet?: { text: string; startLine?: number; endLine?: number };

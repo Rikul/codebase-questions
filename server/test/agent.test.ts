@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { DiagramEvent, ExplainEvent, ReviewEvent } from '@cq/shared';
+import type { ExplainEvent, ReviewEvent } from '@cq/shared';
 import { openDb } from '../src/db/index.js';
 import { analyzeDirectory } from '../src/ingest/pipeline.js';
 import { MockProvider } from '../src/llm/mock.js';
@@ -11,8 +11,6 @@ import { OpenAIProvider } from '../src/llm/openai.js';
 import { explain, resolveTarget } from '../src/agent/explain.js';
 import { streamReview } from '../src/agent/review.js';
 import { RepoIndex, repoTools } from '../src/agent/tools.js';
-import { answerOnDiagram } from '../src/agent/diagram.js';
-import { getArchitecture } from '../src/routes/queries.js';
 import { startFakeApi } from './fakeApi.js';
 
 const FIXTURE = path.join(import.meta.dirname, 'fixtures/sample-app');
@@ -230,32 +228,5 @@ describe('agent features', () => {
     expect(events.some((e) => e.type === 'step' && e.step.tool === 'fallback')).toBe(true);
     expect(events.find((e) => e.type === 'result')).toBeTruthy();
     fake.anthropic.length = 0;
-  });
-
-  it('answers on the diagram with valid ids only', async () => {
-    const dev: DiagramEvent[] = [];
-    await answerOnDiagram(db, mock, null, 'r', 'How is a user fetched by id?', false, (e) => dev.push(e));
-    const res = dev.find((e) => e.type === 'result') as Extract<DiagramEvent, { type: 'result' }>;
-    const arch = getArchitecture(db, 'r');
-    expect(res.answer.highlight.componentIds.length).toBeGreaterThan(1);
-    for (const id of res.answer.highlight.componentIds) expect(arch.components.some((c) => c.id === id)).toBe(true);
-    expect(res.answer.tour.length).toBeGreaterThan(0);
-
-    // A model answer with unknown ids is filtered.
-    fake.anthropic.push([
-      {
-        tool: 'submit_diagram_answer',
-        input: {
-          answerMd: 'x',
-          highlight: { componentIds: ['nope', arch.components[0].id], connectionIds: ['bad'] },
-          tour: [{ componentId: 'nope', caption: 'c' }],
-        },
-      },
-    ]);
-    const dev2: DiagramEvent[] = [];
-    await answerOnDiagram(db, new AnthropicProvider('k', 'c', 'c', fake.base), null, 'r', 'anything', true, (e) => dev2.push(e));
-    const r2 = dev2.find((e) => e.type === 'result') as Extract<DiagramEvent, { type: 'result' }>;
-    expect(r2.answer.highlight).toEqual({ componentIds: [arch.components[0].id], connectionIds: [] });
-    expect(r2.answer.tour).toEqual([]);
   });
 });

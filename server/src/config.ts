@@ -94,7 +94,7 @@ export const config = {
     historyIndexCommits: num('HISTORY_INDEX_COMMITS', 5000),
     /**
      * "Pull latest" with at most this many changed files (added, modified or deleted) keeps the
-     * diagram labels, insights and code review of the previous analysis instead of redoing them.
+     * insights and code review of the previous analysis instead of redoing them.
      */
     incrementalMaxChangedFiles: num('INCREMENTAL_MAX_CHANGED_FILES', 20),
   },

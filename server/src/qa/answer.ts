@@ -1,5 +1,5 @@
 import type { AskEvent, AskRequest, Category, Citation } from '@cq/shared';
-import { CATEGORIES, CATEGORY_LABELS, componentTitle, defaultView, findConnection } from '@cq/shared';
+import { CATEGORIES, CATEGORY_LABELS, componentTitle, defaultView } from '@cq/shared';
 import type { DB } from '../db/index.js';
 import type { EmbeddingProvider, LLMProvider } from '../llm/index.js';
 import type { ChatTurn } from '../llm/provider.js';
@@ -118,18 +118,6 @@ interface Focus {
 
 function resolveFocus(db: DB, repoId: string, focus: AskRequest['focus']): Focus {
   if (!focus) return { paths: [], text: '' };
-  if (focus.componentId) {
-    const c = getArchitecture(db, repoId).components.find((x) => x.id === focus.componentId);
-    if (c) return { paths: c.paths, text: `The user is asking about the component "${componentTitle(c)}" (${c.type}): ${c.summary ?? c.description}` };
-  }
-  if (focus.connectionId) {
-    const e = findConnection(getArchitecture(db, repoId), focus.connectionId);
-    if (e)
-      return {
-        paths: [...new Set(e.evidence.map((x) => x.path))],
-        text: `The user is asking about the connection ${e.from} → ${e.to} (${e.kind}, "${e.label}"): ${e.description}`,
-      };
-  }
   if (focus.path) {
     try {
       const ix = new RepoIndex(db, repoId);

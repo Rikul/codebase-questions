@@ -3,18 +3,7 @@ import express from 'express';
 import type { Request, Response } from 'express';
 import multer from 'multer';
 import type { AskEvent, AskRequest, Category, CommitType, JobEvent, ReviewSeverity, SizeBucket } from '@cq/shared';
-import {
-  CategorySchema,
-  MAX_CITED,
-  MAX_CITED_PATHS,
-  MAX_REPO_NAME,
-  REVIEW_SEVERITIES,
-  SYMBOL_GROUPS,
-  defaultExpanded,
-  descendants,
-  findConnection,
-  focusView,
-} from '@cq/shared';
+import { CategorySchema, MAX_CITED, MAX_CITED_PATHS, MAX_REPO_NAME, REVIEW_SEVERITIES, SYMBOL_GROUPS } from '@cq/shared';
 import { z } from 'zod';
 import type { Auth } from '../auth.js';
 import { COOKIE_NAME, mintCode } from '../auth.js';
@@ -33,11 +22,10 @@ import { invalidateVectors } from '../qa/retrieve.js';
 import { invalidateSymbols, listSymbols, symbolDetail } from '../search/symbols.js';
 import { quickSearch, searchText } from '../search/text.js';
 import { citedSymbols } from './citedSymbols.js';
-import { fileContent, fileTree, getArchitecture, refactorReport, snippet, staticFindings } from './queries.js';
+import { fileContent, fileTree, refactorReport, staticFindings } from './queries.js';
 import { clickableIdentifiers, explain } from '../agent/explain.js';
 import { listCommits, repoStats } from '../history/commits.js';
 import { getReview, listReviews, reviewRunning, runningFileReviews, staticForReview, streamReview } from '../agent/review.js';
-import { answerOnDiagram } from '../agent/diagram.js';
 import { RepoIndex } from '../agent/tools.js';
 import { fileHistory, repoHistorySummary } from '../history/index.js';
 import { blame, commitDetails, symbolHistory } from '../history/symbol.js';
@@ -48,8 +36,6 @@ const AskSchema = z.object({
   conversationId: z.number().int().optional(),
   focus: z
     .object({
-      componentId: z.string().optional(),
-      connectionId: z.string().optional(),
       path: z.string().optional(),
       symbol: z.object({ name: z.string().optional(), line: z.number().int().optional() }).optional(),
       snippet: z.object({ text: z.string().max(20_000), startLine: z.number().int().optional(), endLine: z.number().int().optional() }).optional(),
@@ -89,7 +75,6 @@ function optionalName(raw: unknown): string | undefined {
   return parsed.data;
 }
 const ReviewRequestSchema = z.object({ path: z.string().min(1).max(1000).optional(), refresh: z.boolean().optional() });
-const QuestionSchema = z.object({ question: z.string().min(1).max(1000), refresh: z.boolean().optional() });
 
 /** Run an agent task over SSE, forwarding its events until it finishes or the client leaves. */
 async function streamTask(res: Response, task: (emit: (e: unknown) => void, isClosed: () => boolean) => Promise<void>) {
@@ -317,72 +302,6 @@ export function apiRouter(db: DB, llm: LLMProvider, embeddings: EmbeddingProvide
     };
     jobEvents.on(job.jobId, on);
     req.on('close', cleanup);
-  });
-
-  r.get('/repos/:id/architecture', (req, res) => {
-    if (getRepo(req, res)) res.json(getArchitecture(db, req.params.id));
-  });
-
-  r.get('/repos/:id/components/:cid', (req, res) => {
-    if (!getRepo(req, res)) return;
-    const arch = getArchitecture(db, req.params.id);
-    const c = arch.components.find((x) => x.id === req.params.cid);
-    if (!c) return void res.status(404).json({ error: 'Component not found' });
-    // A component's files include those of the components inside it.
-    const ids = [...descendants(arch, c.id)];
-    const files = (
-      db
-        .prepare(
-          `SELECT path, lang, lines, summary, json_extract(meta, '$.history') AS history FROM files WHERE repo_id=? AND json_extract(meta, '$.component') IN (${ids.map(() => '?').join(',')}) ORDER BY path`,
-        )
-        .all(req.params.id, ...ids) as any[]
-    ).slice(0, 300);
-    for (const f of files) f.history = f.history ? JSON.parse(f.history) : null;
-    const inside = new Set(ids);
-    const incoming = arch.connections.filter((e) => inside.has(e.to) && !inside.has(e.from));
-    const outgoing = arch.connections.filter((e) => inside.has(e.from) && !inside.has(e.to));
-    res.json({ component: c, files, incoming, outgoing });
-  });
-
-  r.get('/repos/:id/connections/:eid', (req, res) => {
-    if (!getRepo(req, res)) return;
-    const arch = getArchitecture(db, req.params.id);
-    // A diagram edge id names the pair of *visible* components; what it stands for depends on which
-    // components the viewer has expanded (a collapsed one merges its descendants' links). The client
-    // sends its expanded set (and the component it is drilled into) so the edge resolves exactly as
-    // drawn; without them, use the default view.
-    const ids = new Set(arch.components.map((c) => c.id));
-    const expanded = typeof req.query.expanded === 'string' ? new Set(req.query.expanded.split(',').filter((id) => ids.has(id))) : defaultExpanded(arch);
-    const focus = typeof req.query.focus === 'string' && ids.has(req.query.focus) ? req.query.focus : null;
-    const e = focusView(arch, focus, expanded).connections.find((x) => x.id === req.params.eid) ?? findConnection(arch, req.params.eid);
-    if (!e) return void res.status(404).json({ error: 'Connection not found' });
-    const snippets = e.evidence
-      .slice(0, 6)
-      .map((ev) => ({ ...snippet(db, req.params.id, ev.path, ev.startLine, ev.endLine), note: ev.note ?? null }))
-      .filter((s) => s.code != null);
-    res.json({ connection: e, from: arch.components.find((c) => c.id === e.from), to: arch.components.find((c) => c.id === e.to), snippets });
-  });
-
-  /** File-level import graph, optionally scoped to one component. */
-  r.get('/repos/:id/graph', (req, res) => {
-    if (!getRepo(req, res)) return;
-    const scope = typeof req.query.scope === 'string' ? req.query.scope : null;
-    const files = db
-      .prepare(`SELECT path, lang, lines, summary, json_extract(meta, '$.component') AS component FROM files WHERE repo_id=?`)
-      .all(req.params.id) as any[];
-    // A component's scope includes the components nested inside it.
-    const scopeIds = scope ? descendants(getArchitecture(db, req.params.id), scope) : null;
-    const inScope = new Set(files.filter((f) => !scopeIds || scopeIds.has(f.component)).map((f) => f.path));
-    const edges = (db.prepare(`SELECT src, dst, kind, line FROM file_edges WHERE repo_id=? AND kind='import'`).all(req.params.id) as any[]).filter(
-      (e) => inScope.has(e.src) || inScope.has(e.dst),
-    );
-    const touched = new Set([...inScope, ...edges.flatMap((e) => [e.src, e.dst])]);
-    const nodes = files.filter((f) => touched.has(f.path)).slice(0, 400);
-    const ids = new Set(nodes.map((n) => n.path));
-    res.json({
-      nodes: nodes.map((n) => ({ path: n.path, lang: n.lang, lines: n.lines, summary: n.summary, component: n.component, external: !inScope.has(n.path) })),
-      edges: edges.filter((e) => ids.has(e.src) && ids.has(e.dst)).map((e) => ({ from: e.src, to: e.dst, line: e.line })),
-    });
   });
 
   r.get('/repos/:id/insights', (req, res) => {
@@ -656,14 +575,6 @@ export function apiRouter(db: DB, llm: LLMProvider, embeddings: EmbeddingProvide
     if (row.status === 'running' || row.status === 'queued')
       return void res.status(409).json({ error: 'Analysis is in progress; review the code once it finishes.' });
     await streamTask(res, (emit) => streamReview(db, llm, embeddings, row.id, parsed.data, emit));
-  });
-
-  r.post('/repos/:id/diagram/answer', async (req, res) => {
-    const row = getRepo(req, res);
-    if (!row) return;
-    const parsed = QuestionSchema.safeParse(req.body);
-    if (!parsed.success) return void res.status(400).json({ error: parsed.error.issues[0].message });
-    await streamTask(res, (emit) => answerOnDiagram(db, llm, embeddings, row.id, parsed.data.question, Boolean(parsed.data.refresh), emit));
   });
 
   // ---------- git history ----------

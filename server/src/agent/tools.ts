@@ -27,7 +27,7 @@ export interface SymbolRow {
   signature: string | null;
 }
 
-/** Repo-scoped, read-only data access shared by tools, explainers and diagrams. */
+/** Repo-scoped, read-only data access shared by tools, the explainer, reviews and Ask. */
 /**
  * Grep patterns come from the model, which a repository can try to steer, and JavaScript regexes have no
  * time limit: a pattern like (a+)+$ would hold up every request. Only a vm script can be stopped, so the

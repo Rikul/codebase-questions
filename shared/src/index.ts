@@ -344,8 +344,6 @@ export interface ChatMessage {
 }
 
 export interface AskFocus {
-  componentId?: string;
-  connectionId?: string;
   path?: string;
   symbol?: { name?: string; line?: number };
   snippet?: { text: string; startLine?: number; endLine?: number };
@@ -459,25 +457,6 @@ export type ExplainEvent =
   | { type: 'target'; target: ExplainTarget }
   | { type: 'facts'; facts: ExplainFacts }
   | { type: 'result'; explanation: Explanation; cached: boolean; createdAt: string };
-
-// ---------- "Ask the diagram" ----------
-
-export const DiagramAnswerSchema = z.object({
-  answerMd: markdownField('Concise markdown answer with [path:start-end] citations'),
-  highlight: z.object({ componentIds: z.array(z.string()), connectionIds: z.array(z.string()) }),
-  tour: z
-    .array(
-      z.object({
-        componentId: z.string().optional(),
-        connectionId: z.string().optional(),
-        caption: z.string().describe('One or two sentences for this stop'),
-        ref: CodeRefSchema.optional(),
-      }),
-    )
-    .describe('Ordered walkthrough of the answer across the diagram'),
-});
-export type DiagramAnswer = z.infer<typeof DiagramAnswerSchema>;
-export type DiagramEvent = AgentStreamEvent | { type: 'result'; answer: DiagramAnswer; cached: boolean };
 
 // ---------- Code review ----------
 

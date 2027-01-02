@@ -49,9 +49,7 @@ function repoMenu(repo: RepoSummary, busy: boolean, onReanalyze: (mode: 'update'
       : [
           {
             label: 'Pull latest',
-            hint: settled
-              ? 'Fetch the latest commits and redo only what changed; with few changed files the labels, insights and review are kept'
-              : UNTIL_FINISHED,
+            hint: settled ? 'Fetch the latest commits and redo only what changed; with few changed files the insights and review are kept' : UNTIL_FINISHED,
             disabled: !canReanalyze,
             onClick: () => onReanalyze('update'),
           },

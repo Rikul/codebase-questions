@@ -215,14 +215,6 @@ CREATE TABLE IF NOT EXISTS refactor_reports (
   report TEXT NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS diagram_answers (
-  repo_id TEXT NOT NULL REFERENCES repos(id) ON DELETE CASCADE,
-  question TEXT NOT NULL,
-  content TEXT NOT NULL,
-  created_at TEXT NOT NULL DEFAULT (datetime('now')),
-  PRIMARY KEY (repo_id, question)
-);
-
 CREATE TABLE IF NOT EXISTS commits (
   repo_id TEXT NOT NULL REFERENCES repos(id) ON DELETE CASCADE,
   sha TEXT NOT NULL,
@@ -351,8 +343,9 @@ function migrate(db: DB) {
     END;
   `),
   )();
-  // Flows (sequence diagrams) were removed.
+  // Flows (sequence diagrams) and ask-the-diagram were removed.
   db.exec('DROP TABLE IF EXISTS flows');
+  db.exec('DROP TABLE IF EXISTS diagram_answers');
   backfillCommitStats(db);
 }
 
@@ -398,7 +391,6 @@ export function clearAnalysis(db: DB, repoId: string) {
       'connections',
       'insights',
       'suggested_questions',
-      'diagram_answers',
       'commits',
       'file_commits',
       'symbol_history',

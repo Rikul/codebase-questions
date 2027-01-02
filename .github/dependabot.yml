@@ -11,6 +11,10 @@
        # 0.26+ cannot load the grammars in tree-sitter-wasms (built in the older "dylink" format).
        - dependency-name: web-tree-sitter
          versions: [">=0.26.0"]
+       # 7+ has no createProgram()/createSourceFile() in its main entry, which the server's code
+       # intelligence uses, and typescript-eslint does not support it yet.
+       - dependency-name: typescript
+         versions: [">=7.0.0"]
      commit-message:
        prefix: "chore(deps)"
      groups:

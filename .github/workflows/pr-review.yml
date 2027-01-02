@@ -13,8 +13,10 @@ permissions:
 jobs:
   review:
     # Pushes to a PR, or a "/review" comment on a PR from the repo owner or a member.
+    # Dependabot's PRs are skipped: their runs cannot read the Actions secrets, so api_key would be empty.
     if: >-
-      github.event_name != 'issue_comment' ||
+      (github.event_name != 'issue_comment' &&
+       github.event.pull_request.user.login != 'dependabot[bot]') ||
       (github.event.issue.pull_request &&
        contains(fromJSON('["OWNER","MEMBER"]'), github.event.comment.author_association) &&
        (github.event.comment.body == '/review' ||

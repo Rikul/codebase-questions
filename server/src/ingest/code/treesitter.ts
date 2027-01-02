@@ -605,11 +605,21 @@ async function parserFor(grammar: string): Promise<Parser | null> {
   return p;
 }
 
-export function treeSitterLoadError(): string | null {
-  if (initError || !grammarErrors.size) return initError;
-  const names = [...grammarErrors.keys()].sort();
-  const reasons = [...new Set(grammarErrors.values())];
-  return `tree-sitter grammar${names.length > 1 ? 's' : ''} ${names.join(', ')} failed to load: ${reasons.join('; ')}`;
+/**
+ * Why tree-sitter could not parse some of `langs`, or null. Load failures are kept for the life of
+ * the server, so only the languages asked about are reported.
+ */
+export function treeSitterLoadError(langs: Iterable<string>): string | null {
+  const grammars = [...new Set([...langs].flatMap((l) => SPECS[l]?.grammar ?? []))].sort();
+  if (!grammars.length) return null;
+  if (initError) return initError;
+  const byReason = new Map<string, string[]>();
+  for (const g of grammars) {
+    const reason = grammarErrors.get(g);
+    if (reason) byReason.set(reason, [...(byReason.get(reason) ?? []), g]);
+  }
+  if (!byReason.size) return null;
+  return [...byReason].map(([reason, names]) => `tree-sitter grammar${names.length > 1 ? 's' : ''} ${names.join(', ')} failed to load: ${reason}`).join('; ');
 }
 
 // ---------- extraction ----------

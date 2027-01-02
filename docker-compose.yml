@@ -37,7 +37,7 @@ services:
 
       # Main model: insights, explanations, reviews and answers.
       # The default is claude-sonnet-5-5 with Anthropic and gpt-5.1 with OpenAI.
-      # LLM_MODEL: "claude-sonnet-5-5"
+      # LLM_MODEL: "claude-sonnet-5-5"          # example
 
       # Cheaper model for the bulk per-file summaries. By default, the same as LLM_MODEL.
       # LLM_FAST_MODEL: "claude-haiku-5-5"      # example
@@ -53,12 +53,13 @@ services:
       # --- Semantic search ------------------------------------------------------------------
       # Adds search by meaning to keyword search. Needs OPENAI_API_KEY, and is on when it is set.
 
-      # EMBEDDING_PROVIDER: "openai"            # openai or none
+      # EMBEDDING_PROVIDER: "openai"            # example; openai or none
       # EMBEDDING_MODEL: "text-embedding-3-small"
 
       # --- Repositories and uploads ---------------------------------------------------------
 
-      # Read access to private GitHub repositories. Never written to disk or logs.
+      # Read access to private GitHub repositories. Kept out of logs, and removed from
+      # the checkout once cloning finishes.
       # GITHUB_TOKEN: ""                        # better in .env; GIT_TOKEN works too
 
       # MAX_REPO_MB: "500"                      # largest working tree, without .git

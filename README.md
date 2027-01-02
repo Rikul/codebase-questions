@@ -39,7 +39,7 @@ These are the ones you are most likely to change:
 | `LLM_FAST_MODEL` | same as `LLM_MODEL` | A cheaper model for the bulk per-file summaries. |
 | `OPENAI_BASE_URL` | none | Any OpenAI-compatible server, such as Ollama or vLLM. If it needs no key, also set `LLM_PROVIDER=openai`. |
 | `APP_PORT` | `3456` | The port on your machine (Docker Compose only). |
-| `GITHUB_TOKEN` | none | Read access to private GitHub repositories. Never written to disk or logs. |
+| `GITHUB_TOKEN` | none | Read access to private GitHub repositories. Kept out of logs, and removed from the checkout once cloning finishes. |
 | `MAX_LLM_FILES` | `150` | How many of the most central files the model summarizes. The rest get static summaries. |
 | `HISTORY_DEPTH` | `1000` | Commits of git history to clone (`0` = all, `-1` = none). |
 | `OSV_MODE` | `online` | The dependency check sends package names and versions to osv.dev. Use `offline` to download the databases instead, or `off`. |

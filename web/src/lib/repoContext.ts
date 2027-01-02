@@ -25,7 +25,7 @@ export interface RepoCtx {
   openTarget: (t: FileTarget) => void;
   /** Open the Review tab on a file's review (starting it if needed), or on the full codebase review. */
   openReview: (path?: string) => void;
-  /** Open the Static Analysis tab, optionally filtered to a file or folder. */
+  /** Open Security › Tools (the static analysis findings), optionally filtered to a file or folder. */
   openStatic: (path?: string) => void;
   /** Open Code › Search with this text. */
   openSearch: (q: string) => void;

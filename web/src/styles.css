@@ -3170,7 +3170,7 @@ code.plain {
   gap: 8px;
 }
 
-/* All nine tabs do not fit in one row. */
+/* All the tabs do not fit in one row. */
 @media (max-width: 960px) {
   .tabs {
     display: none;

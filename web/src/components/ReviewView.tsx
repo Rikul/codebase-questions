@@ -111,7 +111,7 @@ export function ReviewView({ path }: { path: string | null }) {
     };
   }, [path, listLoaded, liveFull, repo.id, repo.status, run]);
 
-  // Static analysis findings for this scope (the whole repo, or this file), for the strip linking to the Static Analysis tab.
+  // Static analysis findings for this scope (the whole repo, or this file), for the strip linking to Security › Tools.
   const [statics, setStatics] = useState<StaticFindingList | null>(null);
   useEffect(() => {
     let active = true;
@@ -241,7 +241,7 @@ export function ReviewView({ path }: { path: string | null }) {
                 </button>
               )}
               <button className="btn sm" onClick={() => openStatic(path ?? undefined)}>
-                Open Static Analysis
+                Open in Security
               </button>
             </div>
           )}

@@ -409,7 +409,7 @@ export function heuristicInsights(ctx: RepoContext, cat: Category, arch: Archite
         bodyMd: `${hits.length} finding(s) from ${tool}, most severe first:\n\n${hits
           .slice(0, 12)
           .map((h) => `- **${h.severity}** \`${h.path}${h.startLine ? `:${h.startLine}` : ''}\` — ${truncate(h.message.replace(/\s+/g, ' '), 160)}`)
-          .join('\n')}${hits.length > 12 ? `\n\n…and ${hits.length - 12} more in the Static Analysis tab.` : ''}`,
+          .join('\n')}${hits.length > 12 ? `\n\n…and ${hits.length - 12} more under Tools in the Security tab.` : ''}`,
         refs: hits
           .filter((h) => h.startLine)
           .slice(0, 12)

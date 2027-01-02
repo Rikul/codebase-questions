@@ -11,12 +11,14 @@ export const TABS = [
   { id: 'repository', label: `${CATEGORY_META.repository.icon} Repository` },
   { id: 'ask', label: '✦ Ask' },
   { id: 'review', label: '✓ Review' },
-  { id: 'static', label: '⚑ Static Analysis' },
   { id: 'refactor', label: '♻ Refactoring' },
   // 'files' keeps old links working; the tab holds the file explorer, symbols and search.
   { id: 'files', label: '▤ Code' },
 ] as const;
 export type TabId = (typeof TABS)[number]['id'];
+
+/** The Security tab's page with every tool's findings; its other tool pages are named after the tool. */
+export const ALL_TOOLS = 'all';
 
 /** Sections of the Files tab's details panel. */
 export const DETAILS = [
@@ -77,7 +79,11 @@ function focusTab(p: URLSearchParams, tab: TabId, key: string, path?: string | n
 export function useRepoUrl() {
   const [params, setParams] = useSearchParams();
   // Unknown tabs (including 'architecture', from old links) open Onboarding.
-  const tab: TabId = TABS.find((t) => t.id === params.get('tab'))?.id ?? 'onboarding';
+  // Static analysis had its own tab; links to it open Security › Tools.
+  const oldStatic = params.get('tab') === 'static';
+  const tab: TabId = oldStatic ? 'security' : (TABS.find((t) => t.id === params.get('tab'))?.id ?? 'onboarding');
+  /** The open tool page of the Security tab; null is its overview. */
+  const securityTool = params.get('tool') || (oldStatic ? ALL_TOOLS : null);
 
   const setTab = useCallback(
     (t: TabId) =>
@@ -107,7 +113,17 @@ export function useRepoUrl() {
     [setParams],
   );
   const openReview = useCallback((path?: string) => setParams((p) => focusTab(p, 'review', 'rpath', path)), [setParams]);
-  const openStatic = useCallback((path?: string | null) => setParams((p) => focusTab(p, 'static', 'spath', path)), [setParams]);
+  /** Open the Security tab on a tool's findings (or ALL_TOOLS), optionally narrowed to a path; null opens its overview. */
+  const openSecurity = useCallback(
+    (tool: string | null, path?: string | null) =>
+      setParams((p) => {
+        focusTab(p, 'security', 'spath', path);
+        if (tool) p.set('tool', tool);
+        else p.delete('tool');
+        return p;
+      }),
+    [setParams],
+  );
   // Replaces the current history entry (no new one): the next navigation pushes, and Back returns here.
   const markFilePosition = useCallback(
     (line: number) =>
@@ -177,6 +193,7 @@ export function useRepoUrl() {
   return {
     tab,
     reviewPath: params.get('rpath'),
+    securityTool,
     staticPath: params.get('spath'),
     fileTarget,
     codeView,
@@ -188,7 +205,7 @@ export function useRepoUrl() {
     setTab,
     showFile,
     openReview,
-    openStatic,
+    openSecurity,
     markFilePosition,
   };
 }

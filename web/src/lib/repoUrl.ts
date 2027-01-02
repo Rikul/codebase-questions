@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from 'react';
+import { useCallback, useEffect, useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import type { FileTarget } from '../components/FilesView';
 import { CATEGORY_META } from './format';
@@ -84,6 +84,18 @@ export function useRepoUrl() {
   const tab: TabId = oldStatic ? 'security' : (TABS.find((t) => t.id === params.get('tab'))?.id ?? 'onboarding');
   /** The open tool page of the Security tab; null is its overview. */
   const securityTool = params.get('tool') || (oldStatic ? ALL_TOOLS : null);
+  // Rewrite an old link in place, so later navigation keeps the tool page.
+  useEffect(() => {
+    if (!oldStatic) return;
+    setParams(
+      (p) => {
+        p.set('tab', 'security');
+        if (!p.get('tool')) p.set('tool', ALL_TOOLS);
+        return p;
+      },
+      { replace: true },
+    );
+  }, [oldStatic, setParams]);
 
   const setTab = useCallback(
     (t: TabId) =>

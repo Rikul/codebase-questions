@@ -618,6 +618,8 @@ export type StaticRun = z.infer<typeof StaticRunSchema>;
 export interface StaticFindingList {
   findings: (StaticFinding & { id: number })[];
   runs: StaticRun[];
+  /** Worst severity each tool found in the whole repository, whatever the filter. */
+  worst: Record<string, ReviewSeverity>;
   total: number;
 }
 

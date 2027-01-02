@@ -1,19 +1,23 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { ReviewSeverity, StaticFinding, StaticFindingList, StaticRun } from '@cq/shared';
 import { REVIEW_SEVERITIES } from '@cq/shared';
+import { api } from '../lib/api';
 import { useRepo } from '../lib/repoContext';
 import { CodeRef } from './CodeRef';
 import { SevDot } from './ReviewView';
 
 type Finding = StaticFinding & { id: number };
 
-export const TOOL_LABELS: Record<string, string> = {
+const TOOL_LABELS: Record<string, string> = {
   patterns: 'Built-in patterns',
   semgrep: 'Semgrep',
   opengrep: 'Opengrep',
   gitleaks: 'Gitleaks (secrets)',
   'osv-scanner': 'OSV-Scanner (dependencies)',
 };
+
+/** A tool's display name. The tool can come from the URL, so inherited keys (`__proto__`) must not match. */
+export const toolLabel = (tool: string) => (Object.hasOwn(TOOL_LABELS, tool) ? TOOL_LABELS[tool] : tool);
 
 export const STATUS_TEXT: Record<StaticRun['status'], string> = {
   ran: 'ran',
@@ -39,26 +43,29 @@ const loc = (f: Finding) => (f.startLine ? `:${f.startLine}${f.endLine && f.endL
  * Findings from the built-in patterns and the external tools (semgrep, gitleaks, osv-scanner), grouped
  * by file: the Tools pages of the Security tab. `tool` narrows to one tool, `scope` to one file or folder.
  */
-export function StaticAnalysisView({
-  data,
-  error,
-  tool,
-  scope,
-  onClearScope,
-}: {
-  data: StaticFindingList | null;
-  error: string | null;
-  tool: string | null;
-  scope: string | null;
-  onClearScope: () => void;
-}) {
-  const { paths, openCode, openReview, askAbout } = useRepo();
+export function StaticAnalysisView({ tool, scope, onClearScope }: { tool: string | null; scope: string | null; onClearScope: () => void }) {
+  const { repo, paths, openCode, openReview, askAbout } = useRepo();
   // Tools also scan files the index leaves out (lockfiles, generated files): those cannot be opened or reviewed.
   // Until the indexed paths have loaded (or if they fail to), nothing is treated as openable.
   const indexed = (p: string) => Boolean(paths?.has(p));
+  const [data, setData] = useState<StaticFindingList | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const [sev, setSev] = useState<ReviewSeverity | null>(null);
   const [kind, setKind] = useState<string>('');
   const [text, setText] = useState('');
+  useEffect(() => {
+    let active = true;
+    setData(null);
+    setError(null);
+    // The scope is applied on the server, before the result limit.
+    api<StaticFindingList>(`/repos/${repo.id}/static-findings?limit=5000${scope ? `&scope=${encodeURIComponent(scope)}` : ''}`)
+      .then((d) => active && setData(d))
+      .catch((e) => active && setError((e as Error).message));
+    return () => {
+      active = false;
+    };
+  }, [repo.id, repo.status, scope]);
+
   const all = data?.findings ?? [];
   const runs = data?.runs ?? [];
   const q = text.trim().toLowerCase();
@@ -92,10 +99,10 @@ export function StaticAnalysisView({
           <div className="muted small" style={{ fontWeight: 600 }}>
             ⚑ Security tools
           </div>
-          <h2 style={{ fontSize: 22, letterSpacing: '-0.01em' }}>{tool ? (TOOL_LABELS[tool] ?? tool) : 'All tools'}</h2>
+          <h2 style={{ fontSize: 22, letterSpacing: '-0.01em' }}>{tool ? toolLabel(tool) : 'All tools'}</h2>
           <div className="muted small">
             {toolsRan.length
-              ? `Built-in patterns plus ${toolsRan.map((r) => `${TOOL_LABELS[r.tool] ?? r.tool}${r.version ? ` ${r.version}` : ''}`).join(', ')}.`
+              ? `Built-in patterns plus ${toolsRan.map((r) => `${toolLabel(r.tool)}${r.version ? ` ${r.version}` : ''}`).join(', ')}.`
               : 'Only the built-in patterns ran. These are regex matches, so check each one in the code.'}{' '}
             Findings are leads, not verdicts; the code review confirms the important ones.
           </div>
@@ -114,7 +121,7 @@ export function StaticAnalysisView({
                 .filter((r) => r.tool !== 'patterns' && r.status !== 'ran' && r.status !== 'disabled')
                 .map((r) => (
                   <li key={r.tool}>
-                    <b>{TOOL_LABELS[r.tool] ?? r.tool}</b> ({STATUS_TEXT[r.status]}
+                    <b>{toolLabel(r.tool)}</b> ({STATUS_TEXT[r.status]}
                     {r.note ? `: ${r.note}` : ''}). {HOW_TO_ENABLE[r.tool]}
                   </li>
                 ))}
@@ -126,14 +133,14 @@ export function StaticAnalysisView({
           .filter((r) => r.status === 'ran' && r.note && r.tool !== 'patterns')
           .map((r) => (
             <div key={`n-${r.tool}`} className="small muted">
-              {TOOL_LABELS[r.tool] ?? r.tool}: {r.note}.
+              {toolLabel(r.tool)}: {r.note}.
             </div>
           ))}
         {runs
           .filter((r) => r.status === 'failed')
           .map((r) => (
             <div key={r.tool} className="error-box small">
-              {TOOL_LABELS[r.tool] ?? r.tool} failed: {r.note}
+              {toolLabel(r.tool)} failed: {r.note}
             </div>
           ))}
         {data && (
@@ -209,7 +216,7 @@ export function StaticAnalysisView({
             {list.slice(0, 50).map((f) => (
               <div key={f.id} className="static-row">
                 <span className={`sev ${f.severity}`}>{f.severity}</span>
-                <span className="chip" title={TOOL_LABELS[f.tool] ?? f.tool}>
+                <span className="chip" title={toolLabel(f.tool)}>
                   {f.tool}
                 </span>
                 <div className="grow" style={{ minWidth: 0 }}>

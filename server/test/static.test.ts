@@ -292,6 +292,10 @@ describe('external tools in the pipeline', () => {
     expect(runs.get('gitleaks')).toMatchObject({ status: 'ran', findings: 1 });
     expect(runs.get('osv-scanner')?.status).toBe('not-installed');
 
+    // The sidebar asks for one finding: the worst severities still cover every tool.
+    expect(staticFindings(db, repoId, { limit: 1 }).worst).toEqual(
+      Object.fromEntries([...new Set(all.findings.map((f) => f.tool))].map((t) => [t, all.findings.find((f) => f.tool === t)!.severity])),
+    );
     const semgrep = staticFindings(db, repoId, { tool: 'semgrep' }).findings;
     expect(semgrep).toHaveLength(1); // the finding outside the checkout was dropped
     expect(semgrep[0]).toMatchObject({ path: 'src/services/userService.ts', startLine: 4, severity: 'high', kind: 'security' });

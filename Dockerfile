@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 
 # ---- build ----
-FROM node:22-slim AS build
+FROM node:26-slim AS build
 WORKDIR /app
 # Toolchain in case better-sqlite3 has no prebuilt binary for this platform.
 RUN apt-get update && apt-get install -y --no-install-recommends python3 make g++ ca-certificates && rm -rf /var/lib/apt/lists/*
@@ -46,7 +46,7 @@ RUN set -eu; \
 # A Python tool: installed into a virtualenv from hash-pinned requirements, on the same base as the
 # runtime so the interpreter matches. To bump it, edit docker/snarl.in and recompile (see the
 # header of docker/snarl-requirements.txt).
-FROM node:22-slim AS snarl
+FROM node:26-slim AS snarl
 RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates python3 python3-venv && rm -rf /var/lib/apt/lists/*
 COPY docker/snarl-requirements.txt /tmp/
 RUN python3 -m venv /opt/snarl \
@@ -58,7 +58,7 @@ RUN mkdir /tmp/warm && cd /tmp/warm \
  && XDG_CACHE_HOME=/opt/snarl-cache /opt/snarl/bin/snarl --json -o /tmp/warm.json .
 
 # ---- runtime ----
-FROM node:22-slim
+FROM node:26-slim
 RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates tini python3 && rm -rf /var/lib/apt/lists/*
 # Static analysis tools: found on PATH by the app (STATIC_TOOLS=auto). opengrep runs the semgrep
 # rules (SEMGREP_RULES), without semgrep's Python install. STATIC_TOOLS=none, SEMGREP_RULES=none,

@@ -20,9 +20,9 @@ export function errorDetails(error: unknown): Record<string, unknown> {
         path: issue.path.join('.'),
         code: issue.code,
         ...('expected' in issue ? { expected: issue.expected } : {}),
-        // Zod invalid_type uses a type name here, never the actual response value.
-        ...(issue.code === 'invalid_type' ? { receivedType: issue.received } : {}),
-        ...(issue.code === 'invalid_enum_value' ? { allowedValues: issue.options } : {}),
+        // Zod only gives the received type in the message: a type name there, never the actual response value.
+        ...(issue.code === 'invalid_type' ? { receivedType: /, received (\w+)$/.exec(issue.message)?.[1] } : {}),
+        ...(issue.code === 'invalid_value' ? { allowedValues: issue.values } : {}),
       })),
     };
   }

@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { zodToJsonSchema } from 'zod-to-json-schema';
+import { toolJsonSchema } from '../src/llm/agent.js';
 
 // Point DATA_DIR at a temp dir before the app modules read their config.
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cq-tools-'));
@@ -201,7 +201,7 @@ describe('repoTools catalog', async () => {
     const catalog = plain.map((t) => ({
       name: t.name,
       description: t.description,
-      schema: zodToJsonSchema(t.schema, { target: 'jsonSchema7', $refStrategy: 'none' }),
+      schema: toolJsonSchema(t.schema),
       hasLabel: typeof t.label === 'function',
     }));
     expect(catalog).toMatchSnapshot();

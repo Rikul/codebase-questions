@@ -1,9 +1,9 @@
 import Anthropic from '@anthropic-ai/sdk';
-import { zodToJsonSchema } from 'zod-to-json-schema';
 import type { AgentOptions, AgentResult } from './agent.js';
 import { AgentSession, submitName, toolJsonSchema } from './agent.js';
 import type { CompleteOptions, JSONOptions, LLMProvider } from './provider.js';
 import { withRetry } from './provider.js';
+import { toJsonSchema } from './schema.js';
 import { OUTPUT_TOKENS, moreOutputTokens, withOutputLimit } from './limits.js';
 
 export const DEFAULT_ANTHROPIC_MODEL = 'claude-sonnet-5-5';
@@ -56,8 +56,7 @@ export class AnthropicProvider implements LLMProvider {
   }
 
   async completeJSON<T>(opts: JSONOptions<T>): Promise<T> {
-    const schema = zodToJsonSchema(opts.schema, { target: 'jsonSchema7', $refStrategy: 'none' }) as Record<string, unknown>;
-    delete schema.$schema;
+    const schema = toJsonSchema(opts.schema);
     const model = this.pick(opts.fast);
     const request = (maxTokens: number) =>
       withRetry(() =>

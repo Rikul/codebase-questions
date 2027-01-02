@@ -598,7 +598,7 @@ export const StaticFindingSchema = z.object({
   endLine: z.number().int().nullable().optional(),
   message: z.string(),
   /** Tool-specific details, e.g. a rule's help link or a vulnerable package and its fixed version. */
-  extra: z.record(z.unknown()).optional(),
+  extra: z.record(z.string(), z.unknown()).optional(),
 });
 export type StaticFinding = z.infer<typeof StaticFindingSchema>;
 

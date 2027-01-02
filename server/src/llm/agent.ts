@@ -1,6 +1,6 @@
 import type { z } from 'zod';
-import { zodToJsonSchema } from 'zod-to-json-schema';
 import type { ChatTurn } from './provider.js';
+import { toJsonSchema } from './schema.js';
 
 /** A read-only capability the model can call while investigating. */
 export interface AgentTool {
@@ -46,9 +46,8 @@ export interface AgentResult<T = unknown> {
 const MAX_TOOL_OUTPUT = 24_000;
 const TOTAL_BUDGET = 160_000;
 
-export function toolJsonSchema(schema: z.ZodType<any>, target: 'jsonSchema7' | 'openApi3' = 'jsonSchema7'): Record<string, unknown> {
-  const s = zodToJsonSchema(schema, { target, $refStrategy: 'none' }) as Record<string, unknown>;
-  delete s.$schema;
+export function toolJsonSchema(schema: z.ZodType<any>, target: 'draft-7' | 'openapi-3.0' = 'draft-7'): Record<string, unknown> {
+  const s = toJsonSchema(schema, target);
   if (!s.type) s.type = 'object';
   return s;
 }

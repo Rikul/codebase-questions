@@ -1,16 +1,138 @@
+# Codebase Questions
+#
+#   docker compose up -d --build                     build and start
+#   docker compose logs app | grep "Access code"     get the one-time login code
+#
+# Every setting is optional. To change one, either:
+#   - uncomment its line under `environment` below, or
+#   - put it in a .env file next to this one (cp .env.example .env).
+# If a setting is in both places, the value here wins. Commented lines show the default unless
+# marked "example". Keep the values quoted, and run `docker compose up -d` to apply a change.
+#
+# Keep secrets (API keys, GITHUB_TOKEN) in .env: it is ignored by git, this file is not.
+
 services:
   app:
     build: .
     image: codebase-questions:latest
     ports:
+      # host:container. Change the host port here or with APP_PORT in .env.
+      # To accept connections from this machine only: "127.0.0.1:${APP_PORT:-3456}:3000"
       - "${APP_PORT:-3456}:3000"
     env_file:
       - path: .env
         required: false
     environment:
+      # Where the database and checkouts are kept: the `data` volume below.
       DATA_DIR: /data
+
+      # --- LLM ------------------------------------------------------------------------------
+      # Set one API key. With none, the app runs offline: static analysis only.
+
+      # ANTHROPIC_API_KEY: ""                   # better in .env
+      # OPENAI_API_KEY: ""                      # better in .env
+
+      # anthropic, openai or mock (offline). By default, picked from the key that is set.
+      # LLM_PROVIDER: "anthropic"               # example
+
+      # Main model: insights, explanations, reviews and answers.
+      # The default is claude-sonnet-5-5 with Anthropic and gpt-5.1 with OpenAI.
+      # LLM_MODEL: "claude-sonnet-5-5"
+
+      # Cheaper model for the bulk per-file summaries. By default, the same as LLM_MODEL.
+      # LLM_FAST_MODEL: "claude-haiku-5-5"      # example
+
+      # Other API endpoints. OPENAI_BASE_URL takes any OpenAI-compatible server (Ollama, vLLM, ...);
+      # if it needs no key, also set LLM_PROVIDER to "openai", and set LLM_MODEL to a model it serves.
+      # OPENAI_BASE_URL: "http://host.docker.internal:11434/v1"   # example
+      # ANTHROPIC_BASE_URL: "https://api.anthropic.com"
+
+      # LLM_CONCURRENCY: "4"                    # parallel model calls during analysis
+      # LLM_MAX_OUTPUT_TOKENS: "64000"          # cap on output tokens per call
+
+      # --- Semantic search ------------------------------------------------------------------
+      # Adds search by meaning to keyword search. Needs OPENAI_API_KEY, and is on when it is set.
+
+      # EMBEDDING_PROVIDER: "openai"            # openai or none
+      # EMBEDDING_MODEL: "text-embedding-3-small"
+
+      # --- Repositories and uploads ---------------------------------------------------------
+
+      # Read access to private GitHub repositories. Never written to disk or logs.
+      # GITHUB_TOKEN: ""                        # better in .env; GIT_TOKEN works too
+
+      # MAX_REPO_MB: "500"                      # largest working tree, without .git
+      # MAX_REPO_FILES: "20000"                 # files analyzed per repository
+      # MAX_FILE_BYTES: "400000"                # larger files are skipped
+      # MAX_UPLOAD_MB: "200"                    # largest ZIP or folder upload
+      # CLONE_TIMEOUT_MS: "300000"              # 5 minutes
+
+      # Git history. HISTORY_DEPTH is the number of commits to clone: 0 = all, -1 = none.
+      # Uploads keep all the history they include, unless it is -1.
+      # HISTORY_DEPTH: "1000"
+      # HISTORY_INDEX_COMMITS: "5000"           # commits indexed for timelines
+      # MAX_HISTORY_MB: "500"                   # a larger .git is dropped; the analysis goes on without history
+
+      # --- Analysis -------------------------------------------------------------------------
+
+      # How many of the most central files get a summary from the model. Lower it to spend less.
+      # MAX_LLM_FILES: "150"
+
+      # "Pull latest" keeps the insights and code review when at most this many files changed.
+      # INCREMENTAL_MAX_CHANGED_FILES: "20"
+
+      # Type-checked reference resolution for JS/TS. Past either limit, references are resolved by
+      # imports and names instead.
+      # TS_CHECKER_MAX_FILES: "6000"
+      # TS_CHECKER_BUDGET_MS: "180000"          # 3 minutes
+
+      # --- Static analysis tools ------------------------------------------------------------
+      # opengrep, gitleaks, osv-scanner and snarl are in the image.
+
+      # auto (every installed tool), none, or a list such as "opengrep,gitleaks".
+      # STATIC_TOOLS: "auto"
+      # STATIC_TOOL_TIMEOUT_MS: "180000"        # per tool, 3 minutes
+      # STATIC_MAX_FINDINGS: "500"              # kept per tool
+
+      # Rules for opengrep: "bundled", rule files or folders, and registry rulesets (p/...), separated
+      # by commas, or "none". p/default is downloaded from semgrep.dev.
+      # SEMGREP_RULES: "bundled,p/default"
+
+      # Your own gitleaks rules, as a path in the container (mount the file under `volumes`).
+      # By default, gitleaks' built-in rules.
+      # GITLEAKS_CONFIG: "/config/gitleaks.toml"   # example
+
+      # Dependency vulnerabilities: online (sends package names and versions to osv.dev), offline
+      # (downloads the databases and sends nothing) or off.
+      # OSV_MODE: "online"
+
+      # Turns off only snarl, the code health scores in the Refactoring tab. On by default.
+      # SNARL: "off"                            # example
+
+      # --- Login and network ----------------------------------------------------------------
+
+      # SESSION_DAYS: "30"                      # how long a login lasts
+
+      # Set both to "true" behind an HTTPS reverse proxy. With COOKIE_SECURE on, login over plain
+      # HTTP stops working. TRUST_PROXY lets login rate limiting see the client's real IP.
+      # COOKIE_SECURE: "false"
+      # TRUST_PROXY: "false"
+
+      # "true" removes the login. Never do this where other people can reach the app.
+      # AUTH_DISABLED: "false"
+
+      # --- Set by the image; no need to change ----------------------------------------------
+      # If you change PORT, change the container side of `ports` too.
+      # PORT: "3000"
+      # HOST: "0.0.0.0"
+      # SNARL_CACHE_DIR: "/opt/snarl-cache"
+      # WEB_DIST: "/app/web/dist"               # the built web app
     volumes:
       - data:/data
+      # - ./gitleaks.toml:/config/gitleaks.toml:ro   # for GITLEAKS_CONFIG
+    # For OPENAI_BASE_URL on the host machine; needed on Linux, built in with Docker Desktop.
+    # extra_hosts:
+    #   - "host.docker.internal:host-gateway"
     restart: unless-stopped
 
 volumes:

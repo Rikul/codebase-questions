@@ -23,7 +23,7 @@
     "openai": "^7.82.1",
     "p-limit": "^7.3.3",
     "tree-sitter-wasms": "^0.1.13",
-    "typescript": "^6.0.3",
+    "typescript": "^7.1.2",
     "web-tree-sitter": "^0.25.10",
     "zod": "^4.6.7"
   },

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Category } from '@cq/shared';
 import { AgentTrace } from './AgentTrace';
-import { CATEGORIES } from '@cq/shared';
+import { CATEGORIES, MAX_SUGGESTED_QUESTIONS } from '@cq/shared';
 import { api } from '../lib/api';
 import { useChat } from '../lib/chatStore';
 import { CATEGORY_META } from '../lib/format';
@@ -60,7 +60,12 @@ export function Chat({ intent, onIntentConsumed }: { intent: AskIntent | null; o
     else if (intent.question) store.set({ input: intent.question });
   }, [intent, onIntentConsumed, store]);
 
-  const shownSuggestions = suggested.filter((s) => !category || s.category === category).slice(0, 8);
+  // With no category picked, take one question from each category in turn.
+  const pools = category ? [suggested.filter((s) => s.category === category)] : CATEGORIES.map((c) => suggested.filter((s) => s.category === c));
+  const shownSuggestions = Array.from({ length: MAX_SUGGESTED_QUESTIONS }, (_, i) => pools.map((qs) => qs[i]))
+    .flat()
+    .filter((s) => s !== undefined)
+    .slice(0, MAX_SUGGESTED_QUESTIONS);
 
   return (
     <div className="chat">

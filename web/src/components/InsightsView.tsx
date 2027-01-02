@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { Category, Insight } from '@cq/shared';
+import { MAX_SUGGESTED_QUESTIONS } from '@cq/shared';
 import { api } from '../lib/api';
 import { CATEGORY_META } from '../lib/format';
 import { useRepo } from '../lib/repoContext';
@@ -92,6 +93,8 @@ export function InsightsView({ category }: { category: Category }) {
  */
 export function SuggestedQuestions({ category, questions }: { category: Category; questions: { question: string }[] }) {
   const { askAbout } = useRepo();
+  // Analyses from before the limit stored more.
+  questions = questions.slice(0, MAX_SUGGESTED_QUESTIONS);
   if (!questions.length) return null;
   return (
     <SidePanel className="suggest-side" label={`Suggested questions (${questions.length})`}>

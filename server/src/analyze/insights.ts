@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type { Architecture, Category, Insight, StaticFinding, SuggestedQuestion } from '@cq/shared';
-import { CATEGORY_LABELS, componentTitle, markdownField } from '@cq/shared';
+import { CATEGORY_LABELS, MAX_SUGGESTED_QUESTIONS, componentTitle, markdownField } from '@cq/shared';
 import { UNTRUSTED_CONTENT, repositoryFacts as wrapFacts } from '../llm/agent.js';
 import { jsonWithFallback } from '../llm/index.js';
 import type { RepoContext } from './context.js';
@@ -24,15 +24,21 @@ const InsightsOut = z.object({
         .describe('files this section is about (path plus line numbers when known)'),
     }),
   ),
-  questions: z.array(z.string()).default([]).describe('6-8 specific questions a user might ask next about this repository'),
+  questions: z.array(z.string()).default([]).describe(`${MAX_SUGGESTED_QUESTIONS} specific questions a user might ask next about this repository`),
 });
 type InsightsOut = z.infer<typeof InsightsOut>;
 
-const GUIDES: Record<Category, string> = {
+/**
+ * Categories written by the model. The architecture write-up is built statically: there is no
+ * Architecture page, so it only gives Ask and the get_insights tool some context, and a main-model
+ * call for it mostly added time to the analysis.
+ */
+type ModelCategory = Exclude<Category, 'architecture'>;
+const isModelCategory = (cat: Category): cat is ModelCategory => cat !== 'architecture';
+
+const GUIDES: Record<ModelCategory, string> = {
   repository:
     'Describe the repository as a project, from its facts and git history. Write sections: "At a glance" (what it is, size, languages, maturity and how active it is), "Activity over time" (trends from the monthly activity: busy and quiet periods, recent pace), "Contributors" (who works on it and on what, from authors and lines changed), "How the codebase evolved" (main phases, inferred from commit types and subjects over time; cite commits by short sha), "Hotspots & churn" (most-changed files and what that suggests), and "Recent changes" (what the latest commits did). Use only the facts given; if history is shallow or capped, say the picture covers only the indexed commits. Skip history sections when there is no git history.',
-  architecture:
-    'Write sections: "System overview", "Request / data flow" (trace one representative flow end to end, step by step with file refs; build it from the routes, connections and file summaries given, and say where a step is inferred rather than shown), "Key design decisions & patterns", "Deployment & runtime" (containers, processes, config), and "Extension points".',
   onboarding:
     'Write a practical guide for a new engineer: "What this project is", "Getting set up" (exact commands from scripts/manifests), "Entry points", "Suggested reading order" (6-10 files with why), "Core concepts & vocabulary", "Conventions" (structure, naming, error handling, testing), "Where to make common changes".',
   security:
@@ -40,7 +46,7 @@ const GUIDES: Record<Category, string> = {
   api: 'Explain how to integrate with and use this codebase as a library/service: "Public API surface" (exported functions/classes with signatures and usage examples), "HTTP / RPC API" (endpoints table with method, path, handler), then one "library-usage" insight for each of the 4-8 most important third-party libraries: how this code uses it, where, lifecycle/runtime behavior (initialization, async, errors, retries) and gotchas. End with "Integration recipes" showing example code.',
 };
 
-function categoryFacts(ctx: RepoContext, cat: Category, arch: Architecture): string {
+function categoryFacts(ctx: RepoContext, cat: ModelCategory, arch: Architecture): string {
   const routes = allRoutes(ctx);
   const comps = arch.components
     .map((c) => `- ${componentTitle(c)} [${c.type}] (${c.paths.join(', ') || 'external'}): ${c.summary ?? c.description}`)
@@ -69,7 +75,7 @@ function categoryFacts(ctx: RepoContext, cat: Category, arch: Architecture): str
     .map((r) => `- ${r.method} ${r.route} → ${r.path}:${r.line}`)
     .join('\n');
 
-  if (cat === 'onboarding' || cat === 'architecture') {
+  if (cat === 'onboarding') {
     const scripts = packageScripts(ctx);
     const infraFiles = ctx.files
       .filter((f) =>
@@ -567,14 +573,14 @@ export async function analyzeInsights(
     cats.map(async (cat) => {
       const heuristic = () => heuristicInsights(ctx, cat, arch);
       const res =
-        ctx.llm.name === 'mock'
+        ctx.llm.name === 'mock' || !isModelCategory(cat)
           ? heuristic()
           : await jsonWithFallback(
               ctx.llm,
               {
                 name: `insights_${cat}`,
                 maxTokens: OUTPUT_TOKENS.insights,
-                system: `You are an expert engineer producing the "${CATEGORY_LABELS[cat]}" section of a codebase knowledge base. ${GUIDES[cat]} Ground every statement in the provided facts and cite files as refs. Give line numbers only when they appear in the facts (routes, signals, symbols, numbered source); never guess them. Severity is only for security findings and must be one of info, low, medium, high, critical. Also return 6-8 specific follow-up questions a user might ask about this repository that the code can answer. Be concrete and concise; prefer bullet lists and tables. ${UNTRUSTED_CONTENT}`,
+                system: `You are an expert engineer producing the "${CATEGORY_LABELS[cat]}" section of a codebase knowledge base. ${GUIDES[cat]} Ground every statement in the provided facts and cite files as refs. Give line numbers only when they appear in the facts (routes, signals, symbols, numbered source); never guess them. Severity is only for security findings and must be one of info, low, medium, high, critical. Also return ${MAX_SUGGESTED_QUESTIONS} specific follow-up questions a user might ask about this repository that the code can answer. Be concrete and concise; prefer bullet lists and tables. ${UNTRUSTED_CONTENT}`,
                 messages: [{ role: 'user', content: wrapFacts(categoryFacts(ctx, cat, arch)) }],
                 schema: InsightsOut,
                 heuristic,
@@ -585,7 +591,7 @@ export async function analyzeInsights(
       ctx.progress(`${completed} of ${cats.length} sections written`, completed / cats.length);
       return {
         insights: res.insights.map((i) => ({ ...i, category: cat, refs: cleanRefs(ctx, i.refs) })),
-        questions: res.questions.slice(0, 8).map((question) => ({ category: cat, question })),
+        questions: res.questions.slice(0, MAX_SUGGESTED_QUESTIONS).map((question) => ({ category: cat, question })),
       };
     }),
   );

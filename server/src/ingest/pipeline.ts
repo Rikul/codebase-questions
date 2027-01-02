@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { EventEmitter } from 'node:events';
 import type { Architecture, JobEvent, JobStep, RepoSummary } from '@cq/shared';
-import { analysisProgress, analysisStep, defaultView, isUploadUrl, UPLOAD_URL_PREFIX } from '@cq/shared';
+import { MAX_SUGGESTED_QUESTIONS, analysisProgress, analysisStep, defaultView, isUploadUrl, UPLOAD_URL_PREFIX } from '@cq/shared';
 import { config } from '../config.js';
 import type { DB } from '../db/index.js';
 import { clearAnalysis } from '../db/index.js';
@@ -800,10 +800,18 @@ async function architectureStage(
     // References to files that are gone are dropped; the rest of each insight is kept as written.
     const present = new Set(ctx.files.map((f) => f.path));
     insights = previous.insights.map((i) => ({ ...i, refs: (i.refs as { path?: string }[]).filter((r) => r.path && present.has(r.path)) }));
-    questions = previous.questions;
+    // Analyses from before the limit stored more questions per category.
+    const perCategory = new Map<string, number>();
+    questions = previous.questions.filter((q) => {
+      const n = (perCategory.get(q.category) ?? 0) + 1;
+      perCategory.set(q.category, n);
+      return n <= MAX_SUGGESTED_QUESTIONS;
+    });
     reportFound(progress, 'insights', `Kept the previous ${plural(insights.length, 'insight')} and ${plural(questions.length, 'suggested question')}`);
   } else {
     progress('insights', 'Writing onboarding, security, API and other insights', 0);
+    // Only the repository write-up uses these.
+    ctx.repo = { stats: repoStats(db, repoId), recent: listCommits(db, repoId, { limit: 40 }).commits };
     ctx.progress = (m, p) => progress('insights', m, p);
     ({ insights, questions } = await analyzeInsights(ctx, defaultView(arch)));
     reportFound(progress, 'insights', `Wrote ${plural(insights.length, 'insight')} and ${plural(questions.length, 'suggested question')}`);

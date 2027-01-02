@@ -157,6 +157,9 @@ export const CATEGORIES = ['architecture', 'onboarding', 'security', 'api', 'rep
 export const CategorySchema = z.enum(CATEGORIES);
 export type Category = z.infer<typeof CategorySchema>;
 
+/** Suggested questions kept and shown per category (each insights page, Ask). */
+export const MAX_SUGGESTED_QUESTIONS = 4;
+
 export const CATEGORY_LABELS: Record<Category, string> = {
   architecture: 'Architecture & system design',
   onboarding: 'Code onboarding',

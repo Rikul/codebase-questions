@@ -27,7 +27,7 @@ describe('analysis logging', () => {
     const response = z.object({ severity: z.enum(['low', 'high']) }).safeParse({ severity: 'sensitive-response' });
     expect(response.success).toBe(false);
     if (!response.success) {
-      expect(errorDetails(response.error)).toMatchObject({ issues: [{ path: 'severity', code: 'invalid_enum_value', allowedValues: ['low', 'high'] }] });
+      expect(errorDetails(response.error)).toMatchObject({ issues: [{ path: 'severity', code: 'invalid_value', allowedValues: ['low', 'high'] }] });
       expect(JSON.stringify(errorDetails(response.error))).not.toContain('sensitive-response');
     }
     const sdkError = Object.assign(new Error('secret-token'), { status: 429, headers: { authorization: 'secret-token' }, body: 'source-content' });

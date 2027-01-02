@@ -85,6 +85,7 @@ export async function extractCode(files: CodeFile[], facts: Map<string, FileFact
   index = new CodeIndex(tsp);
   let lastYield = Date.now();
   let failures = 0;
+  const treeSitterLangs = new Set<string>();
   for (const f of files) {
     // Parsing is synchronous: let the server answer requests between files.
     if (Date.now() - lastYield > 50) {
@@ -96,7 +97,10 @@ export async function extractCode(files: CodeFile[], facts: Map<string, FileFact
     let cf: CodeFacts | null = null;
     try {
       if (TS_LANGS.has(f.lang)) cf = tsp.extract(f.path, f.content);
-      else if (treeSitterLanguage(f.lang)) cf = await treeSitterExtract(f.lang, f.content);
+      else if (treeSitterLanguage(f.lang)) {
+        treeSitterLangs.add(f.lang);
+        cf = await treeSitterExtract(f.lang, f.content);
+      }
     } catch (err) {
       // Keep the regex results for this file, and say so: a parser failing on every file should be visible.
       failures++;
@@ -111,7 +115,7 @@ export async function extractCode(files: CodeFile[], facts: Map<string, FileFact
     fx.symbols.sort((a, b) => a.line - b.line);
   }
   if (failures > 5) index.notes.push(`Parsing for definitions failed in ${failures - 5} more file(s); they kept their regex results.`);
-  const err = treeSitterLoadError();
+  const err = treeSitterLoadError(treeSitterLangs);
   if (err) index.notes.push(`${err}; those languages use regex extraction.`);
   return index;
 }

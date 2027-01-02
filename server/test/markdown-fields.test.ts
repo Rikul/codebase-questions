@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { zodToJsonSchema } from 'zod-to-json-schema';
+import { toJsonSchema } from '../src/llm/schema.js';
 import { ExplanationSchema, unwrapMarkdown } from '@cq/shared';
 import { citeHref, linkCitations, pathResolver } from '../../web/src/lib/citations.js';
 
@@ -45,7 +45,7 @@ describe('markdown fields filled by a model', () => {
   });
 
   it('still describes the fields to the model as plain strings', () => {
-    const j = zodToJsonSchema(ExplanationSchema, { $refStrategy: 'none' }) as any;
+    const j = toJsonSchema(ExplanationSchema) as any;
     expect(j.properties.what).toMatchObject({ type: 'string', description: expect.stringMatching(/main responsibility/) });
     expect(j.properties.history.properties.created.type).toBe('string');
   });

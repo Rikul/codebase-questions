@@ -4,6 +4,7 @@ import type { AgentOptions, AgentResult } from './agent.js';
 import { AgentSession, submitName, toolJsonSchema } from './agent.js';
 import type { CompleteOptions, JSONOptions, LLMProvider } from './provider.js';
 import { withRetry } from './provider.js';
+import { OUTPUT_TOKENS, moreOutputTokens, withOutputLimit } from './limits.js';
 
 export const DEFAULT_ANTHROPIC_MODEL = 'claude-sonnet-5-5';
 
@@ -43,14 +44,13 @@ export class AnthropicProvider implements LLMProvider {
     return fast ? this.fastModel : this.model;
   }
 
+  // Requests are streamed even when nothing is shown as it arrives: the SDK refuses non-streaming
+  // requests whose output limit could take over 10 minutes (about 21k tokens).
+
   async complete(opts: CompleteOptions): Promise<string> {
-    const res = await withRetry(() =>
-      this.client.messages.create({
-        model: this.pick(opts.fast),
-        max_tokens: opts.maxTokens ?? 4096,
-        system: opts.system,
-        messages: opts.messages,
-      }),
+    const model = this.pick(opts.fast);
+    const res = await withOutputLimit(model, opts.maxTokens ?? OUTPUT_TOKENS.defaultText, (maxTokens) =>
+      withRetry(() => this.client.messages.stream({ model, max_tokens: maxTokens, system: opts.system, messages: opts.messages }).finalMessage()),
     );
     return res.content.map((b) => (b.type === 'text' ? b.text : '')).join('');
   }
@@ -58,22 +58,30 @@ export class AnthropicProvider implements LLMProvider {
   async completeJSON<T>(opts: JSONOptions<T>): Promise<T> {
     const schema = zodToJsonSchema(opts.schema, { target: 'jsonSchema7', $refStrategy: 'none' }) as Record<string, unknown>;
     delete schema.$schema;
-    const res = await withRetry(() =>
-      this.client.messages.create({
-        model: this.pick(opts.fast),
-        max_tokens: opts.maxTokens ?? 16_384,
-        system: cachedSystem(opts.system),
-        messages: opts.messages,
-        tools: [
-          {
-            name: opts.name,
-            description: opts.description ?? `Return the ${opts.name} result.`,
-            input_schema: schema as Anthropic.Tool.InputSchema,
-          },
-        ],
-        tool_choice: { type: 'tool', name: opts.name },
-      }),
-    );
+    const model = this.pick(opts.fast);
+    const request = (maxTokens: number) =>
+      withRetry(() =>
+        this.client.messages
+          .stream({
+            model,
+            max_tokens: maxTokens,
+            system: cachedSystem(opts.system),
+            messages: opts.messages,
+            tools: [
+              { name: opts.name, description: opts.description ?? `Return the ${opts.name} result.`, input_schema: schema as Anthropic.Tool.InputSchema },
+            ],
+            tool_choice: { type: 'tool', name: opts.name },
+          })
+          .finalMessage(),
+      );
+    let max = opts.maxTokens ?? OUTPUT_TOKENS.defaultJson;
+    let res = await withOutputLimit(model, max, (m) => ((max = m), request(m)));
+    // A reply cut off by its limit has incomplete input: ask again with more room (see limits.ts).
+    while (res.stop_reason === 'max_tokens') {
+      const more = moreOutputTokens(model, max, 4);
+      if (more === undefined) throw new Error(`reply cut off at the ${max}-token output limit`);
+      res = await withOutputLimit(model, more, (m) => ((max = m), request(m)));
+    }
     const block = res.content.find((b) => b.type === 'tool_use');
     if (!block || block.type !== 'tool_use') throw new Error('Model did not return structured output');
     return opts.schema.parse(block.input);
@@ -98,23 +106,31 @@ export class AnthropicProvider implements LLMProvider {
     const messages: Anthropic.MessageParam[] = opts.messages.map((m) => ({ role: m.role, content: m.content }));
     let lastText = '';
     let nudged = false;
+    const model = this.pick(opts.fast);
+    let turnMax = opts.maxTokens ?? OUTPUT_TOKENS.defaultAgentTurn;
     for (let step = 0; step < maxSteps + 2; step++) {
       const forceFinal = Boolean(fin) && (step >= maxSteps - 1 || session.budgetExceeded);
       const noTools = !fin && (step >= maxSteps - 1 || session.budgetExceeded);
       let turnText = '';
-      const stream = this.client.messages.stream({
-        model: this.pick(opts.fast),
-        max_tokens: opts.maxTokens ?? 16_384,
-        system: cachedSystem(opts.system),
-        messages: withCacheBreakpoint(messages),
-        tools,
-        tool_choice: forceFinal ? { type: 'tool', name: submitName(fin!) } : noTools ? { type: 'none' } : { type: 'auto' },
+      const msg = await withOutputLimit(model, turnMax, (maxTokens) => {
+        turnMax = maxTokens;
+        turnText = '';
+        const stream = this.client.messages.stream({
+          model,
+          max_tokens: maxTokens,
+          system: cachedSystem(opts.system),
+          messages: withCacheBreakpoint(messages),
+          tools,
+          tool_choice: forceFinal ? { type: 'tool', name: submitName(fin!) } : noTools ? { type: 'none' } : { type: 'auto' },
+        });
+        stream.on('text', (t) => {
+          turnText += t;
+          opts.onEvent?.({ type: 'text', text: t });
+        });
+        return stream.finalMessage();
       });
-      stream.on('text', (t) => {
-        turnText += t;
-        opts.onEvent?.({ type: 'text', text: t });
-      });
-      const msg = await stream.finalMessage();
+      // A turn cut off by its limit (an incomplete tool call or answer): give the next turn more room.
+      if (msg.stop_reason === 'max_tokens') turnMax = moreOutputTokens(model, turnMax, 2) ?? turnMax;
       messages.push({ role: 'assistant', content: msg.content });
       const uses = msg.content.filter((b): b is Anthropic.ToolUseBlock => b.type === 'tool_use');
       if (!uses.length) {

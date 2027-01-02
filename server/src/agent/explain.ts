@@ -10,6 +10,7 @@ import { CallGraph, MAX_EXPANDED } from './callgraph.js';
 import type { SymbolNode } from './callgraph.js';
 import { RepoIndex, repoTools } from './tools.js';
 import type { SymbolRow } from './tools.js';
+import { OUTPUT_TOKENS } from '../llm/limits.js';
 
 /** Convert low-level agent events into the UI stream format. */
 export function agentEventMapper(emit: (e: AgentStreamEvent) => void) {
@@ -513,7 +514,7 @@ export async function explain(
       messages: [{ role: 'user', content: startingContext(ix, target, symbol, links, req.snippet?.text) }],
       tools: repoTools(ix),
       maxSteps: MAX_STEPS,
-      maxTokens: 6000,
+      maxTokens: OUTPUT_TOKENS.explain,
       final: {
         name: 'explanation',
         schema: ExplanationProseSchema,

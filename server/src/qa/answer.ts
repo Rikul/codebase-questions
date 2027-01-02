@@ -10,6 +10,7 @@ import { RepoIndex, repoTools } from '../agent/tools.js';
 import { getArchitecture } from '../routes/queries.js';
 import { agentGuidance, wrapData } from '../llm/agent.js';
 import { agentWithFallback } from '../llm/index.js';
+import { OUTPUT_TOKENS } from '../llm/limits.js';
 
 /** Minimal async queue bridging callback events into an async generator. */
 class Channel<T> implements AsyncIterable<T> {
@@ -62,7 +63,7 @@ async function classify(llm: LLMProvider, q: string): Promise<Category> {
   try {
     const out = await llm.complete({
       fast: true,
-      maxTokens: 512, // room for models that reason before replying
+      maxTokens: OUTPUT_TOKENS.askCategory,
       system: `Classify the developer question into exactly one category id: architecture (system structure/interactions), onboarding (getting oriented, running, conventions), security (attack surface, vulnerabilities), api (using interfaces/libraries, runtime behavior), repository (history, commits, contributors, activity, how the code evolved). If a question fits several, pick the one matching what the user wants to do. Examples: "How do the server and worker communicate?" → architecture; "How do I call the client's retry option?" → api; "Who added the cache and why?" → repository. Reply with only the id.`,
       messages: [{ role: 'user', content: q }],
     });
@@ -223,7 +224,7 @@ export async function* answerQuestion(
   });
   const run = agentWithFallback(llm, {
     system: `${system}\n\n${agentGuidance(ASK_STEPS)} The context in the user message is a starting point; use tools when it does not fully answer the question. For how code connects (who calls what, how a request flows, which routes reach a function) use the static call graph tools (call_graph, call_paths, trace_flow, list_entry_points, go_to_definition) instead of inferring it from search results.`,
-    maxTokens: 4000,
+    maxTokens: OUTPUT_TOKENS.askAnswer,
     maxSteps: ASK_STEPS,
     messages: [...history, { role: 'user', content: `${wrapData('repository_context', context)}\n\nQuestion: ${question}` }],
     tools: repoTools(ix),

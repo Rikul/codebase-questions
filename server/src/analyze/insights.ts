@@ -5,6 +5,7 @@ import { UNTRUSTED_CONTENT, repositoryFacts as wrapFacts } from '../llm/agent.js
 import { jsonWithFallback } from '../llm/index.js';
 import type { RepoContext } from './context.js';
 import { SIGNAL_SEVERITY, SIGNAL_TITLES, allRoutes, cleanRefs, dirTree, entryPoints, isCode, packageScripts, readmeIntro, truncate } from './context.js';
+import { OUTPUT_TOKENS } from '../llm/limits.js';
 
 // Optional pieces default instead of failing: rejecting a whole category's write-up because one
 // section left out its refs (or used an odd severity) would throw away an otherwise good answer.
@@ -572,7 +573,7 @@ export async function analyzeInsights(
               ctx.llm,
               {
                 name: `insights_${cat}`,
-                maxTokens: 16_384,
+                maxTokens: OUTPUT_TOKENS.insights,
                 system: `You are an expert engineer producing the "${CATEGORY_LABELS[cat]}" section of a codebase knowledge base. ${GUIDES[cat]} Ground every statement in the provided facts and cite files as refs. Give line numbers only when they appear in the facts (routes, signals, symbols, numbered source); never guess them. Severity is only for security findings and must be one of info, low, medium, high, critical. Also return 6-8 specific follow-up questions a user might ask about this repository that the code can answer. Be concrete and concise; prefer bullet lists and tables. ${UNTRUSTED_CONTENT}`,
                 messages: [{ role: 'user', content: wrapFacts(categoryFacts(ctx, cat, arch)) }],
                 schema: InsightsOut,

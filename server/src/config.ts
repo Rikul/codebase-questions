@@ -60,6 +60,11 @@ export const config = {
     openaiApiKey: process.env.OPENAI_API_KEY,
     openaiBaseUrl: process.env.OPENAI_BASE_URL || undefined,
     concurrency: num('LLM_CONCURRENCY', 4),
+    /**
+     * Cap on every call's output token limit (the limits themselves are in llm/limits.ts). A model
+     * whose own maximum is lower is found out from the API's error and used from then on.
+     */
+    maxOutputTokens: num('LLM_MAX_OUTPUT_TOKENS', 64_000),
   },
   embeddings: {
     /** 'openai' | 'none'. Defaults to openai when an OpenAI key is present. */

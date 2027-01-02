@@ -5,6 +5,7 @@ import { jsonWithFallback } from '../llm/index.js';
 import type { RepoContext } from './context.js';
 import { isCode, truncate } from './context.js';
 import type { ScannedFile } from '../ingest/scan.js';
+import { OUTPUT_TOKENS } from '../llm/limits.js';
 
 const SummariesSchema = z.object({
   files: z.array(z.object({ path: z.string(), summary: z.string() })),
@@ -114,7 +115,7 @@ export async function summarizeFiles(
           {
             name: 'file_summaries',
             fast: true,
-            maxTokens: 400 * batch.length + 500,
+            maxTokens: OUTPUT_TOKENS.fileSummaries,
             system: `You are a senior engineer documenting a codebase. For each file, write a dense 2-4 sentence summary. The first sentence states the file's responsibility; then name the key functions/classes it defines, what it depends on, and anything notable for security or integration (I/O, network, auth, persistence). Be specific; do not speculate beyond the code. Long files are cut off where marked "…[truncated]": summarize what is shown. Return exactly one entry per file, with the path copied exactly from its "=== FILE:" header. ${UNTRUSTED_CONTENT}`,
             messages: [{ role: 'user', content: repositoryFacts(`Repository: ${ctx.repoName}\n\n${body}`) }],
             schema: SummariesSchema,

@@ -12,6 +12,7 @@ import type { EmbeddingProvider, LLMProvider } from '../llm/index.js';
 import { agentWithFallback } from '../llm/index.js';
 import { agentEventMapper } from './explain.js';
 import { RepoIndex, repoTools } from './tools.js';
+import { OUTPUT_TOKENS } from '../llm/limits.js';
 
 const FULL_KEY = 'full';
 const fileKey = (path: string) => `file:${path}`;
@@ -297,7 +298,7 @@ async function runFull(
       messages: [{ role: 'user', content: fullContext(db, repoId) }],
       tools: repoTools(ix),
       maxSteps: FULL_STEPS,
-      maxTokens: 12_000,
+      maxTokens: OUTPUT_TOKENS.fullReview,
       final: { name: 'review', schema: SubmittedReviewSchema, description: 'Submit the finished code review.' },
       onEvent: agentEventMapper(emit),
       scripted: async (call) => {
@@ -372,7 +373,7 @@ async function runFile(
       messages: [{ role: 'user', content: context }],
       tools: repoTools(ix),
       maxSteps: FILE_STEPS,
-      maxTokens: 8000,
+      maxTokens: OUTPUT_TOKENS.fileReview,
       final: { name: 'review', schema: SubmittedReviewSchema, description: 'Submit the finished review of this file.' },
       onEvent: agentEventMapper(emit),
       scripted: async (call) => {

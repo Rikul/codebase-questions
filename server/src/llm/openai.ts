@@ -4,6 +4,7 @@ import type { AgentOptions, AgentResult } from './agent.js';
 import { AgentSession, submitName, toolJsonSchema } from './agent.js';
 import type { CompleteOptions, EmbeddingProvider, JSONOptions, LLMProvider } from './provider.js';
 import { extractJSON, withRetry } from './provider.js';
+import { EMBEDDING_INPUT, OUTPUT_TOKENS, moreOutputTokens, withOutputLimit } from './limits.js';
 
 export const DEFAULT_OPENAI_MODEL = 'gpt-5.1';
 
@@ -29,12 +30,9 @@ export class OpenAIProvider implements LLMProvider {
   }
 
   async complete(opts: CompleteOptions): Promise<string> {
-    const res = await withRetry(() =>
-      this.client.chat.completions.create({
-        model: this.pick(opts.fast),
-        messages: toMessages(opts),
-        max_completion_tokens: opts.maxTokens ?? 4096,
-      }),
+    const model = this.pick(opts.fast);
+    const res = await withOutputLimit(model, opts.maxTokens ?? OUTPUT_TOKENS.defaultText, (maxTokens) =>
+      withRetry(() => this.client.chat.completions.create({ model, messages: toMessages(opts), max_completion_tokens: maxTokens })),
     );
     return res.choices[0]?.message?.content ?? '';
   }
@@ -44,18 +42,12 @@ export class OpenAIProvider implements LLMProvider {
     const messages = toMessages(opts);
     if (this.jsonSchemaSupported) {
       try {
-        const res = await withRetry(() =>
-          this.client.chat.completions.create({
-            model: this.pick(opts.fast),
-            messages,
-            max_completion_tokens: opts.maxTokens ?? 16_384,
-            response_format: { type: 'json_schema', json_schema: { name: opts.name, schema, strict: false } },
-          }),
-        );
-        return opts.schema.parse(extractJSON(res.choices[0]?.message?.content ?? ''));
+        const text = await this.jsonReply(opts, messages, { type: 'json_schema', json_schema: { name: opts.name, schema, strict: false } });
+        return opts.schema.parse(extractJSON(text));
       } catch (err: any) {
-        // Some OpenAI-compatible servers (e.g. local runtimes) lack json_schema support.
-        if (err?.status !== 400) throw err;
+        // Some OpenAI-compatible servers (e.g. local runtimes) lack json_schema support. Other 400s
+        // (a prompt over the context window, say) must not switch it off for every later call.
+        if (err?.status !== 400 || !/response_format|json_schema|schema/i.test(String(err?.message))) throw err;
         this.jsonSchemaSupported = false;
       }
     }
@@ -63,15 +55,31 @@ export class OpenAIProvider implements LLMProvider {
       role: 'system',
       content: `${opts.system}\n\nRespond ONLY with a JSON object matching this JSON schema:\n${JSON.stringify(schema)}`,
     };
-    const res = await withRetry(() =>
-      this.client.chat.completions.create({
-        model: this.pick(opts.fast),
-        messages,
-        max_completion_tokens: opts.maxTokens ?? 16_384,
-        response_format: { type: 'json_object' },
-      }),
-    );
-    return opts.schema.parse(extractJSON(res.choices[0]?.message?.content ?? ''));
+    return opts.schema.parse(extractJSON(await this.jsonReply(opts, messages, { type: 'json_object' })));
+  }
+
+  /**
+   * A reply cut off by its limit is cut-off JSON: it is asked again with more room (see limits.ts)
+   * before giving up with a clear error.
+   */
+  private async jsonReply(
+    opts: JSONOptions<unknown>,
+    messages: OpenAI.Chat.ChatCompletionMessageParam[],
+    responseFormat: OpenAI.Chat.ChatCompletionCreateParams['response_format'],
+  ): Promise<string> {
+    const model = this.pick(opts.fast);
+    let max = opts.maxTokens ?? OUTPUT_TOKENS.defaultJson;
+    for (;;) {
+      const res = await withOutputLimit(model, max, (maxTokens) => {
+        max = maxTokens;
+        return withRetry(() => this.client.chat.completions.create({ model, messages, max_completion_tokens: maxTokens, response_format: responseFormat }));
+      });
+      const choice = res.choices[0];
+      if (choice?.finish_reason !== 'length') return choice?.message?.content ?? '';
+      const more = moreOutputTokens(model, max, 4);
+      if (more === undefined) throw new Error(`reply cut off at the ${max}-token output limit`);
+      max = more;
+    }
   }
 
   async runAgent<T>(opts: AgentOptions<T>): Promise<AgentResult<T>> {
@@ -95,22 +103,29 @@ export class OpenAIProvider implements LLMProvider {
     const messages: OpenAI.Chat.ChatCompletionMessageParam[] = toMessages(opts);
     let lastText = '';
     let nudged = false;
+    const model = this.pick(opts.fast);
+    let turnMax = opts.maxTokens ?? OUTPUT_TOKENS.defaultAgentTurn;
     for (let step = 0; step < maxSteps + 2; step++) {
       const forceFinal = Boolean(fin) && (step >= maxSteps - 1 || session.budgetExceeded);
       const noTools = !fin && (step >= maxSteps - 1 || session.budgetExceeded);
-      const stream = await withRetry(() =>
-        this.client.chat.completions.create({
-          model: this.pick(opts.fast),
-          messages,
-          tools,
-          tool_choice: forceFinal ? { type: 'function', function: { name: submitName(fin!) } } : noTools ? 'none' : 'auto',
-          max_completion_tokens: opts.maxTokens ?? 16_384,
-          stream: true,
-        }),
-      );
+      const stream = await withOutputLimit(model, turnMax, (maxTokens) => {
+        turnMax = maxTokens;
+        return withRetry(() =>
+          this.client.chat.completions.create({
+            model,
+            messages,
+            tools,
+            tool_choice: forceFinal ? { type: 'function', function: { name: submitName(fin!) } } : noTools ? 'none' : 'auto',
+            max_completion_tokens: maxTokens,
+            stream: true,
+          }),
+        );
+      });
       let turnText = '';
+      let cutOff = false;
       const acc: { id: string; name: string; args: string }[] = [];
       for await (const chunk of stream) {
+        if (chunk.choices[0]?.finish_reason === 'length') cutOff = true;
         const d = chunk.choices[0]?.delta;
         if (!d) continue;
         if (d.content) {
@@ -124,6 +139,8 @@ export class OpenAIProvider implements LLMProvider {
           if (tc.function?.arguments) a.args += tc.function.arguments;
         }
       }
+      // A turn cut off by its limit (an incomplete tool call or answer): give the next turn more room.
+      if (cutOff) turnMax = moreOutputTokens(model, turnMax, 2) ?? turnMax;
       const calls = acc.filter(Boolean);
       messages.push({
         role: 'assistant',
@@ -174,11 +191,30 @@ export class OpenAIEmbeddings implements EmbeddingProvider {
   }
   async embed(texts: string[]): Promise<Float32Array[]> {
     const out: Float32Array[] = [];
-    for (let i = 0; i < texts.length; i += 96) {
-      const batch = texts.slice(i, i + 96).map((t) => t.slice(0, 24_000));
-      const res = await withRetry(() => this.client.embeddings.create({ model: this.model, input: batch }));
-      for (const d of res.data) out.push(Float32Array.from(d.embedding));
-    }
+    for (let i = 0; i < texts.length; i += EMBEDDING_INPUT.batchSize)
+      out.push(...(await this.embedBatch(texts.slice(i, i + EMBEDDING_INPUT.batchSize), EMBEDDING_INPUT.maxChars)));
     return out;
+  }
+
+  /**
+   * Texts are cut to `maxChars`, which is within the model's 8192-token input limit for ordinary
+   * code and prose. Dense text (minified code, data, base64, some scripts) has more tokens per
+   * character; when the API says an input is too long, the batch is sent again with a third of the
+   * characters, and a batch over the per-request token total is split in two.
+   */
+  private async embedBatch(batch: string[], maxChars: number): Promise<Float32Array[]> {
+    try {
+      const res = await withRetry(() => this.client.embeddings.create({ model: this.model, input: batch.map((t) => t.slice(0, maxChars)) }));
+      return [...res.data].sort((a, b) => a.index - b.index).map((d) => Float32Array.from(d.embedding));
+    } catch (err: any) {
+      const msg = String(err?.message);
+      if (err?.status !== 400 || !/maximum|too (long|many)|token/i.test(msg)) throw err;
+      if (!/input\[\d+\]/.test(msg) && batch.length > 1) {
+        const half = Math.ceil(batch.length / 2);
+        return [...(await this.embedBatch(batch.slice(0, half), maxChars)), ...(await this.embedBatch(batch.slice(half), maxChars))];
+      }
+      if (maxChars <= EMBEDDING_INPUT.minChars) throw err;
+      return this.embedBatch(batch, Math.floor(maxChars / 3));
+    }
   }
 }

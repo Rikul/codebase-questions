@@ -99,7 +99,7 @@ export function StaticAnalysisView({ tool, scope, onClearScope }: { tool: string
           <div className="muted small" style={{ fontWeight: 600 }}>
             ⚑ Security tools
           </div>
-          <h2 style={{ fontSize: 22, letterSpacing: '-0.01em' }}>{tool ? toolLabel(tool) : 'All tools'}</h2>
+          <h2 style={{ fontSize: 22, letterSpacing: '-0.01em' }}>{tool ? toolLabel(tool) : 'Tools'}</h2>
           <div className="muted small">
             {toolsRan.length
               ? `Built-in patterns plus ${toolsRan.map((r) => `${toolLabel(r.tool)}${r.version ? ` ${r.version}` : ''}`).join(', ')}.`

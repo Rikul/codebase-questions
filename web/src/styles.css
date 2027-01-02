@@ -1543,6 +1543,15 @@ textarea.input {
   background: var(--surface-2);
   color: var(--text);
 }
+.chat-side button.side-label {
+  margin-top: 8px;
+  padding: 6px 10px;
+  color: var(--text-3);
+}
+.chat-side button.side-label.active,
+.chat-side button.side-label:hover {
+  color: var(--text);
+}
 .chat-main {
   flex: 1;
   display: flex;

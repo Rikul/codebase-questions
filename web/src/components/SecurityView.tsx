@@ -44,10 +44,12 @@ export function SecurityView({ url }: { url: RepoUrl }) {
 
   return (
     <div className="chat">
-      <SidePanel className="chat-side" label="Security" current={!page ? 'Overview' : tool ? toolLabel(tool) : 'All tools'}>
+      <SidePanel className="chat-side" label="Security" current={!page ? 'Overview' : tool ? toolLabel(tool) : 'Tools'}>
         <button {...item(null)}>Overview</button>
-        <div className="side-label">Tools</div>
-        <button {...item(ALL_TOOLS)}>All tools {summary && <span className="muted small">{summary.total}</span>}</button>
+        {/* The heading opens every tool's findings together, which links from a file or a review also do. */}
+        <button {...item(ALL_TOOLS)} className={`side-label ${page === ALL_TOOLS ? 'active' : ''}`} title="Show the findings of every tool">
+          Tools
+        </button>
         {runs.map((r) => {
           const worst = summary?.worst[r.tool];
           return (

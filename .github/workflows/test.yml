@@ -1,0 +1,36 @@
+name: Test
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  typecheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      # Type checking needs no native modules, so install scripts are skipped.
+      - run: npm ci --ignore-scripts
+      - run: npm run typecheck
+
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          # Same major version as the Docker image; better-sqlite3 and vitest no longer support 20.
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      # Snapshots expect UTC dates as git 2.45+ prints them, so show the version in the log.
+      - run: git --version
+      - run: npm test

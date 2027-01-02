@@ -44,6 +44,7 @@ export const markdownField = (description?: string) => {
 };
 
 export * from './archView';
+export * from './browse';
 
 /** Paths never analyzed (gitignore syntax). Shared so the browser can skip them when uploading a folder. */
 export const DEFAULT_IGNORES = [

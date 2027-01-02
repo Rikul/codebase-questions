@@ -60,6 +60,93 @@ export interface RetrieveOptions {
   limit?: number;
 }
 
+/** Which chunks a search may return: in a folder, and with or without test files. */
+export interface ChunkScope {
+  /** A folder (no trailing slash); empty or missing for the whole repo. */
+  dir?: string;
+  excludeTests?: boolean;
+}
+
+/** SQL conditions on a `path` column for a scope. */
+function scopeSql(repoId: string, scope: ChunkScope | undefined): { sql: string; args: unknown[] } {
+  const parts: string[] = [];
+  const args: unknown[] = [];
+  const dir = (scope?.dir ?? '').replace(/^\/+|\/+$/g, '');
+  if (dir) {
+    parts.push(`path LIKE ? ESCAPE '\\'`);
+    args.push(`${dir.replace(/[\\%_]/g, '\\$&')}/%`);
+  }
+  if (scope?.excludeTests) {
+    parts.push(`path NOT IN (SELECT path FROM files WHERE repo_id = ? AND json_extract(meta, '$.isTest'))`);
+    args.push(repoId);
+  }
+  return { sql: parts.map((p) => ` AND ${p}`).join(''), args };
+}
+
+/**
+ * Chunk ids ranked by the full-text index (BM25, the path weighted higher), best first. Each term
+ * matches as a word, or as the start of one unless `prefix` is false. The scope applies before the
+ * limit. A query the index cannot parse returns [].
+ */
+export function keywordSearch(db: DB, repoId: string, terms: string[], limit: number, opts: { prefix?: boolean; scope?: ChunkScope } = {}): number[] {
+  if (!terms.length) return [];
+  const match = terms.map((t) => `"${t.replace(/"/g, '')}"${opts.prefix === false ? '' : '*'}`).join(' OR ');
+  const scope = scopeSql(repoId, opts.scope);
+  try {
+    return (
+      db
+        .prepare(`SELECT rowid AS id FROM chunks_fts WHERE chunks_fts MATCH ? AND repo_id = ?${scope.sql} ORDER BY bm25(chunks_fts, 1.0, 3.0) LIMIT ?`)
+        .all(match, repoId, ...scope.args, limit) as { id: number }[]
+    ).map((r) => r.id);
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Chunk ids most similar in meaning to `query`, best first. Only vectors from the current
+ * embedding model are used (re-analysis reuses only those); rows from before the model was
+ * recorded rely on keyword search until a re-analysis embeds them again. A failure returns [].
+ */
+export async function vectorSearch(
+  db: DB,
+  repoId: string,
+  query: string,
+  embeddings: EmbeddingProvider,
+  limit: number,
+  scope?: ChunkScope,
+): Promise<{ id: number; score: number }[]> {
+  let cache = vecCache.get(repoId);
+  if (!cache) {
+    const model = `${embeddings.name}:${embeddings.model}`;
+    const rows = db
+      .prepare('SELECT id, embedding FROM chunks WHERE repo_id=? AND searchable=1 AND embedding IS NOT NULL AND embedding_model=?')
+      .all(repoId, model) as { id: number; embedding: Buffer }[];
+    cache = {
+      ids: rows.map((r) => r.id),
+      vecs: rows.map((r) => new Float32Array(r.embedding.buffer.slice(r.embedding.byteOffset, r.embedding.byteOffset + r.embedding.byteLength))),
+    };
+    vecCache.set(repoId, cache);
+  }
+  if (!cache.ids.length) return [];
+  // A scope is applied before ranking, so a folder's best passages are not crowded out by the rest.
+  const where = scopeSql(repoId, scope);
+  const allowed = where.sql
+    ? new Set((db.prepare(`SELECT id FROM chunks WHERE repo_id = ?${where.sql}`).all(repoId, ...where.args) as { id: number }[]).map((r) => r.id))
+    : null;
+  try {
+    const [qv] = await embeddings.embed([query]);
+    const c = cache;
+    return c.ids
+      .map((id, i) => ({ id, score: (!allowed || allowed.has(id)) && c.vecs[i].length === qv.length ? cosine(qv, c.vecs[i]) : -Infinity }))
+      .filter((x) => x.score > -Infinity)
+      .sort((a, b) => b.score - a.score)
+      .slice(0, limit);
+  } catch {
+    return []; // embedding failure: keyword results only
+  }
+}
+
 export async function retrieve(db: DB, repoId: string, question: string, opts: RetrieveOptions): Promise<RetrievedChunk[]> {
   const limit = opts.limit ?? 12;
   const rank = new Map<number, number>();
@@ -68,63 +155,16 @@ export async function retrieve(db: DB, repoId: string, question: string, opts: R
   // 1. Keyword search (FTS5 BM25, path column weighted higher).
   const terms = tokenize(question);
   const catTerms = CATEGORY_TERMS[opts.category].filter((t) => !terms.includes(t));
-  if (terms.length) {
-    const match = terms.map((t) => `"${t.replace(/"/g, '')}"*`).join(' OR ');
-    try {
-      const rows = db
-        .prepare(`SELECT rowid AS id FROM chunks_fts WHERE chunks_fts MATCH ? AND repo_id = ? ORDER BY bm25(chunks_fts, 1.0, 3.0) LIMIT 40`)
-        .all(match, repoId) as { id: number }[];
-      addRanked(
-        rows.map((r) => r.id),
-        1.0,
-      );
-    } catch {
-      /* invalid FTS query: ignore */
-    }
-  }
-  if (catTerms.length) {
-    const match = catTerms.map((t) => `"${t}"`).join(' OR ');
-    const rows = db
-      .prepare(`SELECT rowid AS id FROM chunks_fts WHERE chunks_fts MATCH ? AND repo_id = ? ORDER BY bm25(chunks_fts, 1.0, 3.0) LIMIT 20`)
-      .all(match, repoId) as { id: number }[];
-    addRanked(
-      rows.map((r) => r.id),
-      0.1,
-    );
-  }
+  if (terms.length) addRanked(keywordSearch(db, repoId, terms, 40), 1.0);
+  if (catTerms.length) addRanked(keywordSearch(db, repoId, catTerms, 20, { prefix: false }), 0.1);
 
   // 2. Vector search when embeddings exist.
   if (opts.embeddings) {
-    let cache = vecCache.get(repoId);
-    if (!cache) {
-      // Only vectors from the current embedding model, as re-analysis reuses only those. Rows from
-      // before the model was recorded rely on keyword search until a re-analysis embeds them again.
-      const model = `${opts.embeddings.name}:${opts.embeddings.model}`;
-      const rows = db
-        .prepare('SELECT id, embedding FROM chunks WHERE repo_id=? AND searchable=1 AND embedding IS NOT NULL AND embedding_model=?')
-        .all(repoId, model) as { id: number; embedding: Buffer }[];
-      cache = {
-        ids: rows.map((r) => r.id),
-        vecs: rows.map((r) => new Float32Array(r.embedding.buffer.slice(r.embedding.byteOffset, r.embedding.byteOffset + r.embedding.byteLength))),
-      };
-      vecCache.set(repoId, cache);
-    }
-    if (cache.ids.length) {
-      try {
-        const [qv] = await opts.embeddings.embed([question]);
-        const scored = cache.ids
-          .map((id, i) => ({ id, s: cache!.vecs[i].length === qv.length ? cosine(qv, cache!.vecs[i]) : -Infinity }))
-          .filter((x) => x.s > -Infinity)
-          .sort((a, b) => b.s - a.s)
-          .slice(0, 40);
-        addRanked(
-          scored.map((x) => x.id),
-          1.2,
-        );
-      } catch {
-        /* embedding failure: keyword results only */
-      }
-    }
+    const scored = await vectorSearch(db, repoId, question, opts.embeddings, 40);
+    addRanked(
+      scored.map((x) => x.id),
+      1.2,
+    );
   }
 
   // 3. Category / focus boosts at the file level.

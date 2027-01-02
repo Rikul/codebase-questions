@@ -12,6 +12,7 @@ import type { EmbeddingProvider, LLMProvider } from '../llm/index.js';
 import { startReview, waitForReview } from '../agent/review.js';
 import { staticArchitecture } from '../analyze/architecture.js';
 import { invalidateVectors } from '../qa/retrieve.js';
+import { invalidateSymbols } from '../search/symbols.js';
 import { annotateComponents } from '../analyze/labels.js';
 import type { ComponentLabel } from '../analyze/labels.js';
 import type { RepoContext } from '../analyze/context.js';
@@ -912,8 +913,9 @@ export async function analyzeDirectory(
 
   const previous = await indexStage(db, repoId, dir, { parsed, ctx, staticResult, refactor, embeddings, history }, progress, warn);
   // The chunks and their ids were replaced. An Ask during the job may have cached the old ones, so this is
-  // the point to drop the cache: not when re-analysis is requested.
+  // the point to drop the caches: not when re-analysis is requested.
   invalidateVectors(repoId);
+  invalidateSymbols(repoId);
 
   ctx.history = repoHistorySummary(db, repoId);
   await summarizeStage(db, repoId, ctx, previous, progress, warn);

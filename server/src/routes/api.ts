@@ -9,6 +9,7 @@ import {
   MAX_CITED_PATHS,
   MAX_REPO_NAME,
   REVIEW_SEVERITIES,
+  SYMBOL_GROUPS,
   defaultExpanded,
   descendants,
   findConnection,
@@ -29,6 +30,8 @@ import { repoDir } from '../paths.js';
 import type { EmbeddingProvider, LLMProvider } from '../llm/index.js';
 import { answerQuestion } from '../qa/answer.js';
 import { invalidateVectors } from '../qa/retrieve.js';
+import { invalidateSymbols, listSymbols, symbolDetail } from '../search/symbols.js';
+import { quickSearch, searchText } from '../search/text.js';
 import { citedSymbols } from './citedSymbols.js';
 import { fileContent, fileTree, getArchitecture, refactorReport, snippet, staticFindings } from './queries.js';
 import { clickableIdentifiers, explain } from '../agent/explain.js';
@@ -269,6 +272,7 @@ export function apiRouter(db: DB, llm: LLMProvider, embeddings: EmbeddingProvide
       return void res.status(409).json({ error: 'Analysis is in progress; delete this repository when it finishes.' });
     deleteRepo(db, req.params.id);
     invalidateVectors(req.params.id);
+    invalidateSymbols(req.params.id);
     res.json({ ok: true });
     // Reclaim the space after responding, in small steps so other requests are not held up.
     const started = Date.now();
@@ -427,6 +431,66 @@ export function apiRouter(db: DB, llm: LLMProvider, embeddings: EmbeddingProvide
     const importsOut = db.prepare(`SELECT dst AS path, line FROM file_edges WHERE repo_id=? AND src=?`).all(req.params.id, p);
     const importedBy = db.prepare(`SELECT src AS path, line FROM file_edges WHERE repo_id=? AND dst=?`).all(req.params.id, p);
     res.json({ path: p, lang: meta.lang, summary: meta.summary, meta: json(meta.meta, {}), content, symbols, imports: importsOut, importedBy });
+  });
+
+  // ---------- code browsing: symbols and search ----------
+  const str = (v: unknown) => (typeof v === 'string' ? v : '');
+  const flag = (v: unknown) => v === 'true' || v === '1';
+  const int = (v: unknown) => (typeof v === 'string' && /^\d+$/.test(v) ? Number(v) : undefined);
+
+  r.get('/repos/:id/symbols', (req, res) => {
+    if (!getRepo(req, res)) return;
+    const group = SYMBOL_GROUPS.find((g) => g.id === req.query.group)?.id;
+    const sort = (['used', 'name', 'file'] as const).find((s) => s === req.query.sort);
+    res.json(
+      listSymbols(db, req.params.id, {
+        group,
+        dir: str(req.query.dir),
+        exportedOnly: flag(req.query.exported),
+        includeTests: flag(req.query.tests),
+        unusedOnly: flag(req.query.unused),
+        q: str(req.query.q).slice(0, 200),
+        sort,
+        limit: int(req.query.limit),
+        offset: int(req.query.offset),
+      }),
+    );
+  });
+
+  r.get('/repos/:id/symbols/detail', (req, res) => {
+    if (!getRepo(req, res)) return;
+    const line = int(req.query.line);
+    const d = line ? symbolDetail(db, req.params.id, str(req.query.path), line, str(req.query.name)) : null;
+    if (!d) return void res.status(404).json({ error: 'Symbol not found' });
+    res.json(d);
+  });
+
+  r.get('/repos/:id/search', async (req, res) => {
+    if (!getRepo(req, res)) return;
+    const mode = (['exact', 'keywords', 'meaning'] as const).find((m) => m === req.query.mode) ?? 'exact';
+    res.json(
+      await searchText(
+        db,
+        req.params.id,
+        {
+          q: str(req.query.q),
+          mode,
+          matchCase: flag(req.query.case),
+          wholeWord: flag(req.query.word),
+          regex: flag(req.query.regex),
+          dir: str(req.query.dir),
+          includeTests: flag(req.query.tests),
+          includeGenerated: flag(req.query.generated),
+        },
+        embeddings,
+      ),
+    );
+  });
+
+  r.get('/repos/:id/search/quick', (req, res) => {
+    if (!getRepo(req, res)) return;
+    const only = (['symbols', 'files', 'text'] as const).find((o) => o === req.query.only);
+    res.json(quickSearch(db, req.params.id, str(req.query.q), only));
   });
 
   r.get('/repos/:id/conversations', (req, res) => {

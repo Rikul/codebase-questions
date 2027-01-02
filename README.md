@@ -1,20 +1,65 @@
 # Codebase Questions
 
-Point the app at any Git repository, or upload a project as a ZIP or folder. It clones the repo (or extracts the upload), maps it with static analysis plus an LLM, and builds a searchable knowledge base. You can then explore that knowledge base and ask it questions in four areas:
+[![Test](https://github.com/Rikul/codebase-questions/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/Rikul/codebase-questions/actions/workflows/test.yml?query=branch%3Amain)
+[![Lint](https://github.com/Rikul/codebase-questions/actions/workflows/lint.yml/badge.svg?branch=main)](https://github.com/Rikul/codebase-questions/actions/workflows/lint.yml?query=branch%3Amain)
+[![CodeQL](https://github.com/Rikul/codebase-questions/actions/workflows/github-code-scanning/codeql/badge.svg?branch=main)](https://github.com/Rikul/codebase-questions/actions/workflows/github-code-scanning/codeql)
+[![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
+[![Node 20+](https://img.shields.io/badge/node-20%2B-339933.svg?logo=nodedotjs&logoColor=white)](package.json)
+
+Point the app at any Git repository, or upload a project as a ZIP or folder. It maps the code with static analysis plus an LLM and builds a searchable knowledge base that you can explore and ask questions. Without an API key it still works, using static analysis only.
+
+- [Quick start](#quick-start-docker)
+- [Configuration](#configuration)
+- [Features](#features)
+- [Logging in](#logging-in)
+- [Local development](#local-development)
+- [How it works](#how-it-works)
+- [Safety](#safety)
 
 ## Quick start (Docker)
 
 ```bash
-cp .env.example .env        # add ANTHROPIC_API_KEY or OPENAI_API_KEY
+cp .env.example .env        # add ANTHROPIC_API_KEY or OPENAI_API_KEY (optional)
 docker compose up -d --build
 docker compose logs app | grep "Access code"
 ```
 
-Open <http://localhost:3000> and enter the 16-character code.
+Open <http://localhost:3456> and enter the 16-character code.
+
+## Configuration
+
+All settings are environment variables, and all are optional. [`docker-compose.yml`](docker-compose.yml) lists every one with its default and a comment: uncomment a line to change it, or set it in `.env`. A value in `docker-compose.yml` wins over `.env`. Keep API keys and tokens in `.env`, which git ignores.
+
+These are the ones you are most likely to change:
+
+| Variable | Default | Notes |
+|---|---|---|
+| `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` | none | The provider is picked from whichever key is set. With neither, the app runs offline: static analysis only, and answers are assembled from search results. |
+| `LLM_MODEL` | `claude-sonnet-5-5` or `gpt-5.1` | The main model; the default depends on the provider. |
+| `LLM_FAST_MODEL` | same as `LLM_MODEL` | A cheaper model for the bulk per-file summaries. |
+| `OPENAI_BASE_URL` | none | Any OpenAI-compatible server, such as Ollama or vLLM. If it needs no key, also set `LLM_PROVIDER=openai`. |
+| `APP_PORT` | `3456` | The port on your machine (Docker Compose only). |
+| `GITHUB_TOKEN` | none | Read access to private GitHub repositories. Kept out of logs, and removed from the checkout once cloning finishes. |
+| `MAX_LLM_FILES` | `150` | How many of the most central files the model summarizes. The rest get static summaries. |
+| `HISTORY_DEPTH` | `1000` | Commits of git history to clone (`0` = all, `-1` = none). |
+| `OSV_MODE` | `online` | The dependency check sends package names and versions to osv.dev. Use `offline` to download the databases instead, or `off`. |
+| `COOKIE_SECURE`, `TRUST_PROXY` | `false` | Set both to `true` behind an HTTPS reverse proxy. |
+
+## Features
+
+| Tab | What it shows |
+|---|---|
+| **Onboarding**, **Security**, **API & Libraries** | Write-ups of the codebase, with links to the code and suggested questions |
+| **Repository** | Activity, contributors and a commit explorer |
+| **Ask** | Free-form questions, answered with citations |
+| **Review** | A code review of the whole codebase or of one file |
+| **Static Analysis** | Findings from the built-in patterns, opengrep or semgrep, gitleaks and osv-scanner |
+| **Refactoring** | Code health scores from snarl, and hotspots (churn × health) |
+| **Code** | File explorer with explanations, a symbol list, and search |
 
 ### Explain any file, symbol or selection
 
-The **Files** tab opens on a file explorer with a search box. Opening a file shows its source under its path: each folder in the path is a link, and the file name lists the other files in its folder. The details panel beside the code has tabs (Overview, Contains, Called by, Calls, Flow, Gotchas, Examples, History) and answers five questions about whatever you point at:
+In the **Code** tab, open a file to see its source with a details panel beside it. The panel answers five questions about whatever you point at:
 
 1. **What is it?** Also when it runs and why it exists (the why needs a model).
 2. **How does it fit in** with the rest of the project?
@@ -22,7 +67,13 @@ The **Files** tab opens on a file explorer with a search box. Opening a file sho
 4. **What does it contain?** Its functions, classes and variables. Click one to explain it.
 5. **Who calls it, and what does it call?** Callers and callees come from a static call graph (the TypeScript type checker for JS/TS, tree-sitter for Python, Go, Java, Kotlin, Rust, Ruby, PHP, C#, C and C++), not from the model, and link to the exact lines. Clicking a caller opens the calling line and moves the panel to that caller; the browser's Back button returns to the previous file, tab and position.
 
-Links to code in the other tabs (insights, Ask answers, reviews, static analysis, refactoring) are named after the function, class or route they are about, and open it with its explanation. Click any underlined name in the code to explain that symbol. Select a few lines and choose **Explain selection** to explain just that code. Explanations are cached per file version and included in exports.
+Click any underlined name in the code to explain that symbol, or select a few lines and choose **Explain selection**. Links to code in the other tabs are named after the function, class or route they are about, and open it with its explanation. Explanations are cached per file version and included in exports.
+
+### Ask
+
+The **Ask** tab answers free-form questions. It detects the category automatically (or you pick one), streams the answer, and cites the code it is about.
+
+The model investigates instead of guessing: it reads files, searches, follows references and call paths, and looks through the git history with read-only tools confined to the repository. A live trace shows each step, such as "Reading src/app.ts:1-120". How code connects is computed statically, not by the model, and every edge in the call graph says how it was resolved (`typed`, `import`, `member`, `local`, `external`, or `name-only` when it is only a guess by name). Without an API key, a scripted investigation calls the same tools.
 
 ### History: when was this created or changed?
 
@@ -37,10 +88,6 @@ The app keeps a bounded git history (`HISTORY_DEPTH`, 1000 commits by default) a
 
 If history is truncated (shallow clone), creation dates are shown as "on or before". Exports include file timelines; symbol history, blame and diffs need re-analysis after import, because `.git` isn't exported. The kept `.git` has its credentials and reflogs removed, and only read-only git commands are run on it.
 
-### Upload a ZIP or folder
-
-No Git URL? On the home page, **ZIP file** takes a `.zip` (a GitHub *Download ZIP* works; its top-level folder is stripped), and **Folder** picks a folder from your computer. Nothing is sent until you press **Analyze**. You can give any project an optional **Name** there (by default it is named after the ZIP, folder or repository), and change it later with **Rename**. Folder uploads leave out `node_modules`, build output, binaries and whatever the folder's root `.gitignore` excludes before anything is sent. Include the project's `.git` folder (zip the folder with it, or pick the folder) to get its git history; a GitHub *Download ZIP* has none. Only what git needs to read history is kept (`HEAD`, refs and objects): the uploaded config, hooks and the rest of `.git` are dropped, because they can make git run commands, and the server writes its own minimal config. The history is checked before use and dropped (with a warning) if it is incomplete, over `MAX_HISTORY_MB`, or `HISTORY_DEPTH=-1` (a positive `HISTORY_DEPTH` limits cloning only; an upload keeps the history it includes, and timelines index at most `HISTORY_INDEX_COMMITS` commits); nested `.git` folders (submodules) are always dropped. Re-analyze rebuilds from the uploaded files. Size is limited by `MAX_UPLOAD_MB` (request size) and `MAX_REPO_MB` (extracted source); as with a clone, only the first `MAX_REPO_FILES` files are analyzed.
-
 ### Repository tab
 
 - **At a glance.** Files, lines, languages, commits, contributors and a commits-per-month chart (click a month to list its commits).
@@ -48,41 +95,31 @@ No Git URL? On the home page, **ZIP file** takes a `.zip` (a GitHub *Download ZI
 - **Commit explorer.** Filter commits by type (feat, fix, refactor, chore, docs, test, other), by size (XS–XL buckets or a min/max of lines changed), by author or by text, and open any commit's diff. Types come from conventional-commit prefixes and keyword rules; with a model configured, commits the rules can't place are classified in cheap batches during analysis.
 - **Ask about the repository.** A *Repository* category in Ask answers history questions with a `list_commits` tool plus the file and commit history tools.
 
-### The model investigates instead of guessing
+### Upload a ZIP or folder
 
-The explainer and the **Ask** tab both run as a tool-use agent. Its tools are read-only and confined to the repository:
-- `read_file`, `list_dir`, `search_code`, `grep`
-- `file_info`, `list_symbols`, `find_definition`
-- `find_references`, `go_to_definition`, `importer_chain`
-- `call_graph` (callers or callees, several levels deep), `call_paths` (which routes and entry points reach a function), `trace_flow` (what a route or function does downstream, with package calls, environment variables and security signals on the way), `list_entry_points`
-- `get_architecture`, `get_insights`
+No Git URL? On the home page, **ZIP file** takes a `.zip` (a GitHub *Download ZIP* works), and **Folder** picks a folder from your computer. Nothing is sent until you press **Analyze**.
 
-The model writes descriptions, reviews and answers; how code connects is computed statically. Every edge in the call graph says how it was resolved (`typed`, `import`, `member`, `local`, `external`, or `name-only` when it is only a guess by name).
+- **What is left out.** Folder uploads skip `node_modules`, build output, binaries and whatever the folder's root `.gitignore` excludes, before anything is sent.
+- **Git history.** Include the project's `.git` folder to get its history; a GitHub *Download ZIP* has none. Only `HEAD`, refs and objects are kept. The uploaded config, hooks and the rest are dropped, because they can make git run commands. History that is incomplete or over `MAX_HISTORY_MB` is dropped with a warning, and nested `.git` folders (submodules) are always dropped.
+- **Limits.** `MAX_UPLOAD_MB` for the upload, `MAX_REPO_MB` for the extracted source, and only the first `MAX_REPO_FILES` files are analyzed.
 
-A live trace shows each step, for example "Reading src/app.ts:1-120" and "Finding references to getUser". Structured results are validated against a schema; an invalid submission goes back to the model to fix. Without an API key, the same tools are called by a scripted static investigation, so all of these features still work offline.
+### Export and import
 
-The **Ask** tab answers free-form questions. It detects the category automatically (or you pick one), streams the answer, and cites code as clickable `path:line` links. You can scope a question to one component, connection or file.
+**Export knowledge base**, in a project's menu, downloads `<repo>-<date>.codebase.json`. The file is versioned (`codebase-questions/v1`) and contains the insights, file summaries, the import graph, suggested questions and chat history. **Export with source code** also includes the indexed code, so the code viewer and search keep working after import.
 
-### Access codes
+**Import JSON** on the home page loads such a file into any instance.
 
-- On every start, the server prints a **one-time code** like `7GPV-B2AF-ZK5R-PWGG`. It is 16 characters from an unambiguous alphabet (no `0/O/1/I/L`), about 80 bits.
-- Redeeming the code creates an httpOnly, `SameSite=Strict` session cookie (30 days by default). After that the code cannot be used again.
-- Only a SHA-256 hash of each code is stored. Five wrong attempts from one IP lock that IP out for 15 minutes.
-- To sign in on another device, use **Add device** in the top bar to mint a new code. If you are locked out, run:
+## Logging in
+
+- On every start, the server prints a **one-time code** like `7GPV-B2AF-ZK5R-PWGG`. Using it signs that browser in for 30 days (`SESSION_DAYS`), and the code cannot be used again.
+- To sign in on another device, use **Add device** in the top bar to get a new code. If you are locked out, run:
 
   ```bash
-  docker compose exec app node server/dist/cli/new-code.js
+  docker compose exec app node server/dist/cli/new-code.js   # without Docker: npm run new-code
   ```
 
-  Locally, run `npm run new-code` instead.
-
-Minting a code invalidates any unused one. Existing sessions stay valid.
-
-## Export / import
-
-On a repository page, **Export ▾** downloads `<repo>-<date>.codebase.json`. The file is versioned (`codebase-questions/v1`) and contains the architecture, insights, file summaries, the import graph, suggested questions and chat history. The *With source code* option also includes the indexed code chunks, so the code viewer and search keep working after import.
-
-**Import JSON** on the home page loads such a file into any instance. Re-analyze clones the repository again and rebuilds the knowledge base.
+- A new code replaces any unused one. Existing sessions stay valid.
+- Only a SHA-256 hash of each code is stored, and five wrong attempts lock that IP address out for 15 minutes.
 
 ## Local development
 
@@ -91,34 +128,20 @@ Requires Node 20+ and git.
 ```bash
 npm install
 npm run dev        # API on :3000, web on :5173 (proxied)
-npm test           # server unit + pipeline + auth + provider tests
+npm test           # server tests
 npm run typecheck
 npm run lint       # ESLint; npm run lint:fix applies fixes
-npm run format     # Prettier; npm run format:check verifies (CI runs both)
+npm run format     # Prettier; npm run format:check verifies
 npm run build && npm start
 ```
 
-## Configuration
+Only Docker Compose reads `.env`. To use it here, load it into your shell first (quote any value that has spaces or characters such as `&` or `$`):
 
-All settings are environment variables. See [`.env.example`](.env.example).
+```bash
+set -a; . ./.env; set +a
+```
 
-| Variable | Default | Notes |
-|---|---|---|
-| `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` | — | The provider is picked from whichever key is present. With neither key, the app runs in **offline mode**: static analysis only, and answers are assembled from search results. |
-| `LLM_PROVIDER` | auto | `anthropic`, `openai` or `mock` |
-| `LLM_MODEL` / `LLM_FAST_MODEL` | `claude-sonnet-5-5` / same | The fast model handles bulk per-file summaries. |
-| `OPENAI_BASE_URL` | — | Any OpenAI-compatible server. If `json_schema` output is unsupported, it falls back to JSON mode. |
-| `EMBEDDING_PROVIDER` | `openai` if an OpenAI key is set | Adds vector search on top of keyword (FTS5/BM25) search. |
-| `GITHUB_TOKEN` | — | Read access for private GitHub repos. It is never written to disk or logs. |
-| `MAX_LLM_FILES` | 150 | How many of the most central files get an LLM summary. The rest get static summaries. |
-| `MAX_REPO_MB` / `MAX_REPO_FILES` / `MAX_FILE_BYTES` | 500 / 20000 / 400000 | Ingestion limits (working tree) |
-| `MAX_UPLOAD_MB` | 200 | Largest ZIP or folder upload. |
-| `HISTORY_DEPTH` / `HISTORY_INDEX_COMMITS` / `MAX_HISTORY_MB` | 1000 / 5000 / 500 | Commits of git history cloned (`-1` = none, also for uploads; an upload otherwise keeps the history it includes), commits indexed for timelines, and the size limit for the kept `.git`. Over the limit, history is dropped with a warning. Truncated history is labeled in the UI. |
-| `COOKIE_SECURE`, `TRUST_PROXY` | false | Set both when serving behind an HTTPS reverse proxy. |
-
-## License
-
-Apache License 2.0. See [LICENSE](LICENSE).
+The static analysis tools are in the Docker image. Outside Docker, each one is used if it is on your `PATH` and skipped otherwise.
 
 ## How it works
 
@@ -137,14 +160,10 @@ clone, or fetch into the existing checkout on re-analysis (https only, bounded h
 ```
 
 - `server/` contains the Express 5 API, the ingestion pipeline (`src/ingest`), the analysis steps (`src/analyze`), retrieval and answering (`src/qa`), auth, and export/import. It uses SQLite via better-sqlite3 in a single file under `DATA_DIR`.
-- `server/src/agent/` holds the inspection tools (`tools.ts`), the file/symbol explainer (`explain.ts`), code review (`review.ts`) and "ask the diagram" (`diagram.ts`). `server/src/ingest/code/` parses code (TypeScript compiler API, tree-sitter), `server/src/ingest/refs.ts` resolves every use to its definition (call sites, enclosing symbol, resolved target, confidence), and `server/src/agent/callgraph.ts` answers call graph, path and flow queries over it.
+- `server/src/agent/` holds the inspection tools (`tools.ts`), the file/symbol explainer (`explain.ts`) and code review (`review.ts`). `server/src/ingest/code/` parses code (TypeScript compiler API, tree-sitter), `server/src/ingest/refs.ts` resolves every use to its definition (call sites, enclosing symbol, resolved target, confidence), and `server/src/agent/callgraph.ts` answers call graph, path and flow queries over it.
 - `server/src/llm/` holds the provider interface plus Anthropic (structured output via forced tool use), OpenAI (JSON-schema output) and an offline mock. Each provider also has a `runAgent` tool-use loop (`server/src/llm/agent.ts` handles budgets and submission validation). Every LLM step has a static-analysis fallback, so one failed call never fails the whole analysis.
 - `web/` is a React + Vite app: Shiki for code highlighting, and react-markdown for insights and answers.
 - `shared/` holds the types and zod schemas used by both sides, including the export format.
-
-### Safety
-
-The app never executes code from analyzed repositories: it does not install dependencies or run scripts or hooks. Clones run `git` directly with a fixed argument list and no shell, accept only `https://` URLs, and do not follow symlinks. Uploaded ZIPs and folders are extracted without symlinks, absolute or `..` paths, executable bits or `.git` folders, within size and file-count limits checked before anything is written. The `.git` directory is deleted after cloning. File reads are confined to the checkout.
 
 ### Analysis logs
 
@@ -158,3 +177,18 @@ SDK-internal retries are not individually logged. Validation failures report eve
 rejected field path, issue code, and expected type or allowed enum values. Prompts,
 model responses, source contents, credential objects, and SDK error bodies are
 excluded. Existing historical warnings are not retroactively written to logs.
+
+## Safety
+
+The app never executes code from analyzed repositories: it does not install dependencies or run scripts or hooks.
+
+- **Clones** run `git` with a fixed argument list and no shell, accept only `https://` URLs, and do not follow symlinks. The kept `.git` has its credentials and reflogs removed.
+- **Uploads** are extracted without symlinks, absolute or `..` paths, or executable bits, within size and file-count limits checked before anything is written.
+- **File reads** are confined to the checkout.
+- **Analysis tools** never get API keys or `GITHUB_TOKEN`, and never take configuration from the analyzed repository.
+
+With an API key set, parts of the analyzed code are sent to that model provider.
+
+## License
+
+Apache License 2.0. See [LICENSE](LICENSE).

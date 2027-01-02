@@ -1,9 +1,9 @@
 import OpenAI from 'openai';
-import { zodToJsonSchema } from 'zod-to-json-schema';
 import type { AgentOptions, AgentResult } from './agent.js';
 import { AgentSession, submitName, toolJsonSchema } from './agent.js';
 import type { CompleteOptions, EmbeddingProvider, JSONOptions, LLMProvider } from './provider.js';
 import { extractJSON, withRetry } from './provider.js';
+import { toJsonSchema } from './schema.js';
 import { EMBEDDING_INPUT, OUTPUT_TOKENS, moreOutputTokens, withOutputLimit } from './limits.js';
 
 export const DEFAULT_OPENAI_MODEL = 'gpt-5.1';
@@ -38,7 +38,7 @@ export class OpenAIProvider implements LLMProvider {
   }
 
   async completeJSON<T>(opts: JSONOptions<T>): Promise<T> {
-    const schema = zodToJsonSchema(opts.schema, { target: 'openApi3', $refStrategy: 'none' }) as Record<string, unknown>;
+    const schema = toJsonSchema(opts.schema, 'openapi-3.0');
     const messages = toMessages(opts);
     if (this.jsonSchemaSupported) {
       try {
@@ -87,7 +87,7 @@ export class OpenAIProvider implements LLMProvider {
     const maxSteps = opts.maxSteps ?? 14;
     const tools: OpenAI.Chat.ChatCompletionTool[] = opts.tools.map((t) => ({
       type: 'function',
-      function: { name: t.name, description: t.description, parameters: toolJsonSchema(t.schema, 'openApi3') },
+      function: { name: t.name, description: t.description, parameters: toolJsonSchema(t.schema, 'openapi-3.0') },
     }));
     const fin = opts.final;
     if (fin) {
@@ -96,7 +96,7 @@ export class OpenAIProvider implements LLMProvider {
         function: {
           name: submitName(fin),
           description: fin.description ?? 'Submit your final, complete answer. Call this exactly once when you are done investigating.',
-          parameters: toolJsonSchema(fin.schema, 'openApi3'),
+          parameters: toolJsonSchema(fin.schema, 'openapi-3.0'),
         },
       });
     }

@@ -566,7 +566,9 @@ export function treeSitterLanguage(lang: string | null): boolean {
 let init: Promise<boolean> | null = null;
 const languages = new Map<string, Promise<Language | null>>();
 const parsers = new Map<string, Parser>();
-let loadError: string | null = null;
+let initError: string | null = null;
+/** Why each grammar that failed to load did. */
+const grammarErrors = new Map<string, string>();
 
 function grammarDir(): string {
   const require = createModuleRequire(import.meta.url);
@@ -577,7 +579,7 @@ async function parserFor(grammar: string): Promise<Parser | null> {
   init ??= Parser.init().then(
     () => true,
     (err) => {
-      loadError = `tree-sitter failed to load: ${(err as Error).message}`;
+      initError = `tree-sitter failed to load: ${(err as Error).message}`;
       return false;
     },
   );
@@ -586,7 +588,8 @@ async function parserFor(grammar: string): Promise<Parser | null> {
     languages.set(
       grammar,
       Language.load(path.join(grammarDir(), `tree-sitter-${grammar}.wasm`)).catch((err) => {
-        loadError = `tree-sitter grammar ${grammar} failed to load: ${(err as Error).message}`;
+        // web-tree-sitter throws an error without a message for a grammar format it cannot read.
+        grammarErrors.set(grammar, (err as Error).message || 'the grammar file is not compatible with this version of web-tree-sitter');
         return null;
       }),
     );
@@ -603,7 +606,10 @@ async function parserFor(grammar: string): Promise<Parser | null> {
 }
 
 export function treeSitterLoadError(): string | null {
-  return loadError;
+  if (initError || !grammarErrors.size) return initError;
+  const names = [...grammarErrors.keys()].sort();
+  const reasons = [...new Set(grammarErrors.values())];
+  return `tree-sitter grammar${names.length > 1 ? 's' : ''} ${names.join(', ')} failed to load: ${reasons.join('; ')}`;
 }
 
 // ---------- extraction ----------

@@ -16,7 +16,7 @@ export interface CompleteOptions {
 }
 
 export interface JSONOptions<T> extends CompleteOptions {
-  schema: z.ZodType<T, z.ZodTypeDef, unknown>;
+  schema: z.ZodType<T>;
   /** Name for the structured output (used as tool / schema name). */
   name: string;
   description?: string;

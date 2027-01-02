@@ -49,7 +49,7 @@ describe('structured response fallback warnings', () => {
       operation: 'insights_security',
       fallback: true,
       errorType: 'ResponseValidationError',
-      issues: [{ path: 'insights.0.severity', code: 'invalid_type', expected: "'high' | 'low'", receivedType: 'null' }],
+      issues: [{ path: 'insights.0.severity', code: 'invalid_value', allowedValues: ['high', 'low'] }],
     });
     expect(entry.durationMs).toBeGreaterThanOrEqual(0);
     logged.mockRestore();

@@ -7,7 +7,6 @@ exports[`repoTools catalog > keeps each tool description and input schema 1`] = 
     "hasLabel": true,
     "name": "read_file",
     "schema": {
-      "$schema": "http://json-schema.org/draft-07/schema#",
       "additionalProperties": false,
       "properties": {
         "end_line": {
@@ -31,7 +30,6 @@ exports[`repoTools catalog > keeps each tool description and input schema 1`] = 
     "hasLabel": true,
     "name": "list_dir",
     "schema": {
-      "$schema": "http://json-schema.org/draft-07/schema#",
       "additionalProperties": false,
       "properties": {
         "path": {
@@ -47,7 +45,6 @@ exports[`repoTools catalog > keeps each tool description and input schema 1`] = 
     "hasLabel": true,
     "name": "search_code",
     "schema": {
-      "$schema": "http://json-schema.org/draft-07/schema#",
       "additionalProperties": false,
       "properties": {
         "limit": {
@@ -72,7 +69,6 @@ exports[`repoTools catalog > keeps each tool description and input schema 1`] = 
     "hasLabel": true,
     "name": "grep",
     "schema": {
-      "$schema": "http://json-schema.org/draft-07/schema#",
       "additionalProperties": false,
       "properties": {
         "case_sensitive": {
@@ -96,7 +92,6 @@ exports[`repoTools catalog > keeps each tool description and input schema 1`] = 
     "hasLabel": true,
     "name": "file_info",
     "schema": {
-      "$schema": "http://json-schema.org/draft-07/schema#",
       "additionalProperties": false,
       "properties": {
         "path": {
@@ -114,7 +109,6 @@ exports[`repoTools catalog > keeps each tool description and input schema 1`] = 
     "hasLabel": true,
     "name": "list_symbols",
     "schema": {
-      "$schema": "http://json-schema.org/draft-07/schema#",
       "additionalProperties": false,
       "properties": {
         "path": {
@@ -132,7 +126,6 @@ exports[`repoTools catalog > keeps each tool description and input schema 1`] = 
     "hasLabel": true,
     "name": "find_definition",
     "schema": {
-      "$schema": "http://json-schema.org/draft-07/schema#",
       "additionalProperties": false,
       "properties": {
         "name": {
@@ -150,7 +143,6 @@ exports[`repoTools catalog > keeps each tool description and input schema 1`] = 
     "hasLabel": true,
     "name": "find_references",
     "schema": {
-      "$schema": "http://json-schema.org/draft-07/schema#",
       "additionalProperties": false,
       "properties": {
         "name": {
@@ -171,7 +163,6 @@ exports[`repoTools catalog > keeps each tool description and input schema 1`] = 
     "hasLabel": true,
     "name": "go_to_definition",
     "schema": {
-      "$schema": "http://json-schema.org/draft-07/schema#",
       "additionalProperties": false,
       "properties": {
         "line": {
@@ -197,7 +188,6 @@ exports[`repoTools catalog > keeps each tool description and input schema 1`] = 
     "hasLabel": true,
     "name": "call_graph",
     "schema": {
-      "$schema": "http://json-schema.org/draft-07/schema#",
       "additionalProperties": false,
       "properties": {
         "depth": {
@@ -234,7 +224,6 @@ exports[`repoTools catalog > keeps each tool description and input schema 1`] = 
     "hasLabel": true,
     "name": "call_paths",
     "schema": {
-      "$schema": "http://json-schema.org/draft-07/schema#",
       "additionalProperties": false,
       "properties": {
         "from_name": {
@@ -263,7 +252,6 @@ exports[`repoTools catalog > keeps each tool description and input schema 1`] = 
     "hasLabel": true,
     "name": "trace_flow",
     "schema": {
-      "$schema": "http://json-schema.org/draft-07/schema#",
       "additionalProperties": false,
       "properties": {
         "depth": {
@@ -289,7 +277,6 @@ exports[`repoTools catalog > keeps each tool description and input schema 1`] = 
     "hasLabel": true,
     "name": "list_entry_points",
     "schema": {
-      "$schema": "http://json-schema.org/draft-07/schema#",
       "additionalProperties": false,
       "properties": {},
       "type": "object",
@@ -300,7 +287,6 @@ exports[`repoTools catalog > keeps each tool description and input schema 1`] = 
     "hasLabel": true,
     "name": "importer_chain",
     "schema": {
-      "$schema": "http://json-schema.org/draft-07/schema#",
       "additionalProperties": false,
       "properties": {
         "path": {
@@ -318,7 +304,6 @@ exports[`repoTools catalog > keeps each tool description and input schema 1`] = 
     "hasLabel": true,
     "name": "file_history",
     "schema": {
-      "$schema": "http://json-schema.org/draft-07/schema#",
       "additionalProperties": false,
       "properties": {
         "path": {
@@ -336,7 +321,6 @@ exports[`repoTools catalog > keeps each tool description and input schema 1`] = 
     "hasLabel": true,
     "name": "symbol_history",
     "schema": {
-      "$schema": "http://json-schema.org/draft-07/schema#",
       "additionalProperties": false,
       "properties": {
         "end_line": {
@@ -363,7 +347,6 @@ exports[`repoTools catalog > keeps each tool description and input schema 1`] = 
     "hasLabel": true,
     "name": "blame",
     "schema": {
-      "$schema": "http://json-schema.org/draft-07/schema#",
       "additionalProperties": false,
       "properties": {
         "end_line": {
@@ -389,7 +372,6 @@ exports[`repoTools catalog > keeps each tool description and input schema 1`] = 
     "hasLabel": true,
     "name": "commit_details",
     "schema": {
-      "$schema": "http://json-schema.org/draft-07/schema#",
       "additionalProperties": false,
       "properties": {
         "path": {
@@ -410,7 +392,6 @@ exports[`repoTools catalog > keeps each tool description and input schema 1`] = 
     "hasLabel": true,
     "name": "search_history",
     "schema": {
-      "$schema": "http://json-schema.org/draft-07/schema#",
       "additionalProperties": false,
       "properties": {
         "path": {
@@ -431,7 +412,6 @@ exports[`repoTools catalog > keeps each tool description and input schema 1`] = 
     "hasLabel": true,
     "name": "list_commits",
     "schema": {
-      "$schema": "http://json-schema.org/draft-07/schema#",
       "additionalProperties": false,
       "properties": {
         "author": {
@@ -503,7 +483,6 @@ exports[`repoTools catalog > keeps each tool description and input schema 1`] = 
     "hasLabel": true,
     "name": "get_architecture",
     "schema": {
-      "$schema": "http://json-schema.org/draft-07/schema#",
       "additionalProperties": false,
       "properties": {},
       "type": "object",
@@ -514,7 +493,6 @@ exports[`repoTools catalog > keeps each tool description and input schema 1`] = 
     "hasLabel": true,
     "name": "get_insights",
     "schema": {
-      "$schema": "http://json-schema.org/draft-07/schema#",
       "additionalProperties": false,
       "properties": {
         "category": {
@@ -539,7 +517,6 @@ exports[`repoTools catalog > keeps each tool description and input schema 1`] = 
     "hasLabel": true,
     "name": "static_findings",
     "schema": {
-      "$schema": "http://json-schema.org/draft-07/schema#",
       "additionalProperties": false,
       "properties": {
         "kind": {

@@ -49,11 +49,11 @@ These are the ones you are most likely to change:
 
 | Tab | What it shows |
 |---|---|
-| **Onboarding**, **Security**, **API & Libraries** | Write-ups of the codebase, with links to the code and suggested questions |
+| **Onboarding**, **API & Libraries** | Write-ups of the codebase, with links to the code and suggested questions |
+| **Security** | The security write-up, and under **Tools** the findings from the built-in patterns, opengrep or semgrep, gitleaks and osv-scanner |
 | **Repository** | Activity, contributors and a commit explorer |
 | **Ask** | Free-form questions, answered with citations |
 | **Review** | A code review of the whole codebase or of one file |
-| **Static Analysis** | Findings from the built-in patterns, opengrep or semgrep, gitleaks and osv-scanner |
 | **Refactoring** | Code health scores from snarl, and hotspots (churn × health) |
 | **Code** | File explorer with explanations, a symbol list, and search |
 

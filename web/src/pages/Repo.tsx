@@ -5,7 +5,7 @@ import { post } from '../lib/api';
 import { useRepoPaths, useRepoStatus } from '../lib/repoData';
 import type { AskIntent, RepoCtx } from '../lib/repoContext';
 import { RepoContext } from '../lib/repoContext';
-import { useRepoUrl } from '../lib/repoUrl';
+import { ALL_TOOLS, useRepoUrl } from '../lib/repoUrl';
 import { AnalysisProgress } from '../components/AnalysisProgress';
 import { Chat } from '../components/Chat';
 import { CommitModal } from '../components/CommitModal';
@@ -16,9 +16,9 @@ import { RepoHeader } from '../components/RepoHeader';
 import { RepositoryView } from '../components/RepositoryView';
 import { ReviewView } from '../components/ReviewView';
 import { SectionTabs } from '../components/SectionTabs';
-import { StaticAnalysisView } from '../components/StaticAnalysisView';
+import { SecurityView } from '../components/SecurityView';
 
-const INSIGHT_TABS: readonly string[] = ['onboarding', 'security', 'api'] satisfies Category[];
+const INSIGHT_TABS: readonly string[] = ['onboarding', 'api'] satisfies Category[];
 
 /** What the repository's status means for the results below it. */
 function StatusNotice({ repo }: { repo: RepoSummary }) {
@@ -48,7 +48,7 @@ export function Repo() {
   const { repo, fatalError, load } = useRepoStatus(id);
   const paths = useRepoPaths(repo);
   const url = useRepoUrl();
-  const { tab, reviewPath, staticPath, setTab, showFile, openReview, openStatic, openCodeView } = url;
+  const { tab, reviewPath, setTab, showFile, openReview, openSecurity, openCodeView } = url;
   // A Pull latest or re-analysis the server refused (a review is running, say).
   const [actionError, setActionError] = useState<string | null>(null);
   const [intent, setIntent] = useState<AskIntent | null>(null);
@@ -75,12 +75,12 @@ export function Repo() {
         openCommit: (sha, path) => setCommit({ sha, path }),
         openTarget: showFile,
         openReview,
-        openStatic: (p?: string) => openStatic(p),
+        openStatic: (p?: string) => openSecurity(ALL_TOOLS, p),
         // A new search: options left from an earlier one (regex, a folder, ...) would change what it finds.
         openSearch: (q: string) =>
           openCodeView('search', { q: q || null, show: null, mode: null, case: null, word: null, regex: null, qdir: null, qtests: null, qgen: null }),
       },
-    [repo, paths, setTab, showFile, openReview, openStatic, openCodeView],
+    [repo, paths, setTab, showFile, openReview, openSecurity, openCodeView],
   );
 
   if (fatalError)
@@ -128,6 +128,7 @@ export function Repo() {
                   <InsightsView category={tab as Category} />
                 </div>
               )}
+              {tab === 'security' && <SecurityView url={url} />}
               {tab === 'repository' && (
                 <div className="insights-layout">
                   <RepositoryView />
@@ -135,7 +136,6 @@ export function Repo() {
               )}
               {tab === 'ask' && <Chat intent={intent} onIntentConsumed={() => setIntent(null)} />}
               {tab === 'review' && <ReviewView path={reviewPath} />}
-              {tab === 'static' && <StaticAnalysisView path={staticPath} onPath={openStatic} />}
               {tab === 'refactor' && <RefactorView />}
               {tab === 'files' && <CodeView url={url} />}
             </div>

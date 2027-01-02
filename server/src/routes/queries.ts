@@ -131,7 +131,15 @@ export function staticFindings(db: DB, repoId: string, filter: StaticFindingFilt
   const rows = db
     .prepare(`SELECT * ${sql} ORDER BY ${SEV_ORDER}, path, start_line, id LIMIT ? OFFSET ?`)
     .all(...args, Math.max(1, Math.min(filter.limit ?? 2000, 5000)), Math.max(0, filter.offset ?? 0)) as any[];
-  return { findings: rows.map(staticRow), runs: staticRuns(db, repoId), total };
+  return { findings: rows.map(staticRow), runs: staticRuns(db, repoId), worst: worstByTool(db, repoId), total };
+}
+
+function worstByTool(db: DB, repoId: string): Record<string, ReviewSeverity> {
+  const rows = db.prepare(`SELECT tool, min(${SEV_ORDER}) AS worst FROM static_findings WHERE repo_id = ? GROUP BY tool`).all(repoId) as {
+    tool: string;
+    worst: number;
+  }[];
+  return Object.fromEntries(rows.map((r) => [r.tool, REVIEW_SEVERITIES[r.worst] ?? 'low']));
 }
 
 export function staticRuns(db: DB, repoId: string): StaticRun[] {
